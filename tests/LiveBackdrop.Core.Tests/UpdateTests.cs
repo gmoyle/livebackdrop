@@ -11,8 +11,9 @@ public class UpdateTests
         {"tag_name":"{{tag}}","draft":false,"prerelease":{{(prerelease ? "true" : "false")}},
          "html_url":"https://github.com/gmoyle/livebackdrop/releases/tag/{{tag}}","body":"Notes",
          "assets":[
-           {"name":"LiveBackdrop-{{tag}}-win-x64.zip","browser_download_url":"https://dl/zip"}
-           {{(withSha ? $",{{\"name\":\"LiveBackdrop-{tag}-win-x64.zip.sha256\",\"browser_download_url\":\"https://dl/sha\"}}" : "")}}
+           {"name":"LiveBackdrop-{{tag}}-win-x64.zip","browser_download_url":"https://dl/zip"},
+           {"name":"LiveBackdrop-{{tag}}-osx-arm64.zip","browser_download_url":"https://dl/zip"}
+           {{(withSha ? $",{{\"name\":\"LiveBackdrop-{tag}-win-x64.zip.sha256\",\"browser_download_url\":\"https://dl/sha\"}},{{\"name\":\"LiveBackdrop-{tag}-osx-arm64.zip.sha256\",\"browser_download_url\":\"https://dl/sha\"}}" : "")}}
          ]}
         """;
 
