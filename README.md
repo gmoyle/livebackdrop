@@ -120,18 +120,16 @@ Wyze cam ─go2rtc─ffmpeg─► ResilientFrameSource ─► blur / colour ─�
 Making a release
 ----------------
 
-Push a version tag from `main`:
+Either way, the `build` workflow builds and tests the code, stamps the version
+into the app, and publishes a GitHub Release, for example "LiveBackdrop v0.3.0"
+with `LiveBackdrop-v0.3.0-win-x64.zip` and its SHA-256. If any test fails, no
+Release is published. Versions with a suffix, such as `0.3.0-beta.1`, become
+pre-releases.
 
-```sh
-git tag v0.3.0
-git push origin v0.3.0
-```
-
-The `build` workflow then builds and tests that commit, stamps the version
-into the app, and publishes a GitHub Release named "LiveBackdrop v0.3.0". The
-Release holds `LiveBackdrop-v0.3.0-win-x64.zip` and its SHA-256. Tags with a
-suffix, such as `v0.3.0-beta.1`, are marked as pre-releases. If any test
-fails, no Release is published.
+* **From the website:** go to **Actions** → **build** → **Run workflow**,
+  choose `main`, enter the version (e.g. `0.3.0`) and click **Run workflow**.
+  The `v0.3.0` tag is created for you.
+* **From git:** `git tag v0.3.0 && git push origin v0.3.0`.
 
 Known limitations
 -----------------
