@@ -32,6 +32,17 @@ if (-not $SkipNative) {
     Copy-Item (Join-Path $work 'build32\Release\LiveBackdropCam32.dll') $redist -Force
 }
 
+function Find-Exe([string]$dir, [string]$pattern, [string]$zip) {
+    $hit = Get-ChildItem $dir -Recurse -File -Filter $pattern | Select-Object -First 1
+    if ($hit) { return $hit.FullName }
+    Write-Host "Archive entries in ${zip}:"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [System.IO.Compression.ZipFile]::OpenRead($zip)
+    try { $z.Entries | ForEach-Object { Write-Host "  $($_.FullName) ($($_.Length) bytes)" } } finally { $z.Dispose() }
+    Write-Host "Extracted files:"; Get-ChildItem $dir -Recurse -File | ForEach-Object { Write-Host "  $($_.FullName)" }
+    throw "$pattern missing after extraction (antivirus quarantine?)"
+}
+
 # --- go2rtc ------------------------------------------------------------------
 $release = Invoke-RestMethod "https://api.github.com/repos/AlexxIT/go2rtc/releases/tags/$Go2RtcVersion" -Headers $(if ($env:GITHUB_TOKEN) { @{Authorization = "Bearer $env:GITHUB_TOKEN"} } else { @{} })
 $asset = $release.assets | Where-Object name -eq 'go2rtc_win64.zip'
@@ -41,7 +52,7 @@ $zip = Join-Path $work 'go2rtc_win64.zip'
 Invoke-WebRequest $asset.browser_download_url -OutFile $zip
 Assert-Hash $zip $asset.digest.Substring(7)
 Expand-Archive $zip (Join-Path $work 'go2rtc') -Force
-Copy-Item (Get-ChildItem (Join-Path $work 'go2rtc') -Recurse -Filter go2rtc.exe | Select-Object -First 1).FullName $redist -Force
+Copy-Item (Find-Exe (Join-Path $work 'go2rtc') 'go2rtc*.exe' $zip) (Join-Path $redist 'go2rtc.exe') -Force
 
 # --- ffmpeg ------------------------------------------------------------------
 $ffUrl = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
@@ -50,6 +61,6 @@ Invoke-WebRequest $ffUrl -OutFile $ffZip
 $ffHash = (Invoke-WebRequest "$ffUrl.sha256").Content.ToString().Trim().Split(' ')[0]
 Assert-Hash $ffZip $ffHash
 Expand-Archive $ffZip (Join-Path $work 'ffmpeg') -Force
-Copy-Item (Get-ChildItem (Join-Path $work 'ffmpeg') -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName $redist -Force
+Copy-Item (Find-Exe (Join-Path $work 'ffmpeg') 'ffmpeg.exe' $ffZip) $redist -Force
 
 Get-ChildItem $redist | Format-Table Name, Length
