@@ -4,7 +4,9 @@ using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Imaging;
 using LiveBackdrop.Core.Pipeline;
 using LiveBackdrop.Core.Segmentation;
+using LiveBackdrop.Core.Output;
 using LiveBackdrop.Core.Sources;
+using LiveBackdrop.Core.Wyze;
 
 namespace LiveBackdrop.App;
 
@@ -18,7 +20,8 @@ public sealed class AppController : IDisposable
     private readonly SettingsStore _store;
     private readonly System.Windows.Forms.Timer _saveTimer;
     private BackdropPipeline? _pipeline;
-    private ObsVirtualCameraSink? _vcam;
+    private SharedMemoryCameraSink? _vcam;
+    private Go2RtcHost? _go2rtc;
     private int _previewUsers;
     private CancellationTokenSource? _fallbackLoad;
 
@@ -51,13 +54,20 @@ public sealed class AppController : IDisposable
         _saveTimer = new System.Windows.Forms.Timer { Interval = 600 };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };
         FfmpegPath = FfmpegLocator.Find(settings.FfmpegPath);
+        var go2rtc = Go2RtcHost.Find();
+        if (go2rtc is not null)
+            _go2rtc = new Go2RtcHost(go2rtc, Path.Combine(Path.GetTempPath(), "LiveBackdrop-relay-" + Environment.ProcessId), log);
+        else
+            log.Warn("go2rtc.exe not found next to LiveBackdrop: Wyze cameras won't stream.");
     }
+
+    public bool HasWyzeSupport => _go2rtc is not null;
 
     public bool HasFfmpeg => FfmpegPath is not null;
     public string? ModelPath => ModelStore.Find(Settings.ModelPath);
 
     public IFrameSourceFactory CreateSourceFactory() =>
-        new FfmpegFrameSourceFactory(FfmpegPath ?? throw new InvalidOperationException("ffmpeg was not found."), Secrets);
+        new FfmpegFrameSourceFactory(FfmpegPath ?? throw new InvalidOperationException("ffmpeg was not found."), Secrets, _go2rtc);
 
     public void RefreshFfmpeg()
     {
@@ -189,16 +199,29 @@ public sealed class AppController : IDisposable
 
     // ---- Virtual camera -------------------------------------------------
 
+    /// <summary>Which driver the virtual camera will feed.</summary>
+    public string VirtualCameraName =>
+        VirtualCameraDriver.IsInstalled() || !VirtualCameraDriver.IsObsInstalled() ? "LiveBackdrop Camera" : "OBS Virtual Camera";
+
+    /// <summary>The camera can't start until the driver is installed (one admin prompt).</summary>
+    public bool VirtualCameraNeedsDriver => !VirtualCameraDriver.IsInstalled() && !VirtualCameraDriver.IsObsInstalled();
+
     /// <summary>Returns null on success, or a message explaining what is wrong.</summary>
     public string? StartVirtualCamera()
     {
         if (_vcam is not null) return null;
-        if (!HasFfmpeg) return "ffmpeg was not found. Put ffmpeg.exe next to LiveBackdrop.exe or set its path in Options.";
-        if (!ObsVirtualCameraSink.IsDriverInstalled())
-            return "The virtual camera driver isn't installed. Install OBS Studio (free, obsproject.com) once — LiveBackdrop uses its camera driver; OBS itself doesn't need to run.";
+        if (!HasFfmpeg) return "ffmpeg was not found. Reinstall LiveBackdrop, or set ffmpeg's path under Options.";
+        if (VirtualCameraNeedsDriver)
+            return "The LiveBackdrop Camera driver isn't installed yet. Click \"Install camera\" (one-time, needs administrator approval).";
+
+        // Our own driver when installed; OBS's driver works too (same protocol) for people who already have it.
+        bool ours = VirtualCameraDriver.IsInstalled();
         try
         {
-            _vcam = new ObsVirtualCameraSink(Settings.OutputWidth, Settings.OutputHeight, Settings.OutputFps);
+            _vcam = new SharedMemoryCameraSink(
+                ours ? FrameQueueLayout.LiveBackdropMappingName : FrameQueueLayout.ObsMappingName,
+                ours ? "LiveBackdrop Camera" : "OBS Virtual Camera",
+                Settings.OutputWidth, Settings.OutputHeight, Settings.OutputFps);
         }
         catch (Exception ex)
         {
@@ -208,9 +231,75 @@ public sealed class AppController : IDisposable
         EnsurePipeline();
         _pipeline!.AddSink(_vcam);
         UpdateRunning();
-        Log.Info("Virtual camera started");
+        Log.Info($"Virtual camera started ({_vcam.Name})");
         VirtualCameraChanged?.Invoke(true);
         return null;
+    }
+
+    public async Task<string?> InstallCameraDriverAsync()
+    {
+        var error = await VirtualCameraDriver.RunElevatedAsync(install: true);
+        Log.Info(error is null ? "Camera driver installed" : "Camera driver install: " + error);
+        return error;
+    }
+
+    public async Task<string?> UninstallCameraDriverAsync()
+    {
+        StopVirtualCamera();
+        var error = await VirtualCameraDriver.RunElevatedAsync(install: false);
+        Log.Info(error is null ? "Camera driver removed" : "Camera driver removal: " + error);
+        return error;
+    }
+
+    // ---- Wyze -----------------------------------------------------------
+
+    /// <summary>Signs in and lists the account's cameras. Throws <see cref="WyzeException"/> with a readable message.</summary>
+    public async Task<IReadOnlyList<WyzeCamera>> ListWyzeCamerasAsync(WyzeAccount account, CancellationToken ct = default)
+    {
+        var client = new WyzeCloudClient(Http, account.ApiId, Secrets.Unprotect(account.ProtectedApiKey ?? ""));
+        var session = await client.LoginAsync(account.Email, Secrets.Unprotect(account.ProtectedPassword ?? ""), ct);
+        return await client.GetCamerasAsync(session, ct);
+    }
+
+    public CameraDefinition AddOrUpdateWyzeCamera(WyzeCamera cam)
+    {
+        var existing = Settings.Cameras.FirstOrDefault(c => c.Kind == CameraKind.Wyze && string.Equals(WyzeStreamUrl.Mac(c.Address), cam.Mac, StringComparison.OrdinalIgnoreCase));
+        var def = existing ?? new CameraDefinition { Kind = CameraKind.Wyze, Name = cam.Nickname, Origin = "Wyze" };
+        def.Address = cam.StreamUrlWithoutKey;
+        def.ProtectedPassword = Secrets.Protect(cam.Enr!);
+        if (existing is null) Settings.Cameras.Add(def);
+        return def;
+    }
+
+    /// <summary>
+    /// Cameras get new IP addresses from the router from time to time. On
+    /// start-up, quietly re-read the account and update saved Wyze cameras.
+    /// </summary>
+    public async Task RefreshWyzeCamerasAsync()
+    {
+        if (Settings.Wyze is not { IsComplete: true } account) return;
+        if (!Settings.Cameras.Any(c => c.Kind == CameraKind.Wyze)) return;
+        try
+        {
+            var cams = await ListWyzeCamerasAsync(account);
+            int updated = 0;
+            foreach (var cam in cams.Where(c => c.CanStreamLocally))
+            {
+                var saved = Settings.Cameras.FirstOrDefault(c => c.Kind == CameraKind.Wyze && string.Equals(WyzeStreamUrl.Mac(c.Address), cam.Mac, StringComparison.OrdinalIgnoreCase));
+                if (saved is null || saved.Address == cam.StreamUrlWithoutKey) continue;
+                AddOrUpdateWyzeCamera(cam);
+                updated++;
+            }
+            if (updated > 0)
+            {
+                Log.Info($"Updated {updated} Wyze camera address(es) from the account.");
+                CamerasChanged();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Couldn't refresh Wyze cameras: " + ex.Message);
+        }
     }
 
     public void StopVirtualCamera()
@@ -246,6 +335,7 @@ public sealed class AppController : IDisposable
         StopVirtualCamera();
         _pipeline?.Dispose();
         _pipeline = null;
+        _go2rtc?.Dispose();
         _saveTimer.Dispose();
     }
 }

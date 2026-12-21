@@ -65,29 +65,4 @@ public class DiscoveryTests
         Assert.Contains("PasswordDigest", withAuth);
         System.Xml.Linq.XDocument.Parse(withAuth);
     }
-
-    [Fact]
-    public void Parses_wyze_bridge_object_keyed_by_camera()
-    {
-        const string json = """
-            {
-              "garden-cam": { "nickname": "Garden Cam", "name_uri": "garden-cam", "product_model": "WYZE_CAKP2JFUS", "enabled": true,
-                              "rtsp_url": "rtsp://localhost:8554/garden-cam" },
-              "garage": { "nickname": "Garage", "name_uri": "garage", "enabled": false },
-              "porch": { "nickname": "Porch", "name_uri": "porch" }
-            }
-            """;
-        var cams = WyzeBridgeDiscovery.Parse(json, "192.168.1.10");
-        Assert.Equal(2, cams.Count);
-        Assert.Equal("Wyze – Garden Cam", cams[0].Name);
-        Assert.Equal("rtsp://192.168.1.10:8554/garden-cam", cams[0].StreamUrl); // container 'localhost' replaced
-        Assert.Equal("rtsp://192.168.1.10:8554/porch", cams[1].StreamUrl);
-    }
-
-    [Fact]
-    public void Parses_wyze_bridge_array_shape()
-    {
-        var cams = WyzeBridgeDiscovery.Parse("""[{"nickname":"Den","name_uri":"den"}]""", "bridge.local");
-        Assert.Equal("rtsp://bridge.local:8554/den", Assert.Single(cams).StreamUrl);
-    }
 }

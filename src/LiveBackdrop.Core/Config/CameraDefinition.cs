@@ -7,12 +7,18 @@ public enum CameraKind
 {
     /// <summary>A camera attached to this computer (webcam, capture card). Address is the device name.</summary>
     LocalDevice,
-    /// <summary>An RTSP stream (Wyze via RTSP firmware or wyze-bridge, ONVIF IP cameras, NVRs…).</summary>
+    /// <summary>An RTSP stream (ONVIF IP cameras, NVRs, Wyze RTSP firmware…).</summary>
     Rtsp,
     /// <summary>An HTTP/HTTPS stream FFmpeg can open (MJPEG, HLS, …).</summary>
     Http,
     /// <summary>A local video or image file, looped.</summary>
     File,
+    /// <summary>
+    /// A Wyze camera streamed directly over the local network. Address is the
+    /// wyze:// source without its key; the key (enr) is kept encrypted in
+    /// <see cref="CameraDefinition.ProtectedPassword"/>.
+    /// </summary>
+    Wyze,
 }
 
 /// <summary>A camera the user has saved. Used for both foreground and background roles.</summary>
@@ -36,7 +42,7 @@ public sealed class CameraDefinition
     /// <summary>RTSP over TCP is far more reliable through Wi-Fi and NAT than UDP.</summary>
     public bool RtspOverTcp { get; set; } = true;
 
-    /// <summary>Where this camera came from (e.g. "ONVIF", "wyze-bridge", "manual").</summary>
+    /// <summary>Where this camera came from (e.g. "ONVIF", "Wyze", "manual").</summary>
     public string? Origin { get; set; }
 
     public override string ToString() => string.IsNullOrWhiteSpace(Name) ? Address : Name;

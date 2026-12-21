@@ -50,7 +50,7 @@ public static class FfmpegArguments
                 break;
 
             default:
-                throw new ArgumentOutOfRangeException(nameof(camera), camera.Kind, "Unknown camera kind.");
+                throw new ArgumentOutOfRangeException(nameof(camera), camera.Kind, "This camera kind is decoded through a relay, not directly.");
         }
 
         a.AddRange(Output(target));

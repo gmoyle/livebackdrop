@@ -59,9 +59,11 @@ public sealed class MainForm : Form
         main.Controls.Add(_background);
         var manage = new Button { Text = "Cameras…", AutoSize = true };
         manage.Click += (_, _) => ShowCameras();
-        var discover = new Button { Text = "Find cameras…", AutoSize = true };
+        var wyze = new Button { Text = "Wyze…", AutoSize = true };
+        wyze.Click += (_, _) => ShowWyze();
+        var discover = new Button { Text = "Find IP cameras…", AutoSize = true };
         discover.Click += (_, _) => ShowDiscovery();
-        main.Controls.Add(Ui.Row(manage, discover));
+        main.Controls.Add(Ui.Row(manage, wyze, discover));
         main.Controls.Add(Ui.Hint("Tip: Ctrl+Alt+1…9 switches background during a meeting, Ctrl+Alt+0 shows the fallback image."));
 
         main.Controls.Add(Ui.Caption("Effects"));
@@ -286,6 +288,14 @@ public sealed class MainForm : Form
         LoadFromSettings();
     }
 
+    private void ShowWyze()
+    {
+        using var dlg = new WyzeAccountForm(_app);
+        dlg.ShowDialog(this);
+        _app.CamerasChanged();
+        LoadFromSettings();
+    }
+
     private void ShowDiscovery()
     {
         using var dlg = new DiscoveryForm(_app);
@@ -305,9 +315,33 @@ public sealed class MainForm : Form
             _app.StopVirtualCamera();
             return;
         }
+        if (_app.VirtualCameraNeedsDriver)
+        {
+            var answer = MessageBox.Show(this,
+                "LiveBackdrop needs to add \"LiveBackdrop Camera\" to Windows so meeting apps can see it.\n\nThis is a one-time step and Windows will ask for administrator approval. Install it now?",
+                "Install LiveBackdrop Camera", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+            if (answer != DialogResult.OK) return;
+            _ = InstallThenStartAsync();
+            return;
+        }
         var error = _app.StartVirtualCamera();
         if (error is not null)
             MessageBox.Show(this, error, "Couldn't start the virtual camera", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
+    private async Task InstallThenStartAsync()
+    {
+        _start.Enabled = false;
+        try
+        {
+            var err = await _app.InstallCameraDriverAsync();
+            if (err is not null) { MessageBox.Show(this, err, "LiveBackdrop Camera", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            _options.LoadFromSettings();
+            err = _app.StartVirtualCamera();
+            if (err is not null) MessageBox.Show(this, err, "Couldn't start the virtual camera", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            else MessageBox.Show(this, "Done. In your meeting app, choose \"LiveBackdrop Camera\" as the camera.", "LiveBackdrop Camera", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        finally { _start.Enabled = true; }
     }
 
     private void UpdateStartButton()
@@ -349,7 +383,7 @@ public sealed class MainForm : Form
     {
         if (!_app.HasFfmpeg)
         {
-            _modelText.Text = "ffmpeg.exe wasn't found. Put it next to LiveBackdrop.exe, add it to PATH, or set it under Options.";
+            _modelText.Text = "ffmpeg.exe is missing from the LiveBackdrop folder. Reinstall LiveBackdrop, or set its path under Options.";
             _modelButton.Text = "Get ffmpeg";
             _modelBanner.Visible = true;
             return;

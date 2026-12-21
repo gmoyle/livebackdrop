@@ -1,11 +1,12 @@
 namespace LiveBackdrop.Core.Output;
 
 /// <summary>
-/// Memory layout of the shared-memory frame queue read by the OBS Virtual
-/// Camera DirectShow filter ("OBSVirtualCamVideo"). Mirrors
-/// <c>shared-memory-queue.c</c> in obs-studio's win-dshow plugin: a header,
-/// then three NV12 frame slots, each preceded by a 32-byte frame header whose
-/// first 8 bytes are the timestamp. Slots are 32-byte aligned.
+/// Memory layout of the shared-memory frame queue between LiveBackdrop and
+/// its virtual-camera driver (native/LiveBackdropCam). The same layout is used
+/// by OBS Studio's virtual camera (<c>shared-memory-queue.c</c>), so the app
+/// can also feed that driver as a fallback: a header, then three NV12 frame
+/// slots, each preceded by a 32-byte frame header whose first 8 bytes are the
+/// timestamp. Slots are 32-byte aligned.
 /// </summary>
 /// <remarks>
 /// Header (little-endian):
@@ -16,9 +17,12 @@ namespace LiveBackdrop.Core.Output;
 /// </code>
 /// sizeof = 80, aligned to 96.
 /// </remarks>
-public sealed class ObsQueueLayout
+public sealed class FrameQueueLayout
 {
-    public const string MappingName = "OBSVirtualCamVideo";
+    /// <summary>Shared-memory name read by the LiveBackdrop Camera driver.</summary>
+    public const string LiveBackdropMappingName = "LiveBackdropCamVideo";
+    /// <summary>Shared-memory name read by OBS Studio's virtual camera driver.</summary>
+    public const string ObsMappingName = "OBSVirtualCamVideo";
     public const int HeaderSize = 80;
     public const int FrameHeaderSize = 32;
 
@@ -35,7 +39,7 @@ public sealed class ObsQueueLayout
     /// <summary>Frame interval in 100 ns units, as OBS stores it.</summary>
     public ulong Interval { get; }
 
-    public ObsQueueLayout(int width, int height, int fps)
+    public FrameQueueLayout(int width, int height, int fps)
     {
         Width = width;
         Height = height;

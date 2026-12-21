@@ -25,6 +25,8 @@ public sealed class CamerasForm : Form
 
         var add = new Button { Text = "Add…", AutoSize = true };
         add.Click += (_, _) => Add();
+        var wyze = new Button { Text = "Wyze cameras…", AutoSize = true };
+        wyze.Click += (_, _) => { using var d = new WyzeAccountForm(_app); d.ShowDialog(this); Reload(); };
         var find = new Button { Text = "Find on network…", AutoSize = true };
         find.Click += (_, _) => { using var d = new DiscoveryForm(_app); d.ShowDialog(this); Reload(); };
         var edit = new Button { Text = "Edit…", AutoSize = true };
@@ -38,7 +40,7 @@ public sealed class CamerasForm : Form
         var close = new Button { Text = "Close", AutoSize = true, DialogResult = DialogResult.OK };
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, FlowDirection = FlowDirection.TopDown, Width = 150, Padding = new Padding(8) };
-        foreach (var b in new[] { add, find, edit, remove, up, down, close }) { b.Width = 130; b.AutoSize = false; buttons.Controls.Add(b); }
+        foreach (var b in new[] { add, wyze, find, edit, remove, up, down, close }) { b.Width = 130; b.AutoSize = false; buttons.Controls.Add(b); }
         var hint = new Label
         {
             Dock = DockStyle.Bottom, Height = 36, Padding = new Padding(8), ForeColor = SystemColors.GrayText,
@@ -72,6 +74,7 @@ public sealed class CamerasForm : Form
         CameraKind.Rtsp => "RTSP",
         CameraKind.Http => "HTTP",
         CameraKind.File => "File",
+        CameraKind.Wyze => "Wyze",
         _ => k.ToString(),
     };
 
@@ -91,6 +94,13 @@ public sealed class CamerasForm : Form
     private void Edit()
     {
         if (Selected is not { } cam) return;
+        if (cam.Kind == CameraKind.Wyze)
+        {
+            // Address and key come from the Wyze account; only the name is editable here.
+            var name = Ui.Prompt(this, "Rename camera", "Name for this camera:", cam.Name);
+            if (!string.IsNullOrWhiteSpace(name)) { cam.Name = name.Trim(); _app.CamerasChanged(); Reload(cam.Id); }
+            return;
+        }
         using var dlg = new CameraEditForm(_app, cam, isNew: false);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         _app.CamerasChanged();

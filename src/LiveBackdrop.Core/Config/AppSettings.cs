@@ -51,8 +51,8 @@ public sealed class AppSettings
     public bool StartMinimized { get; set; }
     public bool RunAtStartup { get; set; }
     public bool EnableHotkeys { get; set; } = true;
-    public string? WyzeBridgeUrl { get; set; } = "http://localhost:5000";
-    public string? WyzeBridgeApiKey { get; set; }
+    /// <summary>Wyze sign-in, used to list cameras and refresh their addresses. Secrets are DPAPI-protected.</summary>
+    public WyzeAccount? Wyze { get; set; }
 
     public CameraDefinition? FindCamera(string? id) =>
         id is null ? null : Cameras.FirstOrDefault(c => c.Id == id);
@@ -77,4 +77,15 @@ public sealed class AppSettings
     }
 
     private static int Even(int v) => v & ~1;
+}
+
+public sealed class WyzeAccount
+{
+    public string Email { get; set; } = "";
+    public string? ProtectedPassword { get; set; }
+    public string ApiId { get; set; } = "";
+    public string? ProtectedApiKey { get; set; }
+
+    public bool IsComplete => !string.IsNullOrWhiteSpace(Email) && !string.IsNullOrEmpty(ProtectedPassword)
+                              && !string.IsNullOrWhiteSpace(ApiId) && !string.IsNullOrEmpty(ProtectedApiKey);
 }

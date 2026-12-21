@@ -2,47 +2,26 @@ using LiveBackdrop.Core.Diagnostics;
 
 namespace LiveBackdrop.Core.Discovery;
 
-/// <summary>Runs every discovery method in parallel and merges the results.</summary>
+/// <summary>Finds ONVIF IP cameras on the local network. (Wyze cameras come from the Wyze account instead.)</summary>
 public sealed class CameraDiscoveryService
 {
-    private readonly HttpClient _http;
     private readonly ILogger _log;
 
-    public CameraDiscoveryService(HttpClient http, ILogger? log = null)
-    {
-        _http = http;
-        _log = log ?? NullLogger.Instance;
-    }
+    public CameraDiscoveryService(ILogger? log = null) => _log = log ?? NullLogger.Instance;
 
     public sealed record Result(IReadOnlyList<DiscoveredCamera> Cameras, IReadOnlyList<string> Problems);
 
-    public async Task<Result> DiscoverAsync(string? wyzeBridgeUrl, string? wyzeApiKey, CancellationToken ct = default)
+    public async Task<Result> DiscoverAsync(CancellationToken ct = default)
     {
-        var problems = new List<string>();
-        var onvif = Guard("ONVIF", () => OnvifDiscovery.DiscoverAsync(TimeSpan.FromSeconds(3), _log, ct));
-        var wyze = string.IsNullOrWhiteSpace(wyzeBridgeUrl)
-            ? Task.FromResult<IReadOnlyList<DiscoveredCamera>>(Array.Empty<DiscoveredCamera>())
-            : Guard("wyze-bridge", async () =>
-            {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(4));
-                return await WyzeBridgeDiscovery.DiscoverAsync(_http, wyzeBridgeUrl!, wyzeApiKey, timeout.Token).ConfigureAwait(false);
-            });
-
-        await Task.WhenAll(onvif, wyze).ConfigureAwait(false);
-        var all = wyze.Result.Concat(onvif.Result).ToList();
-        return new Result(all, problems);
-
-        async Task<IReadOnlyList<DiscoveredCamera>> Guard(string what, Func<Task<IReadOnlyList<DiscoveredCamera>>> run)
+        try
         {
-            try { return await run().ConfigureAwait(false); }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                var msg = ex is OperationCanceledException ? "timed out" : ex.Message;
-                lock (problems) problems.Add($"{what}: {msg}");
-                _log.Info($"Discovery via {what} found nothing: {msg}");
-                return Array.Empty<DiscoveredCamera>();
-            }
+            var cams = await OnvifDiscovery.DiscoverAsync(TimeSpan.FromSeconds(3), _log, ct).ConfigureAwait(false);
+            return new Result(cams, Array.Empty<string>());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _log.Info("ONVIF discovery failed: " + ex.Message);
+            return new Result(Array.Empty<DiscoveredCamera>(), new[] { "ONVIF: " + ex.Message });
         }
     }
 }

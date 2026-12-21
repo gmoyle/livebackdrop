@@ -18,8 +18,10 @@ public sealed class OptionsPanel : UserControl
     private readonly ComboBox _quality = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
     private readonly CheckBox _gpu = new() { Text = "Use the GPU for background removal", AutoSize = true };
     private readonly TextBox _ffmpeg = new() { Width = 230, PlaceholderText = "Auto-detect" };
-    private readonly TextBox _bridge = new() { Width = 300, PlaceholderText = "http://192.168.1.10:5000" };
-    private readonly TextBox _bridgeKey = new() { Width = 300, PlaceholderText = "API key (only if WB_AUTH is on)", UseSystemPasswordChar = true };
+    private readonly Label _driverStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
+    private readonly Button _driverInstall = new() { AutoSize = true };
+    private readonly Button _driverRemove = new() { Text = "Remove", AutoSize = true };
+    private readonly Label _wyzeStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
     private readonly CheckBox _startup = new() { Text = "Start with Windows", AutoSize = true };
     private readonly CheckBox _minimized = new() { Text = "Start minimised to the tray", AutoSize = true };
     private readonly CheckBox _autoCam = new() { Text = "Start the virtual camera on launch", AutoSize = true };
@@ -35,7 +37,17 @@ public sealed class OptionsPanel : UserControl
         _app = app;
         var col = Ui.Column();
 
-        col.Controls.Add(Ui.Caption("Virtual camera output"));
+        col.Controls.Add(Ui.Caption("Virtual camera"));
+        col.Controls.Add(_driverStatus);
+        col.Controls.Add(Ui.Row(_driverInstall, _driverRemove));
+        _driverInstall.Click += async (_, _) => await DriverAsync(install: true);
+        _driverRemove.Click += async (_, _) =>
+        {
+            if (MessageBox.Show(this, "Remove the LiveBackdrop Camera from Windows? Meeting apps will no longer see it.", "LiveBackdrop",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                await DriverAsync(install: false);
+        };
+        col.Controls.Add(Ui.Caption("Output size"));
         col.Controls.Add(Ui.Row(_resolution, _fps));
         col.Controls.Add(Ui.Caption("Background removal quality"));
         col.Controls.Add(_quality);
@@ -57,10 +69,13 @@ public sealed class OptionsPanel : UserControl
         apply.Click += (_, _) => ApplyEngine();
         col.Controls.Add(apply);
 
-        col.Controls.Add(Ui.Caption("Wyze cameras (via docker-wyze-bridge)"));
-        col.Controls.Add(_bridge);
-        col.Controls.Add(_bridgeKey);
-        col.Controls.Add(Ui.Hint("Used by \"Find cameras…\". The bridge republishes your Wyze cameras as local RTSP streams."));
+        col.Controls.Add(Ui.Caption("Wyze account"));
+        col.Controls.Add(_wyzeStatus);
+        var wyze = new Button { Text = "Wyze cameras…", AutoSize = true };
+        wyze.Click += (_, _) => { using var d = new WyzeAccountForm(_app); d.ShowDialog(this); UpdateStatusLabels(); };
+        var forget = new Button { Text = "Forget account", AutoSize = true };
+        forget.Click += (_, _) => { _app.Settings.Wyze = null; _app.SaveNow(); UpdateStatusLabels(); };
+        col.Controls.Add(Ui.Row(wyze, forget));
 
         col.Controls.Add(Ui.Caption("Behaviour"));
         col.Controls.AddRange(new Control[] { _startup, _minimized, _autoCam, _hotkeys });
@@ -75,8 +90,6 @@ public sealed class OptionsPanel : UserControl
         foreach (var f in FrameRates) _fps.Items.Add($"{f} fps");
         foreach (var (t, _) in Qualities) _quality.Items.Add(t);
 
-        _bridge.Leave += (_, _) => Save(s => s.WyzeBridgeUrl = NullIfEmpty(_bridge.Text));
-        _bridgeKey.Leave += (_, _) => Save(s => s.WyzeBridgeApiKey = NullIfEmpty(_bridgeKey.Text));
         _minimized.CheckedChanged += (_, _) => Save(s => s.StartMinimized = _minimized.Checked);
         _autoCam.CheckedChanged += (_, _) => Save(s => s.StartVirtualCameraOnLaunch = _autoCam.Checked);
         _hotkeys.CheckedChanged += (_, _) => { Save(s => s.EnableHotkeys = _hotkeys.Checked); if (!_loading) HotkeysToggled?.Invoke(); };
@@ -102,8 +115,6 @@ public sealed class OptionsPanel : UserControl
             _quality.SelectedIndex = q < 0 ? 2 : q;
             _gpu.Checked = s.UseGpu;
             _ffmpeg.Text = s.FfmpegPath ?? "";
-            _bridge.Text = s.WyzeBridgeUrl ?? "";
-            _bridgeKey.Text = s.WyzeBridgeApiKey ?? "";
             _startup.Checked = SafeIsStartupEnabled(s.RunAtStartup);
             _minimized.Checked = s.StartMinimized;
             _autoCam.Checked = s.StartVirtualCameraOnLaunch;
@@ -111,6 +122,39 @@ public sealed class OptionsPanel : UserControl
             _stall.Value = Math.Clamp(s.StallTimeoutSeconds, 2, 120);
         }
         finally { _loading = false; }
+        UpdateStatusLabels();
+    }
+
+    private void UpdateStatusLabels()
+    {
+        bool installed = VirtualCameraDriver.IsInstalled();
+        bool repair = installed && VirtualCameraDriver.NeedsRepair();
+        _driverStatus.Text = installed
+            ? (repair ? "Installed from a different folder — click Repair to use this copy." : "\"LiveBackdrop Camera\" is installed. Choose it as the camera in Zoom, Teams, Meet…")
+            : VirtualCameraDriver.IsObsInstalled()
+                ? "Using OBS's virtual camera for now. Install LiveBackdrop's own camera to appear as \"LiveBackdrop Camera\"."
+                : "Not installed. Installing needs a one-time administrator approval.";
+        _driverInstall.Text = installed ? (repair ? "Repair" : "Reinstall") : "Install camera";
+        _driverRemove.Visible = installed;
+
+        _wyzeStatus.Text = _app.Settings.Wyze is { IsComplete: true } w
+            ? $"Signed in as {w.Email}. Camera addresses are refreshed automatically when LiveBackdrop starts."
+            : "Not signed in. Add Wyze cameras directly — no bridge or Docker needed.";
+    }
+
+    private async Task DriverAsync(bool install)
+    {
+        _driverInstall.Enabled = _driverRemove.Enabled = false;
+        try
+        {
+            var err = install ? await _app.InstallCameraDriverAsync() : await _app.UninstallCameraDriverAsync();
+            if (err is not null) MessageBox.Show(this, err, "LiveBackdrop Camera", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _driverInstall.Enabled = _driverRemove.Enabled = true;
+            UpdateStatusLabels();
+        }
     }
 
     private static bool SafeIsStartupEnabled(bool fallback)

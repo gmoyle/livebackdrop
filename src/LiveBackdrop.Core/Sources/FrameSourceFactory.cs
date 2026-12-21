@@ -1,4 +1,5 @@
 using LiveBackdrop.Core.Config;
+using LiveBackdrop.Core.Wyze;
 
 namespace LiveBackdrop.Core.Sources;
 
@@ -12,22 +13,68 @@ public sealed class FfmpegFrameSourceFactory : IFrameSourceFactory
 {
     private readonly string _ffmpeg;
     private readonly ISecretProtector _secrets;
+    private readonly IStreamRelay? _relay;
 
-    public FfmpegFrameSourceFactory(string ffmpegPath, ISecretProtector secrets)
+    /// <param name="relay">Needed for Wyze cameras (the bundled go2rtc); null disables them.</param>
+    public FfmpegFrameSourceFactory(string ffmpegPath, ISecretProtector secrets, IStreamRelay? relay = null)
     {
         _ffmpeg = ffmpegPath;
         _secrets = secrets;
+        _relay = relay;
     }
 
     public IFrameSource Create(CameraDefinition camera, DecodeTarget target)
     {
+        string? secret = string.IsNullOrEmpty(camera.ProtectedPassword) ? null : _secrets.Unprotect(camera.ProtectedPassword);
+
+        if (camera.Kind == CameraKind.Wyze)
+        {
+            if (_relay is null) throw new FrameSourceException("Wyze streaming isn't available: go2rtc wasn't found next to LiveBackdrop.");
+            if (string.IsNullOrEmpty(secret)) throw new FrameSourceException("This Wyze camera's key is missing. Refresh it from your Wyze account.");
+            var source = WyzeStreamUrl.WithKey(camera.Address, secret);
+            var name = "wyze_" + new string((WyzeStreamUrl.Mac(camera.Address) ?? camera.Id).Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+            return new RelayedFrameSource(_relay, name, source, url =>
+            {
+                var rtsp = new CameraDefinition { Kind = CameraKind.Rtsp, Address = url, RtspOverTcp = true, Name = camera.Name };
+                return new FfmpegFrameSource(_ffmpeg, FfmpegArguments.ForStream(rtsp, url, target), target.Width, target.Height, $"{camera.Name} (Wyze)");
+            }, $"{camera.Name} (Wyze)");
+        }
+
         string address = camera.Address.Trim();
         if (camera.Kind is CameraKind.Rtsp or CameraKind.Http)
-        {
-            string? password = string.IsNullOrEmpty(camera.ProtectedPassword) ? null : _secrets.Unprotect(camera.ProtectedPassword);
-            address = FfmpegArguments.WithCredentials(address, camera.Username, password);
-        }
+            address = FfmpegArguments.WithCredentials(address, camera.Username, secret);
         var args = FfmpegArguments.ForStream(camera, address, target);
         return new FfmpegFrameSource(_ffmpeg, args, target.Width, target.Height, $"{camera.Name} ({FfmpegArguments.Redact(address)})");
     }
+}
+
+/// <summary>Asks a relay (go2rtc) for a local URL, then decodes that.</summary>
+public sealed class RelayedFrameSource : IFrameSource
+{
+    private readonly IStreamRelay _relay;
+    private readonly string _name, _source;
+    private readonly Func<string, IFrameSource> _inner;
+    private IFrameSource? _current;
+
+    public string Description { get; }
+
+    public RelayedFrameSource(IStreamRelay relay, string name, string source, Func<string, IFrameSource> inner, string description)
+    {
+        _relay = relay; _name = name; _source = source; _inner = inner;
+        Description = description;
+    }
+
+    public async Task RunAsync(FrameCallback onFrame, CancellationToken cancellationToken)
+    {
+        string url;
+        try { url = await _relay.PrepareAsync(_name, _source, cancellationToken).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new FrameSourceException("Couldn't start the Wyze stream: " + ex.Message, ex);
+        }
+        _current = _inner(url);
+        await _current.RunAsync(onFrame, cancellationToken).ConfigureAwait(false);
+    }
+
+    public void Dispose() => _current?.Dispose();
 }

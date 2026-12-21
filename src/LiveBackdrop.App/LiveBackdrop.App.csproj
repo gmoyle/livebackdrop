@@ -24,4 +24,12 @@
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 
+  <!-- Bundled helpers, staged into /redist by CI (or scripts/fetch-redist.ps1):
+       LiveBackdropCam64.dll / LiveBackdropCam32.dll (our virtual camera),
+       go2rtc.exe (Wyze streaming), ffmpeg.exe (decoding). -->
+  <ItemGroup>
+    <Content Include="$(MSBuildThisFileDirectory)..\..\redist\*.*" Link="%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

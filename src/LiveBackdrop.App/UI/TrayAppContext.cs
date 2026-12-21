@@ -40,10 +40,12 @@ public sealed class TrayAppContext : ApplicationContext
         _tray = new NotifyIcon { Icon = AppIcons.Idle, Text = "LiveBackdrop", ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => ShowWindow();
 
-        _app.VirtualCameraChanged += on => { _tray.Icon = on ? AppIcons.Live : AppIcons.Idle; _tray.Text = on ? "LiveBackdrop — camera on" : "LiveBackdrop"; };
+        _app.VirtualCameraChanged += on => { _tray.Icon = on ? AppIcons.Live : AppIcons.Idle; _tray.Text = on ? "LiveBackdrop — " + _app.VirtualCameraName + " on" : "LiveBackdrop"; };
         _app.StatusChanged += OnStatus;
         OptionsPanel.HotkeysToggled += RegisterHotkeys;
         RegisterHotkeys();
+
+        _ = _app.RefreshWyzeCamerasAsync();
 
         if (_app.Settings.StartVirtualCameraOnLaunch)
         {

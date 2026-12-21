@@ -7,7 +7,8 @@ Projects
 | Project | Target | Contents |
 |---|---|---|
 | `src/LiveBackdrop.Core` | `net8.0` (any OS) | Imaging, sources, segmentation, discovery, pipeline, settings. No Win32. |
-| `src/LiveBackdrop.App` | `net8.0-windows` | WinForms tray app, OBS virtual-camera sink, DPAPI, hotkeys, start-at-login. |
+| `src/LiveBackdrop.App` | `net8.0-windows` | WinForms tray app, camera-driver install, DPAPI, hotkeys, start-at-login. |
+| `native/LiveBackdropCam` | C++ (CMake) | DirectShow virtual camera DLL, x64 + x86. |
 | `tests/LiveBackdrop.Core.Tests` | `net8.0` | xUnit tests for Core, including optional real-ffmpeg and real-model tests. |
 
 Pixel format
@@ -76,14 +77,44 @@ Camera switches and effect changes are safe from any thread and take effect on
 the next frame. A segmenter that fails to load degrades to pass-through
 instead of stopping the pipeline.
 
-Output
-------
+Virtual camera
+--------------
 
-`ObsVirtualCameraSink` (App) writes NV12 frames into the `OBSVirtualCamVideo`
-shared-memory queue that the OBS Virtual Camera DirectShow filter reads: an
-80-byte header (aligned to 96), then three 32-byte-aligned slots, each holding
-a 32-byte frame header (timestamp) plus NV12 data. The layout and its
-arithmetic live in `Core/Output/ObsQueueLayout` and are unit tested.
+Two halves that share a named memory-mapped queue:
+
+* **Writer**: `Core/Output/SharedMemoryCameraSink` runs in the app. It holds an
+  80-byte header (aligned to 96), then three 32-byte-aligned slots, each a
+  32-byte frame header (timestamp) plus an NV12 frame. The layout lives in
+  `FrameQueueLayout` and is unit tested. It's the same format OBS uses, so the
+  app can feed OBS's driver if that's what's installed.
+* **Driver**: `native/LiveBackdropCam`, about 900 lines of C++ with no
+  DirectShow base-class dependency. It is a DirectShow source filter
+  registered in the *Video Capture Sources* category as "LiveBackdrop
+  Camera". Meeting apps load it in-process like any webcam. On each tick
+  its streaming thread copies the newest frame from the queue and converts
+  it to the negotiated format (NV12, YUY2 or I420, nearest-neighbour scaled
+  if the app picked another size). If LiveBackdrop isn't publishing, it shows
+  a dark placeholder instead. It handles the writer restarting or crashing.
+  64- and 32-bit builds are produced. `regsvr32`, run elevated once from
+  the app, registers them.
+
+CI registers the driver on a Windows runner, publishes a known colour, and
+captures it back with `ffmpeg -f dshow`, the same path a meeting app takes.
+
+Wyze
+----
+
+`Core/Wyze/WyzeCloudClient` signs in with the account's developer API key
+and lists cameras. Each camera has a local IP, P2P id, key (`enr`), MAC,
+model and DTLS flag; the client mirrors go2rtc's `pkg/wyze/cloud.go`. A saved
+Wyze camera stores a `wyze://` source without its key, and the key is
+DPAPI-encrypted separately.
+
+To stream, `Go2RtcHost` runs the bundled go2rtc on 127.0.0.1, with random
+free ports and other listeners off. The host registers the stream with its
+API (`PUT /api/streams`) and ffmpeg reads the resulting local RTSP URL. The
+registration happens on every (re)connect, so a restarted go2rtc recovers by
+itself, and keys are never written to disk in go2rtc's config.
 
 Discovery (`Core/Discovery`)
 ----------------------------
@@ -91,9 +122,8 @@ Discovery (`Core/Discovery`)
 * **ONVIF**: WS-Discovery probe for `NetworkVideoTransmitter`, sent from every
   IPv4 interface. Selecting a result runs `GetCapabilities` →
   `GetProfiles` → `GetStreamUri` with a WS-Security UsernameToken digest.
-* **Wyze**: reads `/api` from docker-wyze-bridge. It accepts both object and
-  array response shapes and builds `rtsp://<bridge>:8554/<name_uri>` when no
-  URL is given.
+* **Wyze**: the account's camera list (see *Wyze* above). Saved cameras'
+  IP addresses are refreshed from it at startup.
 
 Settings
 --------

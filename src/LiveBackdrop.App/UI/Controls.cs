@@ -19,6 +19,27 @@ internal static class Ui
         FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Dock = DockStyle.Fill, Padding = new Padding(10),
     };
 
+    /// <summary>A one-line text prompt. Returns null when cancelled.</summary>
+    public static string? Prompt(IWin32Window owner, string title, string label, string value)
+    {
+        using var f = new Form
+        {
+            Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+            StartPosition = FormStartPosition.CenterParent, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12),
+        };
+        var box = new TextBox { Text = value, Width = 280 };
+        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
+        var col = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true };
+        col.Controls.Add(new Label { Text = label, AutoSize = true });
+        col.Controls.Add(box);
+        col.Controls.Add(Row(ok, cancel));
+        f.Controls.Add(col);
+        f.AcceptButton = ok;
+        f.CancelButton = cancel;
+        return f.ShowDialog(owner) == DialogResult.OK ? box.Text : null;
+    }
+
     public static FlowLayoutPanel Row(params Control[] controls)
     {
         var p = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, WrapContents = false, Margin = new Padding(0) };

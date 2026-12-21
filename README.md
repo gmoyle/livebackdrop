@@ -6,9 +6,11 @@ LiveBackdrop
 LiveBackdrop is a Windows tray app that takes your webcam, cuts you out with
 on-device AI, and places you in front of a *live* background — your Wyze garden
 camera, any RTSP/IP camera, or a looping video — then presents the result as a
-webcam that Zoom, Teams, Google Meet, Slack, Discord and others can select.
+webcam — **"LiveBackdrop Camera"** — that Zoom, Teams, Google Meet, Slack,
+Discord and others can select.
 
-No OBS scenes to set up, no cloud processing: every frame stays on your PC.
+One download, nothing else to install: no OBS, no Docker, no Wyze bridge, and
+no cloud processing. Every frame stays on your PC.
 
 ```
  Foreground camera   Built-in webcam            ▾
@@ -21,17 +23,18 @@ No OBS scenes to set up, no cloud processing: every frame stays on your PC.
 
 * Platform: Windows 10 (2004+) / Windows 11, x64
 * Language: C# / .NET 8, WinForms
-* Status: **0.1 — first working build.** The engine is covered by tests and
-  runs end-to-end; the Windows UI and virtual-camera output have been
-  compiled but not yet tried on a Windows machine.
+* Status: **0.2.** The engine, the virtual camera driver and the Wyze relay are
+  tested end-to-end on Windows in CI; the UI has not yet been tried by hand.
 
 Features
 --------
 
 | | |
 |---|---|
-| **Live backgrounds** | Any RTSP or HTTP camera, Wyze cameras (via docker-wyze-bridge), a webcam, or a video/image file. |
-| **Camera discovery** | "Find cameras…" scans for ONVIF IP cameras and asks your Wyze bridge for its camera list; ONVIF stream addresses are resolved for you after signing in. |
+| **Live backgrounds** | Wyze cameras, any RTSP or HTTP camera, a webcam, or a video/image file. |
+| **Wyze, built in** | Sign in once and pick cameras. Video streams directly from the camera over your home network through a built-in relay (go2rtc) — no bridge, no Docker. |
+| **Camera discovery** | "Find IP cameras…" scans for ONVIF cameras and resolves their stream addresses after you sign in to the camera. |
+| **Own virtual camera** | "LiveBackdrop Camera", a native DirectShow driver in 64- and 32-bit builds. Installing it is one Windows administrator prompt, from inside the app. |
 | **AI background removal** | Robust Video Matting, run locally with ONNX Runtime on any DirectX 12 GPU (NVIDIA, AMD, Intel) or the CPU. It's a *video* matting model, so hair and edges stay stable between frames. |
 | **Look controls** | Background blur, brightness, contrast, saturation and warmth; brightness/saturation for you; edge smoothing and softness; mirror. All apply live. |
 | **Switch mid-meeting** | Tray menu or global hotkeys: **Ctrl+Alt+1…9** pick a background camera, **Ctrl+Alt+0** the fallback image, **Ctrl+Alt+R** toggles removal. |
@@ -43,43 +46,58 @@ Features
 Getting started
 ---------------
 
-1. **Install OBS Studio once** (free, [obsproject.com](https://obsproject.com)).
-   LiveBackdrop uses the *OBS Virtual Camera* driver that it installs. You
-   don't need to open or configure OBS — just don't turn on OBS's own
-   "Start Virtual Camera" at the same time.
-2. **Get ffmpeg**: put `ffmpeg.exe` next to `LiveBackdrop.exe` (or on your
-   PATH). Any recent build works, e.g. the "essentials" build from
-   [gyan.dev](https://www.gyan.dev/ffmpeg/builds/).
-3. **Run LiveBackdrop.** The first time you use background removal it offers
-   a one-time 15 MB model download (checked against a pinned SHA-256).
-4. **Add cameras**: *Cameras…* to add your webcam and streams by hand, or
-   *Find cameras…* to scan the network.
-5. Pick your **foreground camera** and **live background**, then
-   **Start Virtual Camera**. In your meeting app, choose **"OBS Virtual Camera"**
-   as the camera.
+1. Download and unzip LiveBackdrop, then run `LiveBackdrop.exe`.
+2. Click **Start Virtual Camera**. The first time, LiveBackdrop offers to add
+   **LiveBackdrop Camera** to Windows; approve the administrator prompt once.
+3. The first time you use background removal it offers a one-time 15 MB model
+   download (checked against a pinned SHA-256).
+4. Add cameras: **Wyze…** for Wyze cameras, **Find IP cameras…** for
+   ONVIF cameras, or **Cameras…** to add your webcam or any stream by address.
+5. Pick your **foreground camera** and **live background**. In your meeting
+   app, choose **LiveBackdrop Camera**.
 
 ### Wyze cameras
 
-Wyze cameras don't offer ONVIF, and Wyze's RTSP firmware is discontinued for
-most models. The dependable route is
-[docker-wyze-bridge](https://github.com/mrlt8/docker-wyze-bridge), which signs
-in to your Wyze account and republishes each camera as a local RTSP stream
-(`rtsp://<bridge>:8554/<camera-name>`). Point LiveBackdrop at the bridge's web
-address under *Options → Wyze cameras* and *Find cameras…* lists every camera
-it serves. If you do run the RTSP firmware, add the camera by its URL
-(`rtsp://user:pass@<camera-ip>/live`).
+Choose **Wyze…**, sign in with your Wyze email and password plus a free Wyze
+**API key ID and API key** (from the
+[Wyze developer console](https://developer-api-console.wyze.com/#/apikey/view)
+— Wyze requires these for any third-party sign-in), and tick the cameras you
+want.
+
+Sign-in is used only to look up each camera's local address and key. The
+video then streams directly from the camera on your network, through a private
+copy of [go2rtc](https://github.com/AlexxIT/go2rtc) that LiveBackdrop runs on
+`127.0.0.1` only. When the router hands a camera a new IP address, LiveBackdrop
+picks it up from the account the next time it starts.
+
+* Supported: Wyze cameras that use Wyze's TUTK protocol with current
+  (DTLS) firmware — Cam v2, v3, v3 Pro, v4, Pan v1–v3, Outdoor, Floodlight,
+  Video Doorbell v1/v2 and similar.
+* Not yet: Wyze's newer **Gwell**-based models (Cam OG, OG Telephoto,
+  Pan v4). LiveBackdrop lists them but marks them unsupported.
+* Accounts with two-step verification can't sign in with an API key. Use a
+  second Wyze account the cameras are shared with.
+
+### Already have OBS?
+
+If OBS Studio's virtual camera is installed and you haven't installed
+LiveBackdrop Camera, LiveBackdrop feeds OBS's camera instead. Both drivers use
+the same frame-queue format.
 
 Building
 --------
 
 ```powershell
+./scripts/fetch-redist.ps1          # builds the camera driver, downloads go2rtc + ffmpeg (hash-checked)
 dotnet build LiveBackdrop.sln -c Release
 dotnet test  LiveBackdrop.sln
 dotnet publish src/LiveBackdrop.App -c Release -r win-x64 --self-contained -o dist/LiveBackdrop
 ```
 
-The `build` GitHub Actions workflow does the same on `windows-latest` and
-uploads the published app as an artifact on every push.
+The `build` GitHub Actions workflow does the same on `windows-latest`. It
+also registers the camera driver, captures frames back from it through
+DirectShow as a meeting app would, and relays a stream through go2rtc. Then it
+uploads the complete app folder as an artifact on every push.
 
 `LiveBackdrop.Core` targets plain `net8.0`, so the engine builds and its tests
 run on Linux and macOS too. Integration tests use the real `ffmpeg` if it's
@@ -93,25 +111,24 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). In short:
 
 ```
 webcam ─ffmpeg─► ResilientFrameSource ─► segmentation thread ─(frame+mask)─┐
-                                                                            ├─► render thread ─► OBS Virtual Camera
-garden cam ─ffmpeg─► ResilientFrameSource ─► blur / colour ─────────────────┘        (30 fps)    └─► preview
+                                                                            ├─► render thread ─► shared memory ─► LiveBackdrop Camera
+Wyze cam ─go2rtc─ffmpeg─► ResilientFrameSource ─► blur / colour ────────────┘        (30 fps)    └─► preview      (DirectShow DLL in Zoom/Teams/…)
                          └─ offline? ─► fallback image
 ```
 
 Known limitations
 -----------------
 
-* **Needs the OBS Virtual Camera driver.** A native Windows 11 virtual camera
-  (`MFCreateVirtualCamera`) that removes this dependency is the obvious next
-  step; outputs are pluggable (`IFrameSink`).
-* Apps see the camera as "OBS Virtual Camera", not "LiveBackdrop".
-* Not yet tested on real Windows hardware, so expect rough edges in the UI.
-* No installer yet; run it from the published folder.
+* LiveBackdrop Camera is a DirectShow camera. Desktop meeting apps and
+  browsers see it. Apps that only use Windows 11's newer camera stack, such
+  as the built-in Camera app, don't. A Windows 11 Media Foundation virtual
+  camera is the natural follow-up.
+* Gwell-based Wyze models aren't supported yet (see above).
+* No installer yet; run it from the unzipped folder.
 
 Licensing note
 --------------
 
-The background-removal model, [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting),
-is GPL-3.0. LiveBackdrop downloads it at first use rather than bundling it.
-FFmpeg and OBS are separate programs that the user installs. Choose a licence
-for this repository with that in mind; GPL-3.0 is the simplest compatible choice.
+See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The bundled FFmpeg
+build and the background-removal model (downloaded at first use) are GPL-3.0,
+so GPL-3.0 is the simplest licence for this repository.

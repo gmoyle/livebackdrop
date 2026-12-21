@@ -4,7 +4,7 @@ using LiveBackdrop.Core.Sources;
 
 namespace LiveBackdrop.App.UI;
 
-/// <summary>Scans the network for ONVIF cameras and the Wyze bridge, and adds the chosen ones.</summary>
+/// <summary>Scans the network for ONVIF IP cameras (Wyze cameras come from the Wyze account).</summary>
 public sealed class DiscoveryForm : Form
 {
     private readonly AppController _app;
@@ -26,8 +26,15 @@ public sealed class DiscoveryForm : Form
         _list.Columns.Add("Details", 150);
 
         var cancel = new Button { Text = "Close", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var wyze = new Button { Text = "Wyze cameras…", AutoSize = true };
+        wyze.Click += (_, _) =>
+        {
+            using var dlg = new WyzeAccountForm(_app);
+            dlg.ShowDialog(this);
+            if (dlg.Added > 0) { DialogResult = DialogResult.OK; Close(); }
+        };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
-        bar.Controls.AddRange(new Control[] { cancel, _add, _scan });
+        bar.Controls.AddRange(new Control[] { cancel, _add, _scan, wyze });
 
         Controls.Add(_list);
         Controls.Add(_status);
@@ -43,11 +50,10 @@ public sealed class DiscoveryForm : Form
     {
         _scan.Enabled = _add.Enabled = false;
         _list.Items.Clear();
-        _status.Text = "Scanning the local network (ONVIF) and the Wyze bridge…";
+        _status.Text = "Scanning the local network for IP cameras (ONVIF)…";
         try
         {
-            var svc = new CameraDiscoveryService(AppController.Http, _app.Log);
-            var r = await svc.DiscoverAsync(_app.Settings.WyzeBridgeUrl, _app.Settings.WyzeBridgeApiKey);
+            var r = await new CameraDiscoveryService(_app.Log).DiscoverAsync();
             var known = _app.Settings.Cameras.Select(c => c.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var cam in r.Cameras)
             {
@@ -56,7 +62,7 @@ public sealed class DiscoveryForm : Form
                 _list.Items.Add(item);
             }
             _status.Text = r.Cameras.Count == 0
-                ? "No cameras found. Wyze cameras need docker-wyze-bridge (set its address under Options); other cameras need ONVIF enabled. You can always add a stream by its RTSP address."
+                ? "No IP cameras answered. For Wyze cameras click \"Wyze cameras…\". Other cameras need ONVIF turned on, or can be added by their RTSP address."
                 : $"Found {r.Cameras.Count} camera(s). Tick the ones to add." + (r.Problems.Count > 0 ? "  (" + string.Join("; ", r.Problems) + ")" : "");
         }
         catch (Exception ex) { _status.Text = "Scan failed: " + ex.Message; }
