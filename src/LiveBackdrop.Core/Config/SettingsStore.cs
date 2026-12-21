@@ -24,8 +24,7 @@ public sealed class SettingsStore
     }
 
     /// <summary>%AppData%\LiveBackdrop (or the XDG equivalent elsewhere).</summary>
-    public static string DefaultDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LiveBackdrop");
+    public static string DefaultDirectory => AppPaths.Roaming;
 
     public AppSettings Load()
     {

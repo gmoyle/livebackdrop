@@ -15,7 +15,7 @@ public static class ModelStore
     public const long ApproximateBytes = 14_975_696;
 
     public static string UserModelDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiveBackdrop", "models");
+        LiveBackdrop.Core.Config.AppPaths.LocalSub("models");
 
     /// <summary>Explicit path, then a copy shipped next to the app, then the per-user download location.</summary>
     public static string? Find(string? explicitPath = null)

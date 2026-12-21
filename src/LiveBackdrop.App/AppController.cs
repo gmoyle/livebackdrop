@@ -229,8 +229,7 @@ public sealed class AppController : IDisposable
 
     // ---- Always daylight -------------------------------------------------
 
-    private static readonly string DaylightDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiveBackdrop", "daylight");
+    private static readonly string DaylightDir = AppPaths.LocalSub("daylight");
     private volatile DaylightRecorder? _recorder;
     private string? _recordingFor;
     private DateTime _lastRecordAttempt = DateTime.MinValue;
@@ -317,8 +316,7 @@ public sealed class AppController : IDisposable
 
     // ---- Empty-room image (clean plate) ---------------------------------
 
-    private readonly CleanPlateStore _plates = new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiveBackdrop", "plates"));
+    private readonly CleanPlateStore _plates = new(AppPaths.LocalSub("plates"));
 
     /// <summary>The saved empty-room pictures for the current foreground camera, oldest first.</summary>
     public IReadOnlyList<CleanPlate> CleanPlates { get; private set; } = Array.Empty<CleanPlate>();

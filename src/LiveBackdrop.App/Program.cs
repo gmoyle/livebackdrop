@@ -9,7 +9,7 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        using var single = new Mutex(true, @"Local\LiveBackdrop.SingleInstance", out bool first);
+        using var single = new Mutex(true, @"Local\LiveBackdrop.SingleInstance" + InstanceSuffix(), out bool first);
         if (!first)
         {
             MessageBox.Show("LiveBackdrop is already running — look for its icon in the system tray.", "LiveBackdrop", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -19,7 +19,7 @@ internal static class Program
         ApplicationConfiguration.Initialize();
 
         var dir = SettingsStore.DefaultDirectory;
-        var log = new FileLogger(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiveBackdrop", "logs"));
+        var log = new FileLogger(AppPaths.LocalSub("logs"));
         log.Info($"LiveBackdrop {Application.ProductVersion} starting");
 
         Application.ThreadException += (_, e) => Report(log, e.Exception);
@@ -37,6 +37,10 @@ internal static class Program
         Application.Run(new TrayAppContext(app, minimized));
         log.Info("LiveBackdrop exited");
     }
+
+    /// <summary>A test profile (LIVEBACKDROP_DATA_DIR) runs alongside your own copy.</summary>
+    private static string InstanceSuffix() =>
+        AppPaths.Override is { } dir ? "." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(dir.ToLowerInvariant())))[..16] : "";
 
     private static void Report(ILogger log, Exception ex)
     {

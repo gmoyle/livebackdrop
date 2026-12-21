@@ -99,6 +99,22 @@ jobs:
           name: LiveBackdrop-win-x64
           path: dist/LiveBackdrop
 
+      # Starts the published app with a throwaway profile, clicks through the setup
+      # and the main window, and checks nothing is cut off or overlapping.
+      - name: Screen tests
+        shell: pwsh
+        run: |
+          $env:LIVEBACKDROP_UI_APP = (Resolve-Path dist/LiveBackdrop/LiveBackdrop.exe).Path
+          $env:LIVEBACKDROP_UI_SHOTS = "$PWD\screenshots"
+          dotnet test tests/LiveBackdrop.UiTests -c Release --no-build --logger "console;verbosity=normal"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore
+
       - name: Publish GitHub Release
         if: env.RELEASE_TAG != ''
         shell: pwsh
