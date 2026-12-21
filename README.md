@@ -43,7 +43,8 @@ Features
 | **Switch mid-meeting** | Tray menu or global hotkeys: **Ctrl+Alt+1…9** pick a background camera, **Ctrl+Alt+0** the fallback image, **Ctrl+Alt+R** toggles removal. |
 | **Automatic recovery** | Dropped or frozen streams are detected (stall watchdog) and reconnected with exponential backoff, independently for your camera and the background. |
 | **Static fallback** | While the live background is down, your chosen image (or a neutral gradient) is shown instead, and you're notified when it drops and comes back. |
-| **Tray app** | Runs in the system tray; can start with Windows, start minimised and start the virtual camera on launch. |
+| **Camera on demand** | The virtual camera waits on standby and starts working the moment Zoom, Teams or a browser opens it, then idles again a few seconds after they let go. No button to remember, and no CPU, GPU or network used while nobody is watching. |
+| **Tray app** | Runs in the system tray; can start with Windows and start minimised. |
 | **Private** | No cloud video processing. Camera passwords are encrypted with Windows DPAPI. |
 
 Getting started
@@ -57,7 +58,9 @@ Getting started
 4. Add cameras: **Wyze…** for Wyze cameras, **Find IP cameras…** for
    ONVIF cameras, or **Cameras…** to add your webcam or any stream by address.
 5. Pick your **foreground camera** and **live background**. In your meeting
-   app, choose **LiveBackdrop Camera**.
+   app, choose **LiveBackdrop Camera**. From then on LiveBackdrop starts by
+   itself whenever an app opens the camera (turn this off under **Options**
+   to keep it running all the time).
 
 ### Wyze cameras
 

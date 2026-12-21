@@ -68,6 +68,48 @@ public class WindowsEndToEndTests
     }
 
     [Fact]
+    public async Task An_app_opening_the_camera_wakes_a_camera_on_standby()
+    {
+        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("LIVEBACKDROP_VCAM_TEST") != "1" || Ffmpeg is null) return;
+
+        // The app keeps the queue open but produces nothing until someone watches.
+        const int W = 640, H = 360;
+        using var sink = new SharedMemoryCameraSink(FrameQueueLayout.LiveBackdropMappingName, "LiveBackdrop Camera", W, H, 30);
+        sink.Standby();
+        var frame = new Frame(W, H);
+        frame.Fill(b: 200, g: 60, r: 30); // blue-ish
+        using var cts = new CancellationTokenSource();
+        bool woke = false;
+        var app = Task.Run(async () =>
+        {
+            // Like AppController: wait for the driver's heartbeat, then start "processing".
+            while (!cts.IsCancellationRequested && sink.LastConsumer is null) await Task.Delay(50);
+            woke = !cts.IsCancellationRequested;
+            while (!cts.IsCancellationRequested) { sink.Write(frame); await Task.Delay(30); }
+        });
+
+        try
+        {
+            var args = new List<string> { "-hide_banner", "-nostdin", "-loglevel", "error", "-f", "dshow", "-video_size", $"{W}x{H}",
+                "-i", "video=LiveBackdrop Camera", "-frames:v", "90", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1" };
+            Frame? first = null, last = null;
+            using var src = new FfmpegFrameSource(Ffmpeg, args, W, H, "dshow standby");
+            await src.RunAsync(f => { first ??= f.Clone(); last = f.Clone(); }, new CancellationTokenSource(TimeSpan.FromSeconds(30)).Token);
+
+            Assert.True(woke, "The driver never reported the app while showing its placeholder.");
+            int i = (H / 2 * W + W / 2) * 4;
+            Assert.True(first!.Data[i] < 120, "The first frame should be the placeholder, not the app's picture.");
+            Assert.InRange((int)last!.Data[i], 180, 225);  // B: the app's frames arrived once it woke
+            Assert.InRange((int)last.Data[i + 2], 15, 50); // R
+        }
+        finally
+        {
+            cts.Cancel();
+            await app;
+        }
+    }
+
+    [Fact]
     public async Task Virtual_camera_shows_a_placeholder_when_the_app_is_not_publishing()
     {
         if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("LIVEBACKDROP_VCAM_TEST") != "1" || Ffmpeg is null) return;

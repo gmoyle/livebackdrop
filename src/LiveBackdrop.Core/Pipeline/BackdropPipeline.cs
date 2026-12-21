@@ -207,7 +207,17 @@ public sealed class BackdropPipeline : IDisposable
         _log.Info($"Pipeline started at {_w}x{_h}@{_fps}");
     }
 
-    public void Stop()
+    /// <summary>Frees the AI model kept by <c>Stop(keepModel: true)</c>.</summary>
+    public void UnloadModel()
+    {
+        if (_running) return;
+        _segmenter?.Dispose();
+        _segmenter = null;
+        _segmenterFailed = false;
+    }
+
+    /// <param name="keepModel">Keep the AI model loaded so the next Start() is quick (used when idling).</param>
+    public void Stop(bool keepModel = false)
     {
         if (!_running) return;
         _running = false;
@@ -226,10 +236,14 @@ public sealed class BackdropPipeline : IDisposable
         }
         fg?.Dispose();
         bg?.Dispose();
-        _segmenter?.Dispose();
-        _segmenter = null;
-        _segmenterFailed = false;
-        _log.Info("Pipeline stopped");
+        if (keepModel) _segmenter?.Reset();
+        else
+        {
+            _segmenter?.Dispose();
+            _segmenter = null;
+            _segmenterFailed = false;
+        }
+        _log.Info(keepModel ? "Pipeline idle" : "Pipeline stopped");
         PublishStatus();
     }
 

@@ -24,7 +24,8 @@ public sealed class OptionsPanel : UserControl
     private readonly Label _wyzeStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
     private readonly CheckBox _startup = new() { Text = "Start with Windows", AutoSize = true };
     private readonly CheckBox _minimized = new() { Text = "Start minimised to the tray", AutoSize = true };
-    private readonly CheckBox _autoCam = new() { Text = "Start the virtual camera on launch", AutoSize = true };
+    private readonly CheckBox _autoCam = new() { Text = "Turn the virtual camera on at launch", AutoSize = true };
+    private readonly CheckBox _onDemand = new() { Text = "Only work while an app is showing the camera (saves power)", AutoSize = true };
     private readonly CheckBox _hotkeys = new() { Text = "Global hotkeys (Ctrl+Alt+0…9, Ctrl+Alt+R)", AutoSize = true };
     private readonly NumericUpDown _stall = new() { Minimum = 2, Maximum = 120, Width = 60 };
     private bool _loading;
@@ -78,7 +79,7 @@ public sealed class OptionsPanel : UserControl
         col.Controls.Add(Ui.Row(wyze, forget));
 
         col.Controls.Add(Ui.Caption("Behaviour"));
-        col.Controls.AddRange(new Control[] { _startup, _minimized, _autoCam, _hotkeys });
+        col.Controls.AddRange(new Control[] { _startup, _minimized, _autoCam, _onDemand, _hotkeys });
 
         var logs = new LinkLabel { Text = "Open log folder", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
         logs.LinkClicked += (_, _) => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_app.Log.CurrentFile}\"") { UseShellExecute = true });
@@ -92,6 +93,7 @@ public sealed class OptionsPanel : UserControl
 
         _minimized.CheckedChanged += (_, _) => Save(s => s.StartMinimized = _minimized.Checked);
         _autoCam.CheckedChanged += (_, _) => Save(s => s.StartVirtualCameraOnLaunch = _autoCam.Checked);
+        _onDemand.CheckedChanged += (_, _) => Save(s => s.CameraOnDemand = _onDemand.Checked);
         _hotkeys.CheckedChanged += (_, _) => { Save(s => s.EnableHotkeys = _hotkeys.Checked); if (!_loading) HotkeysToggled?.Invoke(); };
         _stall.ValueChanged += (_, _) => Save(s => s.StallTimeoutSeconds = (int)_stall.Value);
         _startup.CheckedChanged += (_, _) =>
@@ -118,6 +120,7 @@ public sealed class OptionsPanel : UserControl
             _startup.Checked = SafeIsStartupEnabled(s.RunAtStartup);
             _minimized.Checked = s.StartMinimized;
             _autoCam.Checked = s.StartVirtualCameraOnLaunch;
+            _onDemand.Checked = s.CameraOnDemand;
             _hotkeys.Checked = s.EnableHotkeys;
             _stall.Value = Math.Clamp(s.StallTimeoutSeconds, 2, 120);
         }

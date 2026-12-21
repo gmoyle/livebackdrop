@@ -182,6 +182,7 @@ public sealed class MainForm : Form
         _suggestPlates.CheckedChanged += (_, _) => Effects(s => s.SuggestCleanPlates = _suggestPlates.Checked);
         _app.CleanPlateSuggested += ShowPlateSuggestion;
         _app.VirtualCameraUsageChanged += OnCameraUsage;
+        _app.StandbyChanged += OnCameraUsage;
         _plateStrength.ValueChanged += (_, _) => Effects(s => s.CleanPlateStrength = _plateStrength.Value);
         _plateTolerance.ValueChanged += (_, _) => Effects(s => s.CleanPlateTolerance = _plateTolerance.Value);
         foreach (var sl in new[] { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth })
@@ -207,6 +208,7 @@ public sealed class MainForm : Form
             : _app.VirtualCameraInUse switch
             {
                 true => "In use by " + (_app.VirtualCameraUser ?? "an app"),
+                false when _app.VirtualCameraOnStandby => "Virtual camera ready — starts when an app uses it",
                 false => "Virtual camera on, not in use",
                 null => "Virtual camera on",
             };
@@ -256,6 +258,7 @@ public sealed class MainForm : Form
             _app.SettingsChanged -= OnExternalSettingsChange;
             _app.CleanPlateSuggested -= ShowPlateSuggestion;
             _app.VirtualCameraUsageChanged -= OnCameraUsage;
+            _app.StandbyChanged -= OnCameraUsage;
         }
         base.Dispose(disposing);
     }

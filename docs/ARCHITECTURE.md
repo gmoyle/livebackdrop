@@ -164,6 +164,17 @@ once a second (`SharedMemoryCameraSink.LastConsumer`). A heartbeat newer than
 3 s means in use, and the process id gives a name ("in use by Zoom
 Meetings").
 
+**Camera on demand.** The driver writes the heartbeat whenever an app takes
+a frame, including the placeholder, so the app can keep the queue open on
+standby (state `Starting`, no frames) and still hear about a meeting app
+opening the camera. `AppController` polls every 400 ms: when a heartbeat
+appears it starts the pipeline, and the placeholder gives way to real frames
+within about a second (the AI model stays loaded while idle, so only the
+cameras need to reconnect). Eight seconds after the last heartbeat it stops
+the cameras and processing and puts the queue back on standby
+(`SharedMemoryCameraSink.Standby`). An open preview keeps it running. With
+OBS's driver there's no heartbeat, so the camera simply runs all the time.
+
 The app creates the mapping with an explicit security descriptor: full
 access for the user and SYSTEM, read/write for app packages, and a
 low-integrity label. That way consumers whose camera code runs with reduced

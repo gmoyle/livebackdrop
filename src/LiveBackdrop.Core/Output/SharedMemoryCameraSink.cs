@@ -137,6 +137,17 @@ public sealed unsafe class SharedMemoryCameraSink : IFrameSink
         Volatile.Write(ref U32(FrameQueueLayout.OffState), FrameQueueLayout.StateReady);
     }
 
+    /// <summary>
+    /// Nothing is being produced right now (idle until an app opens the camera):
+    /// the driver shows its placeholder, and keeps reporting whether an app is
+    /// watching, instead of freezing on the last frame.
+    /// </summary>
+    public void Standby()
+    {
+        if (_disposed) return;
+        Volatile.Write(ref U32(FrameQueueLayout.OffState), FrameQueueLayout.StateStarting);
+    }
+
     public void Dispose()
     {
         if (_disposed) return;

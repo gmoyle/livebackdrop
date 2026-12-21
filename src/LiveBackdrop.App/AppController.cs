@@ -54,7 +54,7 @@ public sealed class AppController : IDisposable
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _saveTimer = new System.Windows.Forms.Timer { Interval = 600 };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };
-        _usageTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        _usageTimer = new System.Windows.Forms.Timer { Interval = 400 }; // also how quickly an app opening the camera wakes us
         _usageTimer.Tick += (_, _) => UpdateVirtualCameraUsage();
         _usageTimer.Start();
         FfmpegPath = FfmpegLocator.Find(settings.FfmpegPath);
@@ -86,16 +86,44 @@ public sealed class AppController : IDisposable
     public void AcquirePreview() { _previewUsers++; UpdateRunning(); }
     public void ReleasePreview() { _previewUsers = Math.Max(0, _previewUsers - 1); UpdateRunning(); }
 
+    /// <summary>How long to keep going after the last app lets go of the camera (Zoom and Teams reopen it when you change settings).</summary>
+    private static readonly TimeSpan IdleAfter = TimeSpan.FromSeconds(8);
+    private long _lastWatchedTick = long.MinValue / 2;
+
+    /// <summary>
+    /// The virtual camera is on, but nothing is being processed because no app is
+    /// showing it: it starts by itself when one does.
+    /// </summary>
+    public bool VirtualCameraOnStandby => _vcam is not null && OnDemand && _pipeline?.IsRunning != true;
+
+    /// <summary>On-demand needs our driver's heartbeat; OBS's driver can't tell us it's being watched.</summary>
+    private bool OnDemand => Settings.CameraOnDemand && _vcam?.Name == "LiveBackdrop Camera";
+
     private void UpdateRunning()
     {
-        bool want = _previewUsers > 0 || _vcam is not null;
+        bool watched = VirtualCameraInUse == true || Environment.TickCount64 - _lastWatchedTick < (long)IdleAfter.TotalMilliseconds;
+        bool cameraNeeds = _vcam is not null && (!OnDemand || watched);
+        bool want = _previewUsers > 0 || cameraNeeds;
+        bool wasRunning = _pipeline?.IsRunning == true;
         if (want && HasFfmpeg)
         {
             EnsurePipeline();
             _pipeline!.Start();
+            if (!wasRunning && _vcam is not null && OnDemand && _previewUsers == 0)
+                Log.Info($"Woke up for {VirtualCameraUser ?? "an app"}");
         }
-        else _pipeline?.Stop();
+        else if (_pipeline?.IsRunning == true)
+        {
+            // Idling with the camera still on: keep the model loaded for a quick wake-up.
+            _pipeline.Stop(keepModel: _vcam is not null);
+            _vcam?.Standby();
+        }
+        else if (_vcam is null) _pipeline?.UnloadModel();
+        if (wasRunning != (_pipeline?.IsRunning == true)) StandbyChanged?.Invoke();
     }
+
+    /// <summary>The camera went on or off standby (see <see cref="VirtualCameraOnStandby"/>).</summary>
+    public event Action? StandbyChanged;
 
     private void EnsurePipeline()
     {
@@ -341,6 +369,8 @@ public sealed class AppController : IDisposable
                 else user = VirtualCameraUser;
             }
         }
+        if (inUse == true) _lastWatchedTick = Environment.TickCount64;
+        UpdateRunningSoon();
         if (inUse == VirtualCameraInUse && user == VirtualCameraUser) return;
         if (inUse == true && VirtualCameraInUse != true) Log.Info($"Virtual camera in use by {user ?? "an app"}");
         else if (inUse == false && VirtualCameraInUse == true) Log.Info("Virtual camera no longer in use");
@@ -349,6 +379,18 @@ public sealed class AppController : IDisposable
         if (inUse != true) _userPid = 0;
         VirtualCameraUsageChanged?.Invoke();
     }
+
+    private void UpdateRunningSoon()
+    {
+        // Settings changes and stops rebuild the pipeline synchronously; don't re-enter that.
+        if (_updating) return;
+        _updating = true;
+        try { UpdateRunning(); }
+        catch (Exception ex) { Log.Error("Couldn't start or idle the pipeline: " + ex.Message); }
+        finally { _updating = false; }
+    }
+
+    private bool _updating;
 
     private static string? DescribeProcess(int pid)
     {

@@ -68,7 +68,12 @@ public sealed class AppSettings
     public int SegmentationWidth { get; set; } = 512;
 
     // ---- App behaviour (used by the Windows host) ------------------------
-    public bool StartVirtualCameraOnLaunch { get; set; }
+    public bool StartVirtualCameraOnLaunch { get; set; } = true;
+    /// <summary>
+    /// While the virtual camera is on, only do the work when an app is actually
+    /// showing it (or the preview is open). Needs the LiveBackdrop Camera driver.
+    /// </summary>
+    public bool CameraOnDemand { get; set; } = true;
     public bool StartMinimized { get; set; }
     public bool RunAtStartup { get; set; }
     public bool EnableHotkeys { get; set; } = true;

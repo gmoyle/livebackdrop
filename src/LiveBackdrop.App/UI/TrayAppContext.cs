@@ -44,6 +44,7 @@ public sealed class TrayAppContext : ApplicationContext
         _app.StatusChanged += OnStatus;
         _app.CleanPlateSuggested += OnPlateSuggested;
         _app.VirtualCameraUsageChanged += UpdateTrayText;
+        _app.StandbyChanged += UpdateTrayText;
         _tray.BalloonTipClicked += (_, _) => { var a = _balloonClick; _balloonClick = null; a?.Invoke(); };
         _tray.BalloonTipClosed += (_, _) => _balloonClick = null;
         OptionsPanel.HotkeysToggled += RegisterHotkeys;
@@ -149,6 +150,7 @@ public sealed class TrayAppContext : ApplicationContext
     {
         string text = !_app.VirtualCameraOn ? "LiveBackdrop"
             : _app.VirtualCameraInUse == true ? "LiveBackdrop — in use by " + (_app.VirtualCameraUser ?? "an app")
+            : _app.VirtualCameraOnStandby ? "LiveBackdrop — camera ready, starts when an app uses it"
             : "LiveBackdrop — " + _app.VirtualCameraName + " on";
         _tray.Text = text.Length > 63 ? text[..62] + "…" : text; // NotifyIcon's limit
     }
