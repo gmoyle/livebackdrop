@@ -1,0 +1,161 @@
+using LiveBackdrop.Core.Diagnostics;
+using LiveBackdrop.Core.Imaging;
+using Microsoft.ML.OnnxRuntime;
+using Microsoft.ML.OnnxRuntime.Tensors;
+
+namespace LiveBackdrop.Core.Segmentation;
+
+/// <summary>
+/// Person matting with Robust Video Matting (Lin et al., 2021; GPL-3.0),
+/// MobileNetV3 variant, run locally through ONNX Runtime.
+/// </summary>
+/// <remarks>
+/// RVM is recurrent: it feeds four hidden-state tensors from one frame into
+/// the next, which is what gives it stable, flicker-free hair and edges
+/// compared with per-frame segmenters. Inputs: <c>src</c> [1,3,H,W] RGB 0..1,
+/// <c>r1i..r4i</c>, <c>downsample_ratio</c> [1]. Output used: <c>pha</c> [1,1,H,W].
+/// </remarks>
+public sealed class RvmSegmenter : ISegmenter
+{
+    private readonly InferenceSession _session;
+    private readonly int _width, _height;
+    private readonly DenseTensor<float> _src;
+    private readonly DenseTensor<float> _ratio;
+    private DenseTensor<float>[] _state;
+    private readonly AlphaMask _small;
+    private readonly object _gate = new();
+
+    public string Description { get; }
+
+    /// <param name="modelPath">Path to rvm_mobilenetv3_fp32.onnx.</param>
+    /// <param name="inputWidth">Width the network runs at; height keeps the frame's aspect ratio.</param>
+    /// <param name="aspect">Frame width / height.</param>
+    public RvmSegmenter(string modelPath, int inputWidth, double aspect, bool useGpu, ILogger? log = null)
+    {
+        log ??= NullLogger.Instance;
+        _width = Even(Math.Max(64, inputWidth));
+        _height = Even(Math.Max(64, (int)Math.Round(_width / aspect)));
+
+        var (session, provider) = CreateSession(modelPath, useGpu, log);
+        _session = session;
+        Description = $"Robust Video Matting ({provider}, {_width}x{_height})";
+
+        _src = new DenseTensor<float>(new[] { 1, 3, _height, _width });
+        // RVM's guidance: pick a ratio so the internal resolution is ~256-512 px.
+        float ratio = (float)Math.Clamp(512.0 / Math.Max(_width, _height), 0.1, 1.0);
+        _ratio = new DenseTensor<float>(new[] { ratio }, new[] { 1 });
+        _state = InitialState();
+        _small = new AlphaMask(_width, _height);
+        log.Info($"Segmenter: {Description}, downsample_ratio={ratio:0.###}");
+    }
+
+    private static (InferenceSession, string) CreateSession(string modelPath, bool useGpu, ILogger log)
+    {
+        if (useGpu && OperatingSystem.IsWindows())
+        {
+            try
+            {
+                var gpu = new SessionOptions
+                {
+                    EnableMemoryPattern = false,   // required by DirectML
+                    ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
+                    GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+                };
+                gpu.AppendExecutionProvider_DML(0);
+                return (new InferenceSession(modelPath, gpu), "GPU/DirectML");
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"GPU inference unavailable, using CPU: {ex.Message}");
+            }
+        }
+
+        var cpu = new SessionOptions
+        {
+            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+            IntraOpNumThreads = Math.Max(1, Environment.ProcessorCount / 2),
+        };
+        return (new InferenceSession(modelPath, cpu), "CPU");
+    }
+
+    private static DenseTensor<float>[] InitialState() =>
+        Enumerable.Range(0, 4).Select(_ => new DenseTensor<float>(new[] { 1, 1, 1, 1 })).ToArray();
+
+    public void Reset()
+    {
+        lock (_gate) _state = InitialState();
+    }
+
+    public void Segment(Frame frame, AlphaMask mask)
+    {
+        lock (_gate)
+        {
+            FillInput(frame);
+
+            var inputs = new List<NamedOnnxValue>(6)
+            {
+                NamedOnnxValue.CreateFromTensor("src", _src),
+                NamedOnnxValue.CreateFromTensor("r1i", _state[0]),
+                NamedOnnxValue.CreateFromTensor("r2i", _state[1]),
+                NamedOnnxValue.CreateFromTensor("r3i", _state[2]),
+                NamedOnnxValue.CreateFromTensor("r4i", _state[3]),
+                NamedOnnxValue.CreateFromTensor("downsample_ratio", _ratio),
+            };
+
+            using var results = _session.Run(inputs, new[] { "pha", "r1o", "r2o", "r3o", "r4o" });
+            var map = results.ToDictionary(r => r.Name);
+
+            var pha = map["pha"].AsTensor<float>();
+            var dst = _small.Data;
+            if (pha is DenseTensor<float> dense)
+            {
+                var span = dense.Buffer.Span;
+                for (int i = 0; i < dst.Length; i++) dst[i] = ToByte(span[i]);
+            }
+            else
+            {
+                int i = 0;
+                foreach (var v in pha) dst[i++] = ToByte(v);
+            }
+
+            _state = new[]
+            {
+                map["r1o"].AsTensor<float>().ToDenseTensor(),
+                map["r2o"].AsTensor<float>().ToDenseTensor(),
+                map["r3o"].AsTensor<float>().ToDenseTensor(),
+                map["r4o"].AsTensor<float>().ToDenseTensor(),
+            };
+        }
+        AlphaMask.Resize(_small, mask);
+    }
+
+    // Bilinear-ish resample of the BGRA frame into planar RGB floats.
+    private void FillInput(Frame frame)
+    {
+        var s = frame.Data;
+        var buf = _src.Buffer.Span;
+        int fw = frame.Width, fh = frame.Height, w = _width, h = _height, plane = w * h;
+        float kx = fw / (float)w, ky = fh / (float)h;
+        const float inv = 1f / 255f;
+
+        for (int y = 0; y < h; y++)
+        {
+            int sy = Math.Min(fh - 1, (int)((y + 0.5f) * ky));
+            int srow = sy * fw * 4;
+            for (int x = 0; x < w; x++)
+            {
+                int sx = Math.Min(fw - 1, (int)((x + 0.5f) * kx));
+                int si = srow + sx * 4;
+                int o = y * w + x;
+                buf[o] = s[si + 2] * inv;             // R
+                buf[plane + o] = s[si + 1] * inv;     // G
+                buf[2 * plane + o] = s[si] * inv;     // B
+            }
+        }
+    }
+
+    private static byte ToByte(float v) => v <= 0 ? (byte)0 : v >= 1 ? (byte)255 : (byte)(v * 255f + 0.5f);
+    private static int Even(int v) => v & ~1;
+
+    public void Dispose() => _session.Dispose();
+}

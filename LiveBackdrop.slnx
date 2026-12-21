@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LiveBackdrop.Core/LiveBackdrop.Core.csproj" />
+    <Project Path="src/LiveBackdrop.App/LiveBackdrop.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LiveBackdrop.Core.Tests/LiveBackdrop.Core.Tests.csproj" />
+  </Folder>
+</Solution>

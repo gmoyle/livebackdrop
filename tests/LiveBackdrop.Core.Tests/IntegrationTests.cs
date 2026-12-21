@@ -1,0 +1,74 @@
+using LiveBackdrop.Core.Config;
+using LiveBackdrop.Core.Imaging;
+using LiveBackdrop.Core.Segmentation;
+using LiveBackdrop.Core.Sources;
+
+namespace LiveBackdrop.Core.Tests;
+
+/// <summary>
+/// Tests against the real ffmpeg binary and the real RVM model. They are
+/// skipped (pass trivially) when those aren't available on the machine.
+/// Set LIVEBACKDROP_MODEL to the .onnx path to run the model test.
+/// </summary>
+public class IntegrationTests
+{
+    private static string? Ffmpeg => FfmpegLocator.Find();
+
+    [Fact]
+    public async Task Ffmpeg_source_decodes_frames_at_the_requested_size()
+    {
+        if (Ffmpeg is null) return;
+        var args = new List<string> { "-hide_banner", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x480:rate=30", "-frames:v", "5",
+            "-vf", FfmpegArguments.VideoFilter(new DecodeTarget(320, 180, 30)), "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1" };
+        using var src = new FfmpegFrameSource(Ffmpeg, args, 320, 180, "testsrc");
+        int n = 0;
+        await src.RunAsync(f => { Assert.Equal(320, f.Width); n++; }, CancellationToken.None);
+        Assert.Equal(5, n);
+    }
+
+    [Fact]
+    public async Task Ffmpeg_source_reports_a_useful_error_for_a_bad_input()
+    {
+        if (Ffmpeg is null) return;
+        var cam = new CameraDefinition { Kind = CameraKind.File, Address = "/definitely/missing.mp4" };
+        using var src = new FfmpegFrameSource(Ffmpeg, FfmpegArguments.ForStream(cam, cam.Address, new DecodeTarget(64, 36, 10)), 64, 36, "bad");
+        var ex = await Assert.ThrowsAsync<FrameSourceException>(() => src.RunAsync(_ => { }, CancellationToken.None));
+        Assert.Contains("No such file", ex.Message);
+    }
+
+    [Fact]
+    public async Task Image_loader_decodes_and_fits_a_still_image()
+    {
+        if (Ffmpeg is null) return;
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var png = Path.Combine(dir.FullName, "bg.png");
+            var p = System.Diagnostics.Process.Start(Ffmpeg, new[] { "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x3366CC:s=400x300", "-frames:v", "1", png })!;
+            await p.WaitForExitAsync();
+            var frame = await FfmpegImageLoader.LoadAsync(Ffmpeg, png, 160, 90);
+            Assert.Equal(160, frame.Width);
+            int i = (45 * 160 + 80) * 4;
+            Assert.InRange((int)frame.Data[i], 0xCC - 3, 0xCC + 3);     // B
+            Assert.InRange((int)frame.Data[i + 2], 0x33 - 3, 0x33 + 3); // R
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void Rvm_model_runs_and_keeps_recurrent_state()
+    {
+        var model = Environment.GetEnvironmentVariable("LIVEBACKDROP_MODEL");
+        if (string.IsNullOrEmpty(model) || !File.Exists(model)) return;
+
+        using var seg = new RvmSegmenter(model, 256, 16 / 9.0, useGpu: false);
+        var frame = new Frame(640, 360);
+        frame.Fill(90, 140, 60);
+        var mask = new AlphaMask(640, 360);
+        for (int i = 0; i < 3; i++) seg.Segment(frame, mask); // runs repeatedly with fed-back state
+        // A flat green field contains no person.
+        Assert.True(mask.Data.Average(b => b) < 40, "Expected an (almost) empty mask for an empty scene.");
+        seg.Reset();
+        seg.Segment(frame, mask);
+    }
+}

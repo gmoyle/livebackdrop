@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Everything platform-neutral lives here: imaging, sources, segmentation,
+       discovery, the render pipeline and settings. It builds and is tested on
+       any OS; only the Windows app project touches Win32. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>LiveBackdrop.Core</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- API surface only; the host picks the native runtime (DirectML on
+         Windows, plain CPU in tests). -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.20.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="LiveBackdrop.Core.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,134 @@
+using System.Diagnostics;
+using LiveBackdrop.Core.Imaging;
+
+namespace LiveBackdrop.Core.Sources;
+
+/// <summary>
+/// Decodes any input FFmpeg understands by running ffmpeg as a child process
+/// and reading raw BGRA frames from its stdout. Running the decoder out of
+/// process means a misbehaving camera or codec can never crash the app, and
+/// killing it is always a clean way to give up on a stalled stream.
+/// </summary>
+public sealed class FfmpegFrameSource : IFrameSource
+{
+    private readonly string _ffmpeg;
+    private readonly IReadOnlyList<string> _args;
+    private readonly int _width, _height;
+    private Process? _process;
+    private readonly Queue<string> _stderrTail = new();
+
+    public string Description { get; }
+
+    public FfmpegFrameSource(string ffmpegPath, IReadOnlyList<string> arguments, int width, int height, string description)
+    {
+        _ffmpeg = ffmpegPath;
+        _args = arguments;
+        _width = width;
+        _height = height;
+        Description = description;
+    }
+
+    public async Task RunAsync(FrameCallback onFrame, CancellationToken cancellationToken)
+    {
+        var psi = new ProcessStartInfo(_ffmpeg)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = false,
+            CreateNoWindow = true,
+        };
+        foreach (var a in _args) psi.ArgumentList.Add(a);
+
+        Process p;
+        try
+        {
+            p = Process.Start(psi) ?? throw new FrameSourceException("ffmpeg did not start.");
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            throw new FrameSourceException($"Could not start ffmpeg at '{_ffmpeg}': {ex.Message}", ex);
+        }
+        _process = p;
+
+        p.ErrorDataReceived += (_, e) =>
+        {
+            if (string.IsNullOrWhiteSpace(e.Data)) return;
+            lock (_stderrTail)
+            {
+                _stderrTail.Enqueue(e.Data);
+                while (_stderrTail.Count > 8) _stderrTail.Dequeue();
+            }
+        };
+        p.BeginErrorReadLine();
+
+        using var reg = cancellationToken.Register(Kill);
+        var frame = new Frame(_width, _height);
+        var stream = p.StandardOutput.BaseStream;
+
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                int read = await ReadFullyAsync(stream, frame.Data, cancellationToken).ConfigureAwait(false);
+                if (read == 0) break;                  // clean end of stream
+                if (read < frame.Data.Length) break;   // truncated final frame: treat as end
+                frame.TimestampMs = Environment.TickCount64;
+                onFrame(frame);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (IOException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        finally
+        {
+            Kill();
+        }
+
+        if (cancellationToken.IsCancellationRequested) return;
+
+        try { await p.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+        catch (TimeoutException) { }
+
+        string tail;
+        lock (_stderrTail) tail = string.Join(" | ", _stderrTail);
+        if (p.HasExited && p.ExitCode != 0)
+            throw new FrameSourceException(string.IsNullOrEmpty(tail) ? $"ffmpeg exited with code {p.ExitCode}." : Sources.FfmpegArguments.Redact(tail));
+        // Exit code 0 = the input simply ended.
+    }
+
+    private static async Task<int> ReadFullyAsync(Stream s, byte[] buffer, CancellationToken ct)
+    {
+        int total = 0;
+        while (total < buffer.Length)
+        {
+            int n = await s.ReadAsync(buffer.AsMemory(total), ct).ConfigureAwait(false);
+            if (n == 0) break;
+            total += n;
+        }
+        return total;
+    }
+
+    private void Kill()
+    {
+        try
+        {
+            var p = _process;
+            if (p is not null && !p.HasExited) p.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
+
+    public void Dispose()
+    {
+        Kill();
+        _process?.Dispose();
+        _process = null;
+    }
+}

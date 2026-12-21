@@ -1,0 +1,80 @@
+using LiveBackdrop.Core.Imaging;
+
+namespace LiveBackdrop.Core.Config;
+
+/// <summary>Everything the user can configure. Serialised to settings.json.</summary>
+public sealed class AppSettings
+{
+    public int SchemaVersion { get; set; } = 1;
+
+    // ---- Output ----------------------------------------------------------
+    public int OutputWidth { get; set; } = 1280;
+    public int OutputHeight { get; set; } = 720;
+    public int OutputFps { get; set; } = 30;
+
+    // ---- Cameras ---------------------------------------------------------
+    public List<CameraDefinition> Cameras { get; set; } = new();
+    public string? ForegroundCameraId { get; set; }
+    /// <summary>Null means "no live background": use the fallback image.</summary>
+    public string? BackgroundCameraId { get; set; }
+
+    // ---- Effects ---------------------------------------------------------
+    public bool BackgroundRemoval { get; set; } = true;
+    public int BackgroundBlurPercent { get; set; } = 15;
+    public ColorAdjustment BackgroundColor { get; set; } = new();
+    public ColorAdjustment ForegroundColor { get; set; } = new();
+    public bool MirrorForeground { get; set; }
+
+    /// <summary>0-100. Higher = steadier edges, slower to follow fast movement.</summary>
+    public int MaskSmoothing { get; set; } = 35;
+    /// <summary>Edge softness in output pixels at 720p.</summary>
+    public int MaskFeather { get; set; } = 2;
+
+    // ---- Resilience ------------------------------------------------------
+    public bool AutomaticRecovery { get; set; } = true;
+    /// <summary>Image or video shown when the live background is unavailable.</summary>
+    public string? FallbackImagePath { get; set; }
+    /// <summary>A stream that delivers no frame for this long is treated as dead.</summary>
+    public int StallTimeoutSeconds { get; set; } = 6;
+
+    // ---- Engine ----------------------------------------------------------
+    /// <summary>Explicit ffmpeg executable; null = bundled copy, then PATH.</summary>
+    public string? FfmpegPath { get; set; }
+    /// <summary>Explicit segmentation model; null = the default model location.</summary>
+    public string? ModelPath { get; set; }
+    public bool UseGpu { get; set; } = true;
+    /// <summary>Width the person-segmentation model runs at (height follows aspect).</summary>
+    public int SegmentationWidth { get; set; } = 512;
+
+    // ---- App behaviour (used by the Windows host) ------------------------
+    public bool StartVirtualCameraOnLaunch { get; set; }
+    public bool StartMinimized { get; set; }
+    public bool RunAtStartup { get; set; }
+    public bool EnableHotkeys { get; set; } = true;
+    public string? WyzeBridgeUrl { get; set; } = "http://localhost:5000";
+    public string? WyzeBridgeApiKey { get; set; }
+
+    public CameraDefinition? FindCamera(string? id) =>
+        id is null ? null : Cameras.FirstOrDefault(c => c.Id == id);
+
+    /// <summary>Clamps out-of-range values a hand-edited file might contain.</summary>
+    public void Normalize()
+    {
+        OutputWidth = Even(Math.Clamp(OutputWidth, 160, 3840));
+        OutputHeight = Even(Math.Clamp(OutputHeight, 120, 2160));
+        OutputFps = Math.Clamp(OutputFps, 5, 60);
+        BackgroundBlurPercent = Math.Clamp(BackgroundBlurPercent, 0, 100);
+        MaskSmoothing = Math.Clamp(MaskSmoothing, 0, 95);
+        MaskFeather = Math.Clamp(MaskFeather, 0, 20);
+        StallTimeoutSeconds = Math.Clamp(StallTimeoutSeconds, 2, 120);
+        SegmentationWidth = Math.Clamp(SegmentationWidth, 128, 1920);
+        BackgroundColor ??= new();
+        ForegroundColor ??= new();
+        Cameras ??= new();
+        Cameras.RemoveAll(c => c is null);
+        if (FindCamera(ForegroundCameraId) is null) ForegroundCameraId = null;
+        if (FindCamera(BackgroundCameraId) is null) BackgroundCameraId = null;
+    }
+
+    private static int Even(int v) => v & ~1;
+}

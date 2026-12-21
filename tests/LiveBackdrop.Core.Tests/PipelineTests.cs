@@ -1,0 +1,146 @@
+using LiveBackdrop.Core.Config;
+using LiveBackdrop.Core.Imaging;
+using LiveBackdrop.Core.Output;
+using LiveBackdrop.Core.Pipeline;
+using LiveBackdrop.Core.Segmentation;
+using LiveBackdrop.Core.Sources;
+using static LiveBackdrop.Core.Tests.SourceTests;
+
+namespace LiveBackdrop.Core.Tests;
+
+public class PipelineTests
+{
+    private const int W = 64, H = 36;
+
+    /// <summary>Foreground camera = 250 grey, background camera = 40 grey; "bad" cameras fail.</summary>
+    private sealed class Factory : IFrameSourceFactory
+    {
+        public IFrameSource Create(CameraDefinition camera, DecodeTarget target) => camera.Address switch
+        {
+            "fg" => new FakeSource(int.MaxValue, false, value: 250, width: target.Width, height: target.Height),
+            "bg" => new FakeSource(int.MaxValue, false, value: 40, width: target.Width, height: target.Height),
+            _ => new FakeSource(0, fail: true, width: target.Width, height: target.Height),
+        };
+    }
+
+    /// <summary>The "person" is the left half of the frame.</summary>
+    private sealed class LeftHalf : ISegmenter
+    {
+        public string Description => "left half";
+        public void Segment(Frame frame, AlphaMask mask)
+        {
+            for (int y = 0; y < mask.Height; y++)
+                for (int x = 0; x < mask.Width; x++)
+                    mask.Data[y * mask.Width + x] = (byte)(x < mask.Width / 2 ? 255 : 0);
+        }
+        public void Reset() { }
+        public void Dispose() { }
+    }
+
+    private sealed class CaptureSink : IFrameSink
+    {
+        private Frame? _last;
+        public string Name => "capture";
+        public int Count;
+        public void Write(Frame frame) { lock (this) { _last = frame.Clone(); Count++; } }
+        public Frame? Last { get { lock (this) return _last; } }
+        public void Dispose() { }
+    }
+
+    private static CameraDefinition Cam(string addr) => new() { Name = addr, Address = addr, Kind = CameraKind.Rtsp };
+    private static byte G(Frame f, int x, int y) => f.Data[(y * f.Width + x) * 4 + 1];
+
+    private static BackdropPipeline Create(out CaptureSink sink, ReconnectPolicy? policy = null)
+    {
+        var p = new BackdropPipeline(W, H, 30, new Factory(), () => new LeftHalf(),
+            policy ?? new ReconnectPolicy(InitialDelay: TimeSpan.FromMilliseconds(20), StallTimeout: TimeSpan.FromSeconds(1)));
+        sink = new CaptureSink();
+        p.AddSink(sink);
+        p.Effects = new EffectSettings(BackgroundRemoval: true, BlurPercent: 0, MaskSmoothing: 0, MaskFeather: 0);
+        return p;
+    }
+
+    [Fact]
+    public async Task Composites_person_over_live_background()
+    {
+        using var p = Create(out var sink);
+        p.SetForeground(Cam("fg"));
+        p.SetBackground(Cam("bg"));
+        p.Start();
+
+        await WaitUntil(() => p.Status.BackgroundMode == BackgroundMode.Live && p.Status.Foreground == SourceState.Live && sink.Count > 10);
+        await Task.Delay(100);
+        var f = sink.Last!;
+        Assert.Equal(250, G(f, 2, H / 2));      // person
+        Assert.Equal(40, G(f, W - 3, H / 2));   // live background
+    }
+
+    [Fact]
+    public async Task Falls_back_to_static_image_when_background_stream_fails()
+    {
+        using var p = Create(out var sink);
+        var fallback = new Frame(W, H); fallback.Fill(0, 100, 0);
+        p.SetFallback(fallback);
+        p.SetForeground(Cam("fg"));
+        p.SetBackground(Cam("broken"));
+        p.Start();
+
+        await WaitUntil(() => p.Status.Foreground == SourceState.Live && sink.Count > 10);
+        await Task.Delay(100);
+        Assert.Equal(BackgroundMode.Fallback, p.Status.BackgroundMode);
+        Assert.Equal(100, G(sink.Last!, W - 3, H / 2));
+        Assert.Equal(250, G(sink.Last!, 2, H / 2));
+    }
+
+    [Fact]
+    public async Task Switching_background_live_takes_effect_without_restart()
+    {
+        using var p = Create(out var sink);
+        var fallback = new Frame(W, H); fallback.Fill(0, 100, 0);
+        p.SetFallback(fallback);
+        p.SetForeground(Cam("fg"));
+        p.Start();
+        await WaitUntil(() => p.Status.Foreground == SourceState.Live && sink.Count > 5);
+        Assert.Equal(BackgroundMode.Static, p.Status.BackgroundMode);
+
+        p.SetBackground(Cam("bg"));
+        await WaitUntil(() => p.Status.BackgroundMode == BackgroundMode.Live);
+        await Task.Delay(100);
+        Assert.Equal(40, G(sink.Last!, W - 3, H / 2));
+    }
+
+    [Fact]
+    public async Task With_removal_off_the_camera_passes_through()
+    {
+        using var p = Create(out var sink);
+        p.Effects = p.Effects with { BackgroundRemoval = false };
+        p.SetForeground(Cam("fg"));
+        p.SetBackground(Cam("bg"));
+        p.Start();
+        await WaitUntil(() => p.Status.Foreground == SourceState.Live && sink.Count > 10);
+        await Task.Delay(100);
+        Assert.Equal(250, G(sink.Last!, W - 3, H / 2));
+    }
+
+    [Fact]
+    public async Task Keeps_emitting_frames_without_any_camera()
+    {
+        using var p = Create(out var sink);
+        p.Start();
+        await WaitUntil(() => sink.Count > 5);
+        Assert.Equal(BackgroundMode.Static, p.Status.BackgroundMode);
+    }
+
+    [Fact]
+    public async Task A_failing_segmenter_degrades_to_passthrough_instead_of_crashing()
+    {
+        using var p = new BackdropPipeline(W, H, 30, new Factory(), () => throw new FileNotFoundException("no model"),
+            new ReconnectPolicy());
+        var sink = new CaptureSink();
+        p.AddSink(sink);
+        p.SetForeground(Cam("fg"));
+        p.Start();
+        await WaitUntil(() => sink.Count > 10 && p.Status.Segmenter.StartsWith("Unavailable"));
+        Assert.Contains("no model", p.Status.Segmenter);
+    }
+}
