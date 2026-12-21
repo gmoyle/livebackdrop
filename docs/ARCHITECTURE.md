@@ -90,6 +90,14 @@ brightness. Gains ease in at 12% per update. They're applied inside the
 blend (lookup tables on the CPU, three multiplies in the shader), so they
 cost nothing extra and touch only you.
 
+**Window depth** (`Parallax`, default 30%). The head is the person's pixels
+in a band below the top of the mask. A rest position follows it slowly
+(about 20 s), and the background crop moves against the head's offset from
+it (0.6× horizontally, 0.4× vertically, eased). The background is zoomed in
+by up to 12% to leave room, so no edge ever shows. The crop is part of the
+background cache key and changes only beyond 1/2000 of the frame, so a still
+head doesn't cause a re-blur.
+
 Because the mask always belongs to the frame it is applied to, a slow model
 lowers how often *you* update, never the output frame rate, and never leaves
 ghost edges. The live background keeps moving at full rate either way.

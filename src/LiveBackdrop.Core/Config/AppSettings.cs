@@ -48,6 +48,8 @@ public sealed class AppSettings
     public int CleanPlateTolerance { get; set; } = 40;
     /// <summary>0..100: how much your lighting follows the background's (brightness and colour cast).</summary>
     public int RelightStrength { get; set; } = 50;
+    /// <summary>0..100: how much the background shifts against your head movements, like a window.</summary>
+    public int ParallaxStrength { get; set; } = 30;
     /// <summary>Offer to capture another empty-room picture when the room looks different at a new time of day.</summary>
     public bool SuggestCleanPlates { get; set; } = true;
     /// <summary>"Not now" on a suggestion: no more until this local time.</summary>

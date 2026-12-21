@@ -494,6 +494,7 @@ public sealed class BackdropPipeline : IDisposable
         long fgSlotSeq = 0;
         var compositor = new Compositor();
         var relighter = new Relighter();
+        var parallax = new Parallax();
         var gains = ChannelGains.One;
         var defaultBackdrop = Frame.CreateDefaultBackdrop(_w, _h);
         IGpuEffects? gpu = null;
@@ -513,7 +514,7 @@ public sealed class BackdropPipeline : IDisposable
         ResilientFrameSource? lastFg = null, lastBg = null;
         bool haveBgRaw = false;
         // Prepared-background cache key: only re-blur when the input or settings change.
-        (long seq, BackgroundMode mode, int fallbackVer, int blur, ColorAdjustment color)? bgKey = null;
+        (long seq, BackgroundMode mode, int fallbackVer, int blur, ColorAdjustment color, (float, float, float, float) crop)? bgKey = null;
 
         var clock = Stopwatch.StartNew();
         double interval = 1000.0 / _fps;
@@ -556,17 +557,21 @@ public sealed class BackdropPipeline : IDisposable
                     PublishStatus();
                 }
 
-                var key = (mode == BackgroundMode.Live ? bgSeq : -1, mode, fallbackVer, fx.BlurPercent, fx.Bg);
+                // Window depth: follow the head in the latest cut-out we have.
+                if (fx.ParallaxStrength > 0 && fx.BackgroundRemoval && fgHasMask && haveFg) parallax.Update(fgMask, fx.ParallaxStrength);
+                else if (parallax.Crop != (0f, 0f, 1f, 1f)) parallax.Reset();
+
+                var key = (mode == BackgroundMode.Live ? bgSeq : -1, mode, fallbackVer, fx.BlurPercent, fx.Bg, parallax.Crop);
                 bool bgChanged = bgKey != key;
                 if (bgChanged)
                 {
                     var bgSource = mode == BackgroundMode.Live ? bgRaw : fallback ?? defaultBackdrop;
-                    bgSource.CopyTo(bgPrepared);
+                    Parallax.Render(bgSource, parallax.Crop, bgPrepared);
                     bool done = false;
                     if (gpu is not null)
                     {
                         try { gpu.PrepareBackground(bgPrepared, fx.BlurPercent, fx.Bg); done = true; }
-                        catch (Exception ex) { DropGpu(ex); bgSource.CopyTo(bgPrepared); }
+                        catch (Exception ex) { DropGpu(ex); Parallax.Render(bgSource, parallax.Crop, bgPrepared); }
                     }
                     if (!done) compositor.PrepareBackground(bgPrepared, fx.BlurPercent, fx.Bg);
                     bgKey = key;
