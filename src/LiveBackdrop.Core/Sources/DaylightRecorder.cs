@@ -14,7 +14,7 @@ namespace LiveBackdrop.Core.Sources;
 /// </summary>
 public sealed class DaylightRecorder : IDisposable
 {
-    private readonly string _ffmpeg, _output, _temp;
+    private readonly string _ffmpeg, _output, _temp, _rawTemp;
     private readonly int _w, _h, _fps, _frames;
     private readonly ILogger _log;
     private readonly BlockingCollection<Frame> _queue = new(boundedCapacity: 30);
@@ -37,6 +37,7 @@ public sealed class DaylightRecorder : IDisposable
         _ffmpeg = ffmpegPath;
         _output = outputPath;
         _temp = outputPath + ".part.mp4";
+        _rawTemp = outputPath + ".raw.mp4";
         _w = width;
         _h = height;
         _fps = fps;
@@ -80,8 +81,8 @@ public sealed class DaylightRecorder : IDisposable
             };
             foreach (var a in new[] { "-hide_banner", "-loglevel", "error", "-y",
                          "-f", "rawvideo", "-pix_fmt", "bgra", "-s", $"{_w}x{_h}", "-r", _fps.ToString(), "-i", "pipe:0",
-                         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
-                         "-movflags", "+faststart", _temp })
+                         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                         "-movflags", "+faststart", _rawTemp })
                 psi.ArgumentList.Add(a);
             _process = Process.Start(psi) ?? throw new InvalidOperationException("ffmpeg didn't start.");
             var errors = _process.StandardError.ReadToEndAsync();
@@ -99,9 +100,15 @@ public sealed class DaylightRecorder : IDisposable
             if (_cancelled) { _log.Info("Daylight recording cancelled"); return; }
             if (_process.ExitCode != 0 || written < _fps * 5)
                 throw new InvalidOperationException($"ffmpeg exited with {_process.ExitCode}: {errors.Result.Trim()}");
+            double seconds = written / (double)_fps;
+            // Second pass: the end cross-fades into the start, so the loop has no jump.
+            if (seconds >= 3 * CrossfadeSeconds && !_cancelled && MakeSeamless(_rawTemp, _temp, seconds))
+                File.Delete(_rawTemp);
+            else File.Move(_rawTemp, _temp, overwrite: true);
+            if (_cancelled) { _log.Info("Daylight recording cancelled"); return; }
             File.Move(_temp, _output, overwrite: true);
             ok = true;
-            _log.Info($"Daylight recording saved ({written / _fps} s): {_output}");
+            _log.Info($"Daylight recording saved ({seconds:0} s): {_output}");
         }
         catch (Exception ex)
         {
@@ -111,11 +118,48 @@ public sealed class DaylightRecorder : IDisposable
         {
             try { if (_process is { HasExited: false }) _process.Kill(); } catch { }
             _process?.Dispose();
-            if (!ok) try { File.Delete(_temp); } catch { }
+            if (!ok) { try { File.Delete(_temp); } catch { } }
+            try { File.Delete(_rawTemp); } catch { }
             Succeeded = ok;
             IsFinished = true;
             if (!_cancelled) Finished?.Invoke(this, ok);
         }
+    }
+
+    /// <summary>How long the end of the recording fades into its start.</summary>
+    public const double CrossfadeSeconds = 2;
+
+    /// <summary>
+    /// Re-encodes <paramref name="input"/> (length <paramref name="seconds"/>) so it loops without a jump:
+    /// it starts <see cref="CrossfadeSeconds"/> in, and its last seconds fade into the first ones,
+    /// so the final frame is the one just before the first. The result is that much shorter.
+    /// </summary>
+    private bool MakeSeamless(string input, string output, double seconds)
+    {
+        var d = CrossfadeSeconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        var offset = (seconds - 2 * CrossfadeSeconds).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        var graph = $"[0:v]split[a][b];[a]trim=0:{d},setpts=PTS-STARTPTS[head];[b]trim={d},setpts=PTS-STARTPTS[body];" +
+                    $"[body][head]xfade=transition=fade:duration={d}:offset={offset},format=yuv420p[v]";
+        var psi = new ProcessStartInfo(_ffmpeg) { RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in new[] { "-hide_banner", "-loglevel", "error", "-y", "-i", input, "-filter_complex", graph, "-map", "[v]",
+                     "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart", output })
+            psi.ArgumentList.Add(a);
+        try
+        {
+            using var p = Process.Start(psi) ?? throw new InvalidOperationException("ffmpeg didn't start.");
+            _process = p;
+            var errors = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(120_000)) { p.Kill(); throw new TimeoutException("took too long"); }
+            if (p.ExitCode != 0) throw new InvalidOperationException(errors.Result.Trim());
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn("Couldn't make the daylight loop seamless; keeping it as recorded: " + ex.Message);
+            try { File.Delete(output); } catch { }
+            return false;
+        }
+        finally { _process = null; }
     }
 
     public void Dispose()

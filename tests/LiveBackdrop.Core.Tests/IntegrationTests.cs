@@ -62,6 +62,50 @@ public class IntegrationTests
     }
 
     [Fact]
+    public async Task The_daylight_loop_ends_where_it_starts()
+    {
+        if (Ffmpeg is null) return;
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(dir.FullName, "cam.mp4");
+            using var rec = new DaylightRecorder(Ffmpeg, path, 160, 96, fps: 15, seconds: 8);
+            var done = new TaskCompletionSource<bool>();
+            rec.Finished += (_, ok) => done.TrySetResult(ok);
+            var frame = new Frame(160, 96);
+            // The light rises steadily: as recorded, the end (bright) and start (dark) don't meet.
+            for (long t = 0; t < 10_000 && !rec.IsFinished; t += 33)
+            {
+                byte v = (byte)Math.Min(240, 20 + t * 220 / 8000);
+                frame.Fill(v, v, v);
+                rec.Offer(frame, t);
+                await Task.Delay(1);
+            }
+            Assert.True(await done.Task.WaitAsync(TimeSpan.FromSeconds(60)));
+
+            // Decode every frame as grey levels.
+            var psi = new System.Diagnostics.ProcessStartInfo(Ffmpeg) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            foreach (var a in new[] { "-hide_banner", "-loglevel", "error", "-i", path, "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1" }) psi.ArgumentList.Add(a);
+            using var p = System.Diagnostics.Process.Start(psi)!;
+            var ms = new MemoryStream();
+            var copy = p.StandardOutput.BaseStream.CopyToAsync(ms);
+            _ = p.StandardError.ReadToEndAsync();
+            await p.WaitForExitAsync();
+            await copy;
+            int size = 160 * 96, n = (int)(ms.Length / size);
+            var bytes = ms.ToArray();
+            int Level(int i) => bytes[i * size + 48 * 160 + 80];
+
+            Assert.InRange(n, 15 * 6 - 3, 15 * 6 + 3);   // 8 s minus the 2 s cross-fade
+            int first = Level(0), last = Level(n - 1);
+            Assert.True(Math.Abs(first - last) <= 8, $"Loop seam: first frame {first}, last {last}.");
+            // And it still changes in between (it's the recording, not a still).
+            Assert.True(Level(n / 2) - first > 40, $"Middle {Level(n / 2)} vs first {first}.");
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public async Task Ffmpeg_source_reports_a_useful_error_for_a_bad_input()
     {
         if (Ffmpeg is null) return;
