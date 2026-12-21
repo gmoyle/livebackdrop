@@ -125,7 +125,6 @@ internal sealed class App : Application
         _menu.Items.Add(_updateItem);
         _menu.Items.Add(quit);
         _menu.Opening += (_, _) => RefreshMenu();
-        RefreshMenu();
 
         _tray = new TrayIcon { Icon = _idleIcon, ToolTipText = "LiveBackdrop", Menu = _menu, IsVisible = true };
         MacOSProperties.SetIsTemplateIcon(_tray, true); // drawn in the menu bar's own colour
@@ -137,7 +136,7 @@ internal sealed class App : Application
         _app.VirtualCameraUsageChanged += UpdateStatusText;
         _app.StandbyChanged += UpdateStatusText;
         _app.CleanPlateSuggested += OnPlateSuggested;
-        UpdateStatusText();
+        RefreshMenu();
     }
 
     private void RefreshMenu()
@@ -184,7 +183,7 @@ internal sealed class App : Application
             : _app.VirtualCameraOnStandby ? "Ready: starts when an app uses the camera"
             : _app.VirtualCameraName + " on";
         _statusItem.Header = text;
-        _tray.ToolTipText = "LiveBackdrop — " + text;
+        if (_tray is not null) _tray.ToolTipText = "LiveBackdrop — " + text;
     }
 
     private void OnStatus(PipelineStatus st)
