@@ -83,6 +83,15 @@ public sealed class AppSettings
     public bool FocusOnPerson { get; set; } = true;
     /// <summary>Run the AI on the NPU if Windows has one set up (Copilot+ PCs); falls back to the GPU.</summary>
     public bool PreferNpu { get; set; }
+
+    /// <summary>
+    /// Which AI finds you. On the Mac, the system's own (Vision) is the default and
+    /// needs no download; the downloaded model works everywhere.
+    /// </summary>
+    public PersonFinder PersonFinder { get; set; } = PersonFinder.BuiltIn;
+
+    /// <summary>The built-in finder's quality: 0 fast, 1 balanced, 2 accurate.</summary>
+    public int BuiltInQuality { get; set; } = 1;
     /// <summary>Reuse the last cut-out while nothing in the picture moves.</summary>
     public bool SkipStillFrames { get; set; } = true;
 
@@ -120,6 +129,7 @@ public sealed class AppSettings
         MaskFeather = Math.Clamp(MaskFeather, 0, 20);
         StallTimeoutSeconds = Math.Clamp(StallTimeoutSeconds, 2, 120);
         SegmentationWidth = Math.Clamp(SegmentationWidth, 128, 1920);
+        BuiltInQuality = Math.Clamp(BuiltInQuality, 0, 2);
         BackgroundColor ??= new();
         ForegroundColor ??= new();
         Cameras ??= new();
@@ -140,4 +150,13 @@ public sealed class WyzeAccount
 
     public bool IsComplete => !string.IsNullOrWhiteSpace(Email) && !string.IsNullOrEmpty(ProtectedPassword)
                               && !string.IsNullOrWhiteSpace(ApiId) && !string.IsNullOrEmpty(ProtectedApiKey);
+}
+
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))]
+public enum PersonFinder
+{
+    /// <summary>The operating system's own, where there is one (macOS Vision); otherwise the model.</summary>
+    BuiltIn,
+    /// <summary>The downloaded Robust Video Matting model, run by ONNX Runtime.</summary>
+    Model,
 }

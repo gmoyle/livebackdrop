@@ -119,7 +119,8 @@ public class PipelineTests
         p.SetBackground(Cam("bg"));
         p.Start();
         await WaitUntil(() => p.Status.Foreground == SourceState.Live && sink.Count > 10);
-        await Task.Delay(100);
+        // The first frames after the camera goes live can still be background-only on a slow machine.
+        await WaitUntil(() => sink.Last is { } f && G(f, W - 3, H / 2) == 250);
         Assert.Equal(250, G(sink.Last!, W - 3, H / 2));
     }
 

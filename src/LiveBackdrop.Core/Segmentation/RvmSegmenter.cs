@@ -151,6 +151,21 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
             }
         }
 
+        if (useGpu && OperatingSystem.IsMacOS())
+        {
+            try
+            {
+                // Core ML runs what it can on the GPU and Neural Engine; the rest stays on the CPU.
+                var coreml = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
+                coreml.AppendExecutionProvider_CoreML(CoreMLFlags.COREML_FLAG_ENABLE_ON_SUBGRAPH);
+                return (new InferenceSession(modelPath, coreml), "Core ML");
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"Core ML unavailable, using CPU: {ex.Message}");
+            }
+        }
+
         var cpu = new SessionOptions
         {
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,

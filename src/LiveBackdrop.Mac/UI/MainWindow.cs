@@ -1,0 +1,607 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using LiveBackdrop.Core.Config;
+using LiveBackdrop.Core.Imaging;
+using LiveBackdrop.Core.Pipeline;
+using LiveBackdrop.Core.Segmentation;
+using LiveBackdrop.Host;
+
+namespace LiveBackdrop.Mac.UI;
+
+/// <summary>
+/// The main window, as on Windows: the live preview on the left, the controls
+/// on the right, "Start Virtual Camera" at the bottom. Every change applies at once.
+/// </summary>
+internal sealed class MainWindow : Window
+{
+    private readonly AppController _app;
+    private readonly PreviewView _preview = new();
+    private readonly ComboBox _foreground = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox _background = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly LabeledSlider _blur = new("Background blur", 0, 100, "%");
+    private readonly CheckBox _removal = Ui.Check("Background removal");
+    private readonly CheckBox _recovery = Ui.Check("Automatic stream recovery");
+    private readonly CheckBox _alwaysDay = Ui.Check("Always daylight");
+    private readonly TextBlock _dayStatus = Ui.Hint("");
+    private readonly Button _dayForget = new() { Content = "Record a new one", IsVisible = false };
+    private readonly CheckBox _hideOthers = Ui.Check("Hide people walking behind me");
+    private readonly CheckBox _mirror = Ui.Check("Mirror my camera");
+    private readonly ComboBox _cutoutMode = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ListBox _plateList = new() { Height = 90 };
+    private readonly TextBlock _coverage = Ui.Hint("");
+    private readonly TextBlock _plateStatus = Ui.Text();
+    private readonly CheckBox _suggestPlates = Ui.Check("Suggest new pictures as the light changes");
+    private readonly LabeledSlider _smoothing = new("Edge smoothing", 0, 95);
+    private readonly LabeledSlider _feather = new("Edge softness", 0, 10);
+    private readonly LabeledSlider _plateStrength = new("Trust the empty room", 0, 100, "%");
+    private readonly LabeledSlider _plateTolerance = new("Tolerance", 0, 100);
+    private readonly LabeledSlider _bgBrightness = new("Brightness", -100, 100);
+    private readonly LabeledSlider _bgContrast = new("Contrast", -100, 100);
+    private readonly LabeledSlider _bgSaturation = new("Saturation", -100, 100);
+    private readonly LabeledSlider _bgWarmth = new("Warmth", -100, 100);
+    private readonly LabeledSlider _fgBrightness = new("My brightness", -100, 100);
+    private readonly LabeledSlider _fgSaturation = new("My saturation", -100, 100);
+    private readonly LabeledSlider _relight = new("Match the background's light", 0, 100, "%");
+    private readonly LabeledSlider _parallax = new("Window depth", 0, 100, "%");
+    private readonly ComboBox _awayStyle = new() { HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = new[] { "A \"Be right back\" card over the background", "Freeze the picture" } };
+    private readonly TextBox _awayMessage = new() { Watermark = "Optional message, e.g. Back in 5 minutes" };
+    private readonly DispatcherTimer _awayTyping = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    private readonly TextBox _fallback = new() { IsReadOnly = true, Watermark = "Built-in gradient", Width = 200 };
+    private readonly Button _start = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, Height = 40, FontWeight = FontWeight.Bold, Foreground = Brushes.White };
+    private readonly Button _awayButton = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+    private readonly TextBlock _statusFg = new(), _statusBg = new(), _statusCam = new(), _statusEngine = new() { HorizontalAlignment = HorizontalAlignment.Right };
+    private readonly Border _banner = new() { IsVisible = false, Padding = new Thickness(12, 8), Background = new SolidColorBrush(Color.FromRgb(255, 244, 206)) };
+    private readonly TextBlock _bannerText = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Black, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _bannerButtons = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    private readonly OptionsView _options;
+
+    private static readonly (CutoutMode Mode, string Text)[] CutoutModes =
+    {
+        (CutoutMode.Automatic, "Automatic (recommended)"),
+        (CutoutMode.AiAndEmptyRoom, "AI + empty room (most accurate)"),
+        (CutoutMode.EmptyRoomOnly, "Empty room only (fastest)"),
+        (CutoutMode.AiOnly, "AI only"),
+    };
+
+    private sealed record Choice(string? Id, string Text) { public override string ToString() => Text; }
+
+    private bool _loading, _ownChange, _previewHeld;
+    private CleanPlateState _plateState;
+    private string? _shownActivePlate;
+
+    public MainWindow(AppController app)
+    {
+        _app = app;
+        Title = "LiveBackdrop";
+        Width = 1180;
+        Height = 740;
+        MinWidth = 900;
+        MinHeight = 600;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        _options = new OptionsView(app, this);
+
+        // ---- Cameras & effects ------------------------------------------
+        var main = Ui.Column(
+            Ui.Caption("Foreground camera"), _foreground,
+            Ui.Caption("Live background"), _background,
+            Ui.Row(Ui.Button("Cameras…", () => _ = ShowCamerasAsync()), Ui.Button("Wyze…", () => _ = ShowWyzeAsync()), Ui.Button("Find IP cameras…", () => _ = ShowDiscoveryAsync())),
+            Ui.Hint("Tip: ⌃⌥1…9 switches background during a meeting, ⌃⌥0 shows the fallback image."),
+            Ui.Caption("Effects"), _removal, _blur,
+            Ui.Caption("Empty room"),
+            Ui.Hint("Photograph the room with nobody in it and LiveBackdrop knows exactly what to remove, like a green screen. Add a picture for each time of day or lighting; the best match is used automatically."),
+            _plateList,
+            Ui.Row(Ui.Button("Add…", () => _ = ShowCleanPlateAsync()), Ui.Button("Rename…", () => _ = RenamePlateAsync()), Ui.Button("Remove", () => _ = RemovePlateAsync())),
+            _coverage, _plateStatus,
+            Ui.Caption("Cut-out method"), _cutoutMode,
+            Ui.Hint("Automatic uses the empty room alone when it matches the AI closely (much faster), both together when it doesn't, and the AI alone when the room no longer matches any picture."),
+            _suggestPlates, _hideOthers,
+            Ui.Hint("Someone who sits down next to you on purpose appears after a few seconds."),
+            _mirror, _recovery, _alwaysDay,
+            Ui.Hint("When the background camera switches to night vision, show a daytime recording of it instead. LiveBackdrop records one by itself when the light is good."),
+            _dayStatus, _dayForget,
+            Ui.Caption("Fallback background"),
+            Ui.Hint("Shown if the live background stream drops, until it reconnects."),
+            Ui.Row(_fallback, Ui.Button("Choose…", () => _ = ChooseFallbackAsync()), Ui.Button("Clear", () => { _app.SetFallbackImage(null); _fallback.Text = ""; })));
+
+        // ---- Look ---------------------------------------------------------
+        var look = Ui.Column(
+            Ui.Caption("Background colour"), _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth,
+            Ui.Caption("Me"), _fgBrightness, _fgSaturation, _relight,
+            Ui.Hint("Nudges your brightness and colour towards the scene behind you, so you look like you're really there."),
+            _parallax,
+            Ui.Hint("The scene shifts a little when you move your head, as if seen through a window."),
+            Ui.Caption("Cut-out edges"), _smoothing, _feather,
+            Ui.Caption("Empty-room matching"),
+            Ui.Hint("Trust: how much the empty-room picture may overrule the AI. Tolerance: raise it if bits of the room show through, lower it if parts of you disappear."),
+            _plateStrength, _plateTolerance,
+            Ui.Caption("Be right back"),
+            Ui.Hint("⌃⌥B (or the button under the tabs) hides you when you step away. Press it again when you're back."),
+            _awayStyle, _awayMessage,
+            Ui.Button("Reset look", ResetLook));
+
+        var tabs = new TabControl
+        {
+            ItemsSource = new[]
+            {
+                new TabItem { Header = "Cameras & effects", Content = Ui.Scroll(main) },
+                new TabItem { Header = "Look", Content = Ui.Scroll(look) },
+                new TabItem { Header = "Options", Content = Ui.Scroll(_options) },
+            },
+        };
+
+        var right = new DockPanel { Width = 420, Margin = new Thickness(0, 8, 8, 8) };
+        var bottom = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 0), Children = { _awayButton, _start } };
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        right.Children.Add(bottom);
+        right.Children.Add(tabs);
+
+        var bannerRow = new DockPanel { Children = { _bannerButtons, _bannerText } };
+        DockPanel.SetDock(_bannerButtons, Dock.Right);
+        _banner.Child = bannerRow;
+
+        var status = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*"), Margin = new Thickness(10, 4) };
+        var sep = new Thickness(0, 0, 18, 0);
+        _statusFg.Margin = _statusBg.Margin = _statusCam.Margin = sep;
+        foreach (var (t, i) in new[] { (_statusFg, 0), (_statusBg, 1), (_statusCam, 2), (_statusEngine, 3) })
+        {
+            t.FontSize = 11.5;
+            t.Opacity = 0.8;
+            Grid.SetColumn(t, i);
+            status.Children.Add(t);
+        }
+
+        var body = new DockPanel();
+        DockPanel.SetDock(_banner, Dock.Top);
+        DockPanel.SetDock(status, Dock.Bottom);
+        DockPanel.SetDock(right, Dock.Right);
+        body.Children.Add(_banner);
+        body.Children.Add(status);
+        body.Children.Add(right);
+        body.Children.Add(new Border { Margin = new Thickness(8), Child = _preview, ClipToBounds = true });
+        Content = body;
+
+        // ---- Wiring ---------------------------------------------------------
+        _foreground.SelectionChanged += (_, _) =>
+        {
+            if (_loading) return;
+            Own(() => _app.SetForeground((_foreground.SelectedItem as Choice)?.Id));
+            LoadFromSettings(); // the background list excludes the foreground camera
+        };
+        _background.SelectionChanged += (_, _) => { if (!_loading) Own(() => _app.SetBackground((_background.SelectedItem as Choice)?.Id)); };
+        _removal.OnChecked(v => Effects(s => s.BackgroundRemoval = v));
+        _mirror.OnChecked(v => Effects(s => s.MirrorForeground = v));
+        _hideOthers.OnChecked(v => Effects(s => s.HideOthers = v));
+        _suggestPlates.OnChecked(v => Effects(s => s.SuggestCleanPlates = v));
+        _alwaysDay.OnChecked(v => { Effects(s => s.AlwaysDaylight = v); UpdateDaylight(); });
+        _recovery.OnChecked(v => { if (!_loading) Own(() => _app.SetAutomaticRecovery(v)); });
+        _dayForget.Click += (_, _) => { _app.DeleteDaylightRecording(); UpdateDaylight(); };
+        _blur.ValueChanged += () => Effects(s => s.BackgroundBlurPercent = _blur.Value);
+        _smoothing.ValueChanged += () => Effects(s => s.MaskSmoothing = _smoothing.Value);
+        _feather.ValueChanged += () => Effects(s => s.MaskFeather = _feather.Value);
+        _cutoutMode.ItemsSource = CutoutModes.Select(m => m.Text).ToList();
+        _cutoutMode.SelectionChanged += (_, _) => Effects(s => s.CutoutMode = CutoutModes[Math.Max(0, _cutoutMode.SelectedIndex)].Mode);
+        _plateStrength.ValueChanged += () => Effects(s => s.CleanPlateStrength = _plateStrength.Value);
+        _plateTolerance.ValueChanged += () => Effects(s => s.CleanPlateTolerance = _plateTolerance.Value);
+        foreach (var sl in new[] { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth })
+            sl.ValueChanged += () => Effects(s => s.BackgroundColor = new ColorAdjustment(_bgBrightness.Value, _bgContrast.Value, _bgSaturation.Value, _bgWarmth.Value));
+        foreach (var sl in new[] { _fgBrightness, _fgSaturation })
+            sl.ValueChanged += () => Effects(s => s.ForegroundColor = s.ForegroundColor with { Brightness = _fgBrightness.Value, Saturation = _fgSaturation.Value });
+        _relight.ValueChanged += () => Effects(s => s.RelightStrength = _relight.Value);
+        _parallax.ValueChanged += () => Effects(s => s.ParallaxStrength = _parallax.Value);
+        _awayStyle.SelectionChanged += (_, _) =>
+        {
+            if (_loading) return;
+            _app.Settings.AwayStyle = _awayStyle.SelectedIndex == 1 ? AwayMode.Frozen : AwayMode.Card;
+            _awayMessage.IsEnabled = _awayStyle.SelectedIndex != 1;
+            Own(_app.AwaySettingsChanged);
+        };
+        _awayMessage.TextChanged += (_, _) =>
+        {
+            if (_loading) return;
+            _app.Settings.AwayMessage = string.IsNullOrWhiteSpace(_awayMessage.Text) ? null : _awayMessage.Text;
+            _awayTyping.Stop(); // redraw the card once typing pauses
+            _awayTyping.Start();
+        };
+        _awayTyping.Tick += (_, _) => { _awayTyping.Stop(); Own(_app.AwaySettingsChanged); };
+        _start.Click += (_, _) => _ = ToggleVirtualCameraAsync();
+        _awayButton.Click += (_, _) => _app.ToggleAway();
+
+        _app.AwayChanged += UpdateAwayButton;
+        _app.StatusChanged += ShowStatus;
+        _app.SettingsChanged += OnExternalSettingsChange;
+        _app.VirtualCameraChanged += OnCameraChanged;
+        _app.VirtualCameraUsageChanged += OnCameraUsage;
+        _app.StandbyChanged += OnCameraUsage;
+        _app.CleanPlateSuggested += ShowPlateSuggestion;
+        _app.DaylightChanged += UpdateDaylight;
+
+        LoadFromSettings();
+        UpdateStartButton();
+        UpdateAwayButton();
+        OnCameraUsage();
+    }
+
+    private void OnCameraChanged(bool _) { UpdateStartButton(); OnCameraUsage(); }
+
+    // ---- Lifetime: the preview only runs while the window is showing ----
+
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        Hold(true);
+        CheckPrerequisites();
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        // Closing the window keeps LiveBackdrop in the menu bar.
+        if (!App.Quitting) { e.Cancel = true; Hide(); }
+        base.OnClosing(e);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == IsVisibleProperty || change.Property == WindowStateProperty)
+            Hold(IsVisible && WindowState != WindowState.Minimized);
+    }
+
+    private void Hold(bool on)
+    {
+        _app.CanSuggestCleanPlate = on;
+        if (on == _previewHeld) return;
+        _previewHeld = on;
+        if (on) { _app.FrameReady += _preview.Submit; _app.AcquirePreview(); }
+        else { _app.FrameReady -= _preview.Submit; _app.ReleasePreview(); _preview.Clear(); }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        Hold(false);
+        _awayTyping.Stop();
+        _app.AwayChanged -= UpdateAwayButton;
+        _app.StatusChanged -= ShowStatus;
+        _app.SettingsChanged -= OnExternalSettingsChange;
+        _app.VirtualCameraChanged -= OnCameraChanged;
+        _app.VirtualCameraUsageChanged -= OnCameraUsage;
+        _app.StandbyChanged -= OnCameraUsage;
+        _app.CleanPlateSuggested -= ShowPlateSuggestion;
+        _app.DaylightChanged -= UpdateDaylight;
+        base.OnClosed(e);
+    }
+
+    // ---- Settings <-> controls ---------------------------------------------
+
+    public void LoadFromSettings()
+    {
+        _loading = true;
+        try
+        {
+            var s = _app.Settings;
+            Fill(_foreground, s.Cameras.Select(c => new Choice(c.Id, c.Name)), s.ForegroundCameraId, "(none)");
+            Fill(_background, s.Cameras.Where(c => c.Id != s.ForegroundCameraId).Select(c => new Choice(c.Id, c.Name)),
+                s.BackgroundCameraId, "None — fallback image only");
+            _removal.IsChecked = s.BackgroundRemoval;
+            _mirror.IsChecked = s.MirrorForeground;
+            _recovery.IsChecked = s.AutomaticRecovery;
+            _alwaysDay.IsChecked = s.AlwaysDaylight;
+            _hideOthers.IsChecked = s.HideOthers;
+            _suggestPlates.IsChecked = s.SuggestCleanPlates;
+            _awayStyle.SelectedIndex = s.AwayStyle == AwayMode.Frozen ? 1 : 0;
+            _awayMessage.IsEnabled = s.AwayStyle != AwayMode.Frozen;
+            if (_awayMessage.Text != (s.AwayMessage ?? "")) _awayMessage.Text = s.AwayMessage ?? "";
+            _blur.Value = s.BackgroundBlurPercent;
+            _smoothing.Value = s.MaskSmoothing;
+            _feather.Value = s.MaskFeather;
+            _cutoutMode.SelectedIndex = Math.Max(0, Array.FindIndex(CutoutModes, m => m.Mode == s.CutoutMode));
+            _plateStrength.Value = s.CleanPlateStrength;
+            _plateTolerance.Value = s.CleanPlateTolerance;
+            _bgBrightness.Value = s.BackgroundColor.Brightness;
+            _bgContrast.Value = s.BackgroundColor.Contrast;
+            _bgSaturation.Value = s.BackgroundColor.Saturation;
+            _bgWarmth.Value = s.BackgroundColor.Warmth;
+            _fgBrightness.Value = s.ForegroundColor.Brightness;
+            _fgSaturation.Value = s.ForegroundColor.Saturation;
+            _relight.Value = s.RelightStrength;
+            _parallax.Value = s.ParallaxStrength;
+            _fallback.Text = s.FallbackImagePath ?? "";
+            UpdateDaylight();
+            UpdatePlateStatus();
+            _options.LoadFromSettings();
+        }
+        finally { _loading = false; }
+    }
+
+    private static void Fill(ComboBox box, IEnumerable<Choice> items, string? selectedId, string noneText)
+    {
+        var list = new List<Choice> { new(null, noneText) };
+        list.AddRange(items);
+        box.ItemsSource = list;
+        box.SelectedItem = list.FirstOrDefault(c => c.Id == selectedId) ?? list[0];
+    }
+
+    private void Effects(Action<AppSettings> change)
+    {
+        if (_loading) return;
+        change(_app.Settings);
+        Own(_app.ApplyEffects);
+    }
+
+    /// <summary>Runs a change made here, so its echo doesn't reload the controls mid-drag.</summary>
+    private void Own(Action a)
+    {
+        _ownChange = true;
+        try { a(); } finally { _ownChange = false; }
+    }
+
+    private void OnExternalSettingsChange()
+    {
+        if (!_loading && !_ownChange) LoadFromSettings();
+    }
+
+    private void ResetLook()
+    {
+        var s = _app.Settings;
+        var d = new AppSettings();
+        s.BackgroundColor = new();
+        s.ForegroundColor = new();
+        s.MaskSmoothing = d.MaskSmoothing;
+        s.MaskFeather = d.MaskFeather;
+        s.CleanPlateStrength = d.CleanPlateStrength;
+        s.CleanPlateTolerance = d.CleanPlateTolerance;
+        s.RelightStrength = d.RelightStrength;
+        s.ParallaxStrength = d.ParallaxStrength;
+        _app.ApplyEffects();
+        LoadFromSettings();
+    }
+
+    // ---- Status ---------------------------------------------------------------
+
+    private void UpdateAwayButton()
+    {
+        _awayButton.Content = _app.Away ? "I'm back" : "Be right back";
+        _awayButton.Background = _app.Away ? new SolidColorBrush(Color.FromRgb(230, 160, 30)) : null;
+    }
+
+    private void UpdateStartButton()
+    {
+        bool on = _app.VirtualCameraOn;
+        _start.Content = on ? "Stop Virtual Camera" : "Start Virtual Camera";
+        _start.Background = new SolidColorBrush(on ? Color.FromRgb(200, 40, 40) : Color.FromRgb(0, 122, 255));
+    }
+
+    private void UpdateDaylight()
+    {
+        var at = _app.DaylightRecordedAt;
+        _dayStatus.IsVisible = _alwaysDay.IsChecked == true;
+        _dayStatus.Text = _app.Settings.BackgroundCameraId is null ? "Choose a live background first."
+            : at is { } t ? $"Daytime recording from {t:ddd d MMM, HH:mm}. It's refreshed weekly."
+            : "No daytime recording yet: one is made automatically the first time the light is good while LiveBackdrop is running.";
+        _dayForget.IsVisible = _alwaysDay.IsChecked == true && at is not null;
+    }
+
+    private void OnCameraUsage()
+    {
+        _statusCam.Text = !_app.VirtualCameraOn ? "Virtual camera off"
+            : _app.VirtualCameraInUse switch
+            {
+                true => "In use by " + (_app.VirtualCameraUser ?? "an app"),
+                false when _app.VirtualCameraOnStandby => "Virtual camera ready — starts when an app uses it",
+                false => "Virtual camera on, not in use",
+                null => "Virtual camera on",
+            };
+        if (_app.VirtualCameraInUse == true && _bannerFor == "plate") _banner.IsVisible = false;
+    }
+
+    private void ShowStatus(PipelineStatus st)
+    {
+        _statusFg.Text = "Camera: " + Texts.Describe(st.Foreground, st.ForegroundError);
+        _statusBg.Text = Texts.Background(st);
+        _statusEngine.Text = Texts.Engine(st);
+        if (st.CleanPlate != _plateState || st.ActivePlate != _shownActivePlate)
+        {
+            _plateState = st.CleanPlate;
+            _shownActivePlate = st.ActivePlate;
+            UpdatePlateStatus();
+        }
+        _preview.Overlay = st.BackgroundMode == BackgroundMode.Fallback ? "Live background offline — reconnecting…" : null;
+        _preview.BigText = _app.Settings.ForegroundCameraId is null && _app.Settings.BackgroundCameraId is null
+            ? "Choose your camera and a live background on the right." : null;
+    }
+
+    // ---- Banners ----------------------------------------------------------------
+
+    private string? _bannerFor;
+
+    private void ShowBanner(string key, string text, params (string Label, Action Click)[] buttons)
+    {
+        _bannerFor = key;
+        _bannerText.Text = text;
+        _bannerButtons.Children.Clear();
+        foreach (var (label, click) in buttons)
+        {
+            var b = new Button { Content = label };
+            b.Click += (_, _) => click();
+            _bannerButtons.Children.Add(b);
+        }
+        _banner.IsVisible = true;
+    }
+
+    private void HideBanner(string key)
+    {
+        if (_bannerFor == key) _banner.IsVisible = false;
+    }
+
+    private void CheckPrerequisites()
+    {
+        if (!_app.HasFfmpeg)
+            ShowBanner("ffmpeg", "ffmpeg is missing from LiveBackdrop.app, so network cameras and pictures can't be opened. Download LiveBackdrop again.");
+        else if (_app.NeedsModel)
+            ShowBanner("model", "Background removal with the downloadable model needs a one-time 15 MB download (it runs on this Mac — no video leaves it).",
+                ("Download", () => _ = DownloadModelAsync()));
+        else if (_app.VirtualCameraNeedsDriver && _app.Settings.SetupCompleted)
+            ShowBanner("camera", "LiveBackdrop Camera isn't installed yet, so meeting apps can't see it.", ("Install…", () => _ = InstallCameraAsync()));
+        else _banner.IsVisible = false;
+    }
+
+    private async Task DownloadModelAsync()
+    {
+        try
+        {
+            var progress = new Progress<double>(p => _bannerText.Text = $"Downloading model… {p:P0}");
+            await ModelStore.DownloadAsync(AppController.Http, progress, _app.Log);
+            HideBanner("model");
+            _app.ModelInstalled();
+        }
+        catch (Exception ex) { _bannerText.Text = "Download failed: " + ex.Message; }
+    }
+
+    public bool CanShowSuggestions => IsVisible && WindowState != WindowState.Minimized;
+
+    private void ShowPlateSuggestion(PlateLibrary.Reason reason)
+    {
+        if (!CanShowSuggestions) return;
+        ShowBanner("plate", Texts.Suggestion(reason),
+            ("Capture now…", () => { HideBanner("plate"); _ = ShowCleanPlateAsync(); }),
+            ("Not now", () => { HideBanner("plate"); _app.SnoozeCleanPlateSuggestion(); }),
+            ("Don't ask again", () => { HideBanner("plate"); Effects(s => s.SuggestCleanPlates = false); LoadFromSettings(); }));
+    }
+
+    // ---- Empty-room pictures ----------------------------------------------------
+
+    private void UpdatePlateStatus()
+    {
+        var plates = _app.CleanPlates;
+        var active = _app.LastStatus?.ActivePlate;
+        int keep = _plateList.SelectedIndex;
+        _plateList.ItemsSource = plates.Select(p =>
+            $"{p.Name}  ·  {p.CapturedUtc.ToLocalTime():d MMM, HH:mm}{(p.Name == active && _plateState != CleanPlateState.Off ? "  (in use)" : "")}").ToList();
+        _plateList.SelectedIndex = Math.Min(keep, plates.Count - 1);
+        var covered = PlateLibrary.Covered(plates);
+        _coverage.Text = plates.Count == 0 ? "" :
+            "Times of day: " + string.Join("  ", PlateLibrary.All.Select(t => (covered.Contains(t) ? "✓ " : "· ") + PlateLibrary.Name(t)));
+        _plateStatus.Foreground = _plateState == CleanPlateState.LooksOutdated ? Brushes.Firebrick : null;
+        _plateStatus.Text = plates.Count == 0 ? "No pictures for this camera yet. Click Add…."
+            : _plateState == CleanPlateState.LooksOutdated
+                ? "The room doesn't match any picture now (did the camera move, or the light change?). Using the AI alone. Add a picture for how it looks now."
+                : "";
+    }
+
+    private CleanPlate? SelectedPlate =>
+        _plateList.SelectedIndex >= 0 && _plateList.SelectedIndex < _app.CleanPlates.Count ? _app.CleanPlates[_plateList.SelectedIndex] : null;
+
+    private async Task RenamePlateAsync()
+    {
+        if (SelectedPlate is not { } p) return;
+        var name = await Dialogs.PromptAsync(this, "Rename picture", "Name", p.Name);
+        if (name is null) return;
+        try { _app.RenameCleanPlate(p.Id, name); }
+        catch (Exception ex) { await Dialogs.InfoAsync(this, "Rename picture", ex.Message); }
+        UpdatePlateStatus();
+    }
+
+    private async Task RemovePlateAsync()
+    {
+        if (SelectedPlate is not { } p) return;
+        if (!await Dialogs.ConfirmAsync(this, "Remove picture", $"Remove the empty-room picture \"{p.Name}\"?", "Remove")) return;
+        _app.DeleteCleanPlate(p.Id);
+        UpdatePlateStatus();
+    }
+
+    public async Task ShowCleanPlateAsync()
+    {
+        if (_app.Settings.ForegroundCameraId is null)
+        {
+            await Dialogs.InfoAsync(this, "Capture empty room", "Choose your foreground camera first.");
+            return;
+        }
+        await new CleanPlateWindow(_app).ShowDialog(this);
+        LoadFromSettings();
+    }
+
+    // ---- Other windows ------------------------------------------------------------
+
+    private async Task ShowCamerasAsync()
+    {
+        await new CamerasWindow(_app).ShowDialog(this);
+        _app.CamerasChanged();
+        LoadFromSettings();
+    }
+
+    private async Task ShowWyzeAsync()
+    {
+        await new WyzeWindow(_app).ShowDialog(this);
+        _app.CamerasChanged();
+        LoadFromSettings();
+    }
+
+    private async Task ShowDiscoveryAsync()
+    {
+        await new DiscoveryWindow(_app).ShowDialog(this);
+        _app.CamerasChanged();
+        LoadFromSettings();
+    }
+
+    private async Task ChooseFallbackAsync()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Choose a fallback background",
+            FileTypeFilter = new[] { new FilePickerFileType("Pictures and videos") { Patterns = new[] { "*.png", "*.jpg", "*.jpeg", "*.heic", "*.webp", "*.mp4", "*.mov", "*.mkv" } } },
+        });
+        if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
+        _fallback.Text = path;
+        _app.SetFallbackImage(path);
+    }
+
+    // ---- Virtual camera ---------------------------------------------------------------
+
+    private async Task ToggleVirtualCameraAsync()
+    {
+        if (_app.VirtualCameraOn) { _app.StopVirtualCamera(); return; }
+        if (_app.VirtualCameraNeedsDriver)
+        {
+            if (!await Dialogs.ConfirmAsync(this, "Install LiveBackdrop Camera",
+                    "LiveBackdrop needs to add \"LiveBackdrop Camera\" to macOS so meeting apps can see it.\n\nThis is a one-time step: macOS will ask you to allow it in System Settings.", "Install"))
+                return;
+            if (!await InstallCameraAsync()) return;
+        }
+        var error = _app.StartVirtualCamera();
+        if (error is not null) await Dialogs.InfoAsync(this, "Couldn't start the virtual camera", error);
+    }
+
+    /// <summary>Installs the camera extension and waits for macOS to load it. True when it's ready.</summary>
+    public async Task<bool> InstallCameraAsync()
+    {
+        _start.IsEnabled = false;
+        try
+        {
+            var message = await _app.InstallCameraDriverAsync();
+            if (Platform.MacVirtualCamera.WaitingForApproval)
+            {
+                ShowBanner("camera", message ?? "Allow LiveBackdrop Camera in System Settings.",
+                    ("Open System Settings", () => OpenUrl("x-apple.systempreferences:com.apple.LoginItems-Settings.extension")));
+            }
+            else if (message is not null)
+            {
+                await Dialogs.InfoAsync(this, "LiveBackdrop Camera", message);
+                return false;
+            }
+            // macOS loads it a moment after it's allowed.
+            for (int i = 0; i < 240 && _app.VirtualCameraNeedsDriver; i++) await Task.Delay(500);
+            HideBanner("camera");
+            _options.LoadFromSettings();
+            return !_app.VirtualCameraNeedsDriver;
+        }
+        finally { _start.IsEnabled = true; }
+    }
+
+    internal static void OpenUrl(string url)
+    {
+        try { System.Diagnostics.Process.Start("open", url); } catch { /* nothing to do */ }
+    }
+}

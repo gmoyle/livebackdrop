@@ -25,6 +25,11 @@ public enum CameraKind
     /// Address is the Windows device id; the app captures it itself, not through ffmpeg.
     /// </summary>
     WindowsCamera,
+    /// <summary>
+    /// A camera macOS offers (built-in, USB, Continuity Camera). Address is its
+    /// AVFoundation unique ID; the Mac app captures it itself.
+    /// </summary>
+    MacCamera,
 }
 
 /// <summary>A camera the user has saved. Used for both foreground and background roles.</summary>

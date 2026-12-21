@@ -40,8 +40,8 @@ public sealed class FfmpegFrameSourceFactory : IFrameSourceFactory
             }, $"{camera.Name} (Wyze)");
         }
 
-        if (camera.Kind == CameraKind.WindowsCamera)
-            throw new FrameSourceException("Windows cameras are captured by the LiveBackdrop app, not ffmpeg.");
+        if (camera.Kind is CameraKind.WindowsCamera or CameraKind.MacCamera)
+            throw new FrameSourceException("This camera is captured by the LiveBackdrop app itself, not ffmpeg.");
 
         string address = camera.Address.Trim();
         if (camera.Kind is CameraKind.Rtsp or CameraKind.Http)

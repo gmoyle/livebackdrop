@@ -1,0 +1,144 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using LiveBackdrop.Core.Discovery;
+using LiveBackdrop.Host;
+
+namespace LiveBackdrop.Mac.UI;
+
+/// <summary>Finds IP cameras on the local network (ONVIF) and adds the ones ticked.</summary>
+internal sealed class DiscoveryWindow : Window
+{
+    private readonly AppController _app;
+    private readonly StackPanel _list = new() { Spacing = 2 };
+    private readonly TextBlock _status = Ui.Text();
+    private readonly Button _scan = new() { Content = "Scan again" };
+    private readonly Button _add = new() { Content = "Add selected", IsDefault = true };
+    private readonly List<(CheckBox Box, DiscoveredCamera Camera)> _rows = new();
+
+    public DiscoveryWindow(AppController app)
+    {
+        _app = app;
+        Title = "Find cameras";
+        Width = 760;
+        Height = 440;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+
+        var close = new Button { Content = "Close", IsCancel = true };
+        close.Click += (_, _) => Close();
+        var wyze = Ui.Button("Wyze cameras…", async () =>
+        {
+            var w = new WyzeWindow(_app);
+            await w.ShowDialog(this);
+            if (w.Added > 0) Close();
+        });
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0), Children = { wyze, _scan, _add, close } };
+        var dock = new DockPanel { Margin = new Thickness(12) };
+        DockPanel.SetDock(bar, Dock.Bottom);
+        DockPanel.SetDock(_status, Dock.Bottom);
+        dock.Children.Add(bar);
+        dock.Children.Add(_status);
+        dock.Children.Add(new ScrollViewer { Content = _list });
+        Content = dock;
+
+        _scan.Click += async (_, _) => await ScanAsync();
+        _add.Click += async (_, _) => await AddSelectedAsync();
+        Opened += async (_, _) => await ScanAsync();
+    }
+
+    private async Task ScanAsync()
+    {
+        _scan.IsEnabled = _add.IsEnabled = false;
+        _list.Children.Clear();
+        _rows.Clear();
+        _status.Text = "Scanning the local network for IP cameras (ONVIF)…";
+        try
+        {
+            var r = await new CameraDiscoveryService(_app.Log).DiscoverAsync();
+            var known = _app.Settings.Cameras.Select(c => c.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var cam in r.Cameras)
+            {
+                bool added = cam.StreamUrl is not null && known.Contains(cam.StreamUrl);
+                var box = new CheckBox
+                {
+                    Content = new TextBlock { Text = $"{cam.Name}{(added ? " (added)" : "")}   ·  {cam.Origin}  ·  {cam.StreamUrl ?? cam.Host}  {cam.Details}", TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                    IsEnabled = !added,
+                };
+                _rows.Add((box, cam));
+                _list.Children.Add(box);
+            }
+            _status.Text = r.Cameras.Count == 0
+                ? "No IP cameras answered. For Wyze cameras click \"Wyze cameras…\". Other cameras need ONVIF turned on, or can be added by their RTSP address."
+                : $"Found {r.Cameras.Count} camera(s). Tick the ones to add." + (r.Problems.Count > 0 ? "  (" + string.Join("; ", r.Problems) + ")" : "");
+        }
+        catch (Exception ex) { _status.Text = "Scan failed: " + ex.Message; }
+        finally { _scan.IsEnabled = _add.IsEnabled = true; }
+    }
+
+    private async Task AddSelectedAsync()
+    {
+        var chosen = _rows.Where(r => r.Box.IsChecked == true).Select(r => r.Camera).ToList();
+        if (chosen.Count == 0) { _status.Text = "Tick at least one camera."; return; }
+        int added = 0;
+        foreach (var cam in chosen)
+        {
+            var def = cam.ToDefinition();
+            if (cam.NeedsStreamResolution)
+            {
+                // ONVIF: ask for credentials and resolve the RTSP address.
+                var login = await CredentialsAsync(cam.Name);
+                if (login is not { } l) continue;
+                _status.Text = $"Asking {cam.Name} for its stream address…";
+                try
+                {
+                    var url = await new OnvifClient(AppController.Http).GetStreamUriAsync(cam.OnvifServiceUrl!, l.User, l.Password);
+                    // Store credentials separately (encrypted), not inside the URL.
+                    def.Address = StripUserInfo(url);
+                    def.Username = l.User;
+                    def.ProtectedPassword = string.IsNullOrEmpty(l.Password) ? null : _app.Secrets.Protect(l.Password);
+                }
+                catch (Exception ex)
+                {
+                    await Dialogs.InfoAsync(this, "Couldn't get the stream address", $"{cam.Name}: {ex.Message}");
+                    continue;
+                }
+            }
+            if (_app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) continue;
+            _app.Settings.Cameras.Add(def);
+            _app.Settings.BackgroundCameraId ??= def.Id;
+            added++;
+        }
+        _app.CamerasChanged();
+        _status.Text = $"Added {added} camera(s).";
+        if (added > 0) Close();
+    }
+
+    private static string StripUserInfo(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) && !string.IsNullOrEmpty(u.UserInfo)
+            ? url.Replace(u.UserInfo + "@", "", StringComparison.Ordinal)
+            : url;
+
+    private async Task<(string User, string Password)?> CredentialsAsync(string camera)
+    {
+        (string, string)? result = null;
+        var user = new TextBox { Width = 240, Text = "admin" };
+        var pass = new TextBox { Width = 240, PasswordChar = '•' };
+        var win = new Window { Title = "Camera sign-in", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var ok = new Button { Content = "OK", IsDefault = true };
+        ok.Click += (_, _) => { result = ((user.Text ?? "").Trim(), pass.Text ?? ""); win.Close(); };
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        cancel.Click += (_, _) => win.Close();
+        win.Content = new StackPanel
+        {
+            Margin = new Thickness(16), Spacing = 2,
+            Children =
+            {
+                Ui.Text($"Sign in to {camera} (the camera's own login):"),
+                Ui.Caption("User name"), user, Ui.Caption("Password"), pass,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Children = { ok, cancel } },
+            },
+        };
+        await win.ShowDialog(this);
+        return result;
+    }
+}

@@ -17,6 +17,10 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{7BCF4C43-AF4
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LiveBackdrop.Host", "src\LiveBackdrop.Host\LiveBackdrop.Host.csproj", "{F2038FF9-35DA-456C-BB8F-4908FE766C7B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LiveBackdrop.Mac", "src\LiveBackdrop.Mac\LiveBackdrop.Mac.csproj", "{C97ABCEF-4964-4B2F-9843-B60AF9D19F02}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LiveBackdrop.Mac.Tests", "tests\LiveBackdrop.Mac.Tests\LiveBackdrop.Mac.Tests.csproj", "{5A69704A-D70D-4460-8724-ABFDA6761207}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -46,9 +50,19 @@ Global
 		{F2038FF9-35DA-456C-BB8F-4908FE766C7B}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F2038FF9-35DA-456C-BB8F-4908FE766C7B}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{F2038FF9-35DA-456C-BB8F-4908FE766C7B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C97ABCEF-4964-4B2F-9843-B60AF9D19F02}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C97ABCEF-4964-4B2F-9843-B60AF9D19F02}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C97ABCEF-4964-4B2F-9843-B60AF9D19F02}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C97ABCEF-4964-4B2F-9843-B60AF9D19F02}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5A69704A-D70D-4460-8724-ABFDA6761207}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5A69704A-D70D-4460-8724-ABFDA6761207}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5A69704A-D70D-4460-8724-ABFDA6761207}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5A69704A-D70D-4460-8724-ABFDA6761207}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{96F7CD41-9E53-43F3-888A-D10F9522E781} = {EF28B488-07B4-4540-9D80-94FA9B58ECC9}
 		{F2038FF9-35DA-456C-BB8F-4908FE766C7B} = {7BCF4C43-AF4D-40C4-B138-1D1D275D8E11}
+		{C97ABCEF-4964-4B2F-9843-B60AF9D19F02} = {7BCF4C43-AF4D-40C4-B138-1D1D275D8E11}
+		{5A69704A-D70D-4460-8724-ABFDA6761207} = {EF28B488-07B4-4540-9D80-94FA9B58ECC9}
 	EndGlobalSection
 EndGlobal

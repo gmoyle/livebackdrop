@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Mac app (Apple Silicon): Avalonia windows and a menu bar icon over the
+       shared controller. The Mac-only parts (cameras, Vision, the virtual camera,
+       Keychain, hotkeys) are in native/mac, reached through Native/MacNative.cs.
+       It builds anywhere; scripts/build-mac.sh makes the .app on a Mac. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>LiveBackdrop</AssemblyName>
+    <RootNamespace>LiveBackdrop.Mac</RootNamespace>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ApplicationManifest />
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LiveBackdrop.Core\LiveBackdrop.Core.csproj" />
+    <ProjectReference Include="..\LiveBackdrop.Host\LiveBackdrop.Host.csproj" />
+    <PackageReference Include="Avalonia" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
+    <!-- The downloadable model's runtime, with Core ML on the Mac. -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.24.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="LiveBackdrop.Mac.Tests" />
+  </ItemGroup>
+
+</Project>

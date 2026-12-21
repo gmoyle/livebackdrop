@@ -55,7 +55,7 @@ public class UpdateTests
         fake.Answers.Remove(Latest);
         Assert.Null(await checker.CheckAsync());   // no release at all yet
 
-        Assert.Null(UpdateChecker.Parse(Release("v0.6.0", prerelease: true)));
+        Assert.Null(UpdateChecker.Parse(Release("v0.6.0", prerelease: true), "-win-x64.zip"));
         Assert.False(UpdateChecker.TryParseVersion("v0.6.0-beta.1", out _));
         Assert.True(UpdateChecker.TryParseVersion("1.2", out var v) && v == new Version(1, 2, 0));
     }
@@ -84,7 +84,7 @@ public class UpdateTests
             fake.Answers["https://dl/zip"] = zip;
             fake.Answers["https://dl/sha"] = System.Text.Encoding.UTF8.GetBytes($"{hash}  LiveBackdrop-v0.5.0-win-x64.zip");
             var checker = new UpdateChecker(new HttpClient(fake), new Version(0, 4, 0));
-            var u = UpdateChecker.Parse(Release("v0.5.0"))!;
+            var u = UpdateChecker.Parse(Release("v0.5.0"), "-win-x64.zip")!;
 
             var folder = await checker.DownloadAsync(u, dir);
             Assert.Equal("new exe", File.ReadAllText(Path.Combine(folder, "LiveBackdrop.exe")));
@@ -95,7 +95,7 @@ public class UpdateTests
             await Assert.ThrowsAsync<InvalidDataException>(() => checker.DownloadAsync(u, dir));
             Assert.Empty(Directory.GetFiles(dir, "*.zip"));
             // So is one without a checksum.
-            await Assert.ThrowsAsync<InvalidDataException>(() => checker.DownloadAsync(UpdateChecker.Parse(Release("v0.5.0", withSha: false))!, dir));
+            await Assert.ThrowsAsync<InvalidDataException>(() => checker.DownloadAsync(UpdateChecker.Parse(Release("v0.5.0", withSha: false), "-win-x64.zip")!, dir));
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }

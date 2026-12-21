@@ -21,6 +21,9 @@ public sealed class UpdateChecker
     private readonly Version _current;
     private readonly ILogger _log;
 
+    /// <summary>The end of this platform's download's name.</summary>
+    public static string AssetSuffix => OperatingSystem.IsMacOS() ? "-osx-arm64.zip" : "-win-x64.zip";
+
     public UpdateChecker(HttpClient http, Version current, ILogger? log = null)
     {
         _http = http;
@@ -39,12 +42,14 @@ public sealed class UpdateChecker
         res.EnsureSuccessStatusCode();
         var json = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         var info = Parse(json);
-        if (info is null) { _log.Warn("The latest release has no Windows zip."); return null; }
+        if (info is null) { _log.Warn($"The latest release has no *{AssetSuffix} download."); return null; }
         return info.Version > _current ? info : null;
     }
 
     /// <summary>Reads GitHub's "latest release" answer. Null if it isn't a usable release.</summary>
-    public static UpdateInfo? Parse(string json)
+    public static UpdateInfo? Parse(string json) => Parse(json, AssetSuffix);
+
+    public static UpdateInfo? Parse(string json, string assetSuffix)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
@@ -57,8 +62,8 @@ public sealed class UpdateChecker
         {
             var name = a.GetProperty("name").GetString() ?? "";
             var url = a.GetProperty("browser_download_url").GetString();
-            if (name.EndsWith("-win-x64.zip", StringComparison.OrdinalIgnoreCase)) zip = url;
-            else if (name.EndsWith("-win-x64.zip.sha256", StringComparison.OrdinalIgnoreCase)) sha = url;
+            if (name.EndsWith(assetSuffix, StringComparison.OrdinalIgnoreCase)) zip = url;
+            else if (name.EndsWith(assetSuffix + ".sha256", StringComparison.OrdinalIgnoreCase)) sha = url;
         }
         if (zip is null) return null;
         var page = root.TryGetProperty("html_url", out var h) ? h.GetString() ?? "" : "";

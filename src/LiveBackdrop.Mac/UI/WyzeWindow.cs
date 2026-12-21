@@ -1,0 +1,131 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using LiveBackdrop.Core.Config;
+using LiveBackdrop.Core.Wyze;
+using LiveBackdrop.Host;
+
+namespace LiveBackdrop.Mac.UI;
+
+/// <summary>Sign in to Wyze and pick which cameras to add.</summary>
+internal sealed class WyzeWindow : Window
+{
+    private readonly AppController _app;
+    private readonly TextBox _email = new() { Width = 320 };
+    private readonly TextBox _password = new() { Width = 320, PasswordChar = '•' };
+    private readonly TextBox _apiId = new() { Width = 320, Watermark = "API key ID" };
+    private readonly TextBox _apiKey = new() { Width = 320, Watermark = "API key", PasswordChar = '•' };
+    private readonly Button _signIn = new() { Content = "Sign in and list cameras", IsDefault = true };
+    private readonly StackPanel _list = new() { Spacing = 2 };
+    private readonly TextBlock _status = Ui.Text();
+    private readonly Button _add = new() { Content = "Add selected cameras", IsEnabled = false };
+    private readonly List<(CheckBox Box, TextBlock State, WyzeCamera Camera)> _rows = new();
+
+    public int Added { get; private set; }
+
+    public WyzeWindow(AppController app)
+    {
+        _app = app;
+        Title = "Wyze cameras";
+        SizeToContent = SizeToContent.WidthAndHeight;
+        CanResize = false;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        _status.MaxWidth = 540;
+
+        var close = new Button { Content = "Close", IsCancel = true };
+        close.Click += (_, _) => Close();
+        var getKey = Ui.Button("Get a free API key from Wyze (takes a minute)", () => MainWindow.OpenUrl(WyzeCloudClient.DeveloperConsoleUrl));
+        getKey.Classes.Add("link");
+        var hint = Ui.Hint("LiveBackdrop signs in to your Wyze account only to find your cameras. Video streams straight from each camera over your home network — it never goes through Wyze's cloud or ours.");
+        hint.MaxWidth = 540;
+        Content = new StackPanel
+        {
+            Margin = new Thickness(16), Spacing = 2,
+            Children =
+            {
+                hint,
+                Ui.Caption("Wyze email"), _email,
+                Ui.Caption("Wyze password"), _password,
+                Ui.Caption("API key ID and API key"), _apiId, _apiKey, getKey,
+                Ui.Row(_signIn),
+                new Border { BorderThickness = new Thickness(1), BorderBrush = Brushes.Gray, Padding = new Thickness(6), Width = 540, MinHeight = 120,
+                    Child = new ScrollViewer { MaxHeight = 220, Content = _list } },
+                _status,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Children = { _add, close } },
+            },
+        };
+
+        if (app.Settings.Wyze is { } a)
+        {
+            _email.Text = a.Email;
+            _apiId.Text = a.ApiId;
+            _password.Text = a.ProtectedPassword is null ? "" : app.Secrets.Unprotect(a.ProtectedPassword);
+            _apiKey.Text = a.ProtectedApiKey is null ? "" : app.Secrets.Unprotect(a.ProtectedApiKey);
+        }
+        if (!app.HasWyzeSupport)
+            _status.Text = "The Wyze streaming component (go2rtc) is missing from LiveBackdrop.app. Download LiveBackdrop again.";
+        _signIn.Click += async (_, _) => await SignInAsync();
+        _add.Click += (_, _) => AddSelected();
+        Opened += async (_, _) => { if (app.Settings.Wyze is { IsComplete: true }) await SignInAsync(); };
+    }
+
+    private WyzeAccount Account() => new()
+    {
+        Email = (_email.Text ?? "").Trim(),
+        ApiId = (_apiId.Text ?? "").Trim(),
+        ProtectedPassword = string.IsNullOrEmpty(_password.Text) ? null : _app.Secrets.Protect(_password.Text),
+        ProtectedApiKey = string.IsNullOrEmpty(_apiKey.Text) ? null : _app.Secrets.Protect(_apiKey.Text.Trim()),
+    };
+
+    private async Task SignInAsync()
+    {
+        var account = Account();
+        if (!account.IsComplete) { _status.Text = "Fill in all four fields."; return; }
+        _signIn.IsEnabled = _add.IsEnabled = false;
+        _list.Children.Clear();
+        _rows.Clear();
+        _status.Foreground = null;
+        _status.Text = "Signing in to Wyze…";
+        try
+        {
+            var cams = await _app.ListWyzeCamerasAsync(account);
+            _app.Settings.Wyze = account; // remember only after a successful sign-in
+            _app.SaveNow();
+            var saved = _app.Settings.Cameras.Where(c => c.Kind == CameraKind.Wyze).Select(c => WyzeStreamUrl.Mac(c.Address)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var cam in cams)
+            {
+                string state = cam.WhyNotSupported ?? (saved.Contains(cam.Mac) ? "Added" : cam.Online ? "Ready" : "Ready (offline right now)");
+                var box = new CheckBox { Content = $"{cam.Nickname}  ({cam.Model})", IsEnabled = cam.CanStreamLocally, IsChecked = cam.CanStreamLocally && !saved.Contains(cam.Mac), Width = 300 };
+                var label = new TextBlock { Text = state, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Width = 210 };
+                _rows.Add((box, label, cam));
+                _list.Children.Add(Ui.Row(box, label));
+            }
+            _status.Text = cams.Count == 0 ? "No cameras on this account." : $"Found {cams.Count} camera(s). Tick the ones to use.";
+            _add.IsEnabled = cams.Any(c => c.CanStreamLocally);
+        }
+        catch (Exception ex)
+        {
+            _status.Foreground = Brushes.Firebrick;
+            _status.Text = ex is WyzeException ? ex.Message : "Couldn't reach Wyze: " + ex.Message;
+        }
+        finally { _signIn.IsEnabled = true; }
+    }
+
+    private void AddSelected()
+    {
+        int added = 0;
+        foreach (var (box, state, cam) in _rows)
+        {
+            if (box.IsChecked != true || !cam.CanStreamLocally) continue;
+            var def = _app.AddOrUpdateWyzeCamera(cam);
+            _app.Settings.BackgroundCameraId ??= def.Id;
+            state.Text = "Added";
+            box.IsChecked = false;
+            added++;
+        }
+        Added += added;
+        _app.CamerasChanged();
+        _status.Text = added == 0 ? "Tick at least one camera." : $"Added {added} camera(s). Pick one as your live background.";
+    }
+}
