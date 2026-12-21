@@ -77,7 +77,7 @@ done
 "${SIGN[@]}" --entitlements "$OUT/app.entitlements" --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict "$APP" && echo "signature ok ($IDENTITY)"
 
-ZIP="$ROOT/artifacts/LiveBackdrop-$VERSION-osx-arm64.zip"
+ZIP="$ROOT/artifacts/LiveBackdrop-v$VERSION-osx-arm64.zip"
 mkdir -p "$ROOT/artifacts"
 rm -f "$ZIP"
 ditto -c -k --keepParent "$APP" "$ZIP"

@@ -13,18 +13,117 @@ on:
 jobs:
   mac:
     runs-on: macos-15
+    env:
+      # Signing and notarisation, used only when set (see docs/MAC.md). Without
+      # them the app is signed ad hoc: fine for testing, but macOS won't add the camera.
+      MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+      MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      MAC_APP_PROFILE_B64: ${{ secrets.MAC_APP_PROFILE }}
+      MAC_EXT_PROFILE_B64: ${{ secrets.MAC_EXT_PROFILE }}
+      NOTARY_KEY_B64: ${{ secrets.NOTARY_KEY }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+      AVALONIA_TELEMETRY_OPTOUT: "1"
     steps:
       - uses: actions/checkout@v4
 
-      - name: Native code (Swift)
+      - name: Release version
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
+        env:
+          REF_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          INPUT_VERSION: ${{ inputs.release_version }}
+        run: |
+          v="${REF_TAG#v}"
+          [[ -z "$v" ]] && v="$(echo "$INPUT_VERSION" | xargs)" && v="${v#v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "'$v' isn't a version like 1.2.3"; exit 1; }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Fetch bundled tools (go2rtc, ffmpeg)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scripts/fetch-redist-mac.sh
+          echo "$PWD/redist-mac" >> "$GITHUB_PATH"   # the tests use them too
+
+      - name: Signing certificate
+        if: env.MAC_CERT_P12 != ''
+        run: |
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          pw="$(uuidgen)"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          echo "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          id="$(security find-identity -v -p codesigning "$kc" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)"
+          [[ -n "$id" ]] || { echo "No Developer ID Application certificate in MAC_CERT_P12"; exit 1; }
+          echo "MAC_SIGN_IDENTITY=$id" >> "$GITHUB_ENV"
+          if [[ -n "$MAC_APP_PROFILE_B64" ]]; then echo "$MAC_APP_PROFILE_B64" | base64 --decode > "$RUNNER_TEMP/app.provisionprofile"; echo "MAC_APP_PROFILE=$RUNNER_TEMP/app.provisionprofile" >> "$GITHUB_ENV"; fi
+          if [[ -n "$MAC_EXT_PROFILE_B64" ]]; then echo "$MAC_EXT_PROFILE_B64" | base64 --decode > "$RUNNER_TEMP/ext.provisionprofile"; echo "MAC_EXT_PROFILE=$RUNNER_TEMP/ext.provisionprofile" >> "$GITHUB_ENV"; fi
+          if [[ -n "$NOTARY_KEY_B64" ]]; then echo "$NOTARY_KEY_B64" | base64 --decode > "$RUNNER_TEMP/notary.p8"; echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"; fi
+
+      - name: Build LiveBackdrop.app
         run: |
           swift --version
-          mkdir -p build/native
-          swiftc -O -target arm64-apple-macos13.0 -emit-library -module-name LiveBackdropMac \
-            native/mac/Bridge/*.swift -o build/native/libLiveBackdropMac.dylib
-          swiftc -O -target arm64-apple-macos13.0 -module-name CameraExtension \
-            native/mac/CameraExtension/*.swift -o build/native/camera
-          nm -gU build/native/libLiveBackdropMac.dylib | grep ' _lb_'
+          scripts/build-mac.sh ${VERSION:-}
+          nm -gU artifacts/mac/native/libLiveBackdropMac.dylib | grep -c ' _lb_'
+
+      - name: Test (Core, and the Mac windows and native layer)
+        run: |
+          dotnet test tests/LiveBackdrop.Core.Tests -c Release --logger "console;verbosity=normal"
+          dotnet test tests/LiveBackdrop.Mac.Tests -c Release --logger "console;verbosity=normal"
+
+      - name: Check the app starts
+        run: |
+          export LIVEBACKDROP_DATA_DIR="$RUNNER_TEMP/profile"
+          app=artifacts/mac/LiveBackdrop.app
+          codesign -dv "$app" 2>&1 | grep -E 'Identifier|Authority|Signature' || true
+          test -x "$app/Contents/MacOS/ffmpeg" && test -x "$app/Contents/MacOS/go2rtc"
+          test -f "$app/Contents/Library/SystemExtensions/io.github.gmoyle.livebackdrop.camera.systemextension/Contents/MacOS/io.github.gmoyle.livebackdrop.camera"
+          "$app/Contents/MacOS/LiveBackdrop" --minimized &
+          pid=$!
+          sleep 20
+          kill -0 $pid || { echo "LiveBackdrop exited early"; cat "$LIVEBACKDROP_DATA_DIR"/logs/*.log || true; exit 1; }
+          kill $pid
+          cat "$LIVEBACKDROP_DATA_DIR"/logs/*.log
+          grep -q "starting" "$LIVEBACKDROP_DATA_DIR"/logs/*.log
+          if grep -q "native layer missing" "$LIVEBACKDROP_DATA_DIR"/logs/*.log; then exit 1; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiveBackdrop-osx-arm64
+          path: |
+            artifacts/LiveBackdrop-*-osx-arm64.zip
+            artifacts/LiveBackdrop-*-osx-arm64.zip.sha256
+
+  # Adds the Mac zip to the Release the Windows job creates.
+  mac-release:
+    needs: [mac, windows]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LiveBackdrop-osx-arm64
+      - name: Attach to the Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          INPUT_VERSION: ${{ inputs.release_version }}
+        run: |
+          v="${REF_TAG#v}"
+          [[ -z "$v" ]] && v="$(echo "$INPUT_VERSION" | xargs)" && v="${v#v}"
+          gh release upload "v$v" LiveBackdrop-*-osx-arm64.zip LiveBackdrop-*-osx-arm64.zip.sha256 --repo "$GITHUB_REPOSITORY" --clobber
 
   windows:
     runs-on: windows-latest
@@ -160,6 +259,13 @@ jobs:
             "3. Click **Start Virtual Camera** and approve the one-time Windows prompt that adds **LiveBackdrop Camera**.",
             "",
             "Windows 10 (2004) or later, 64-bit. SHA-256: ``$hash``",
+            "",
+            "## Mac (Apple Silicon)",
+            "",
+            "1. Download **LiveBackdrop-$env:RELEASE_TAG-osx-arm64.zip** below (it's added a few minutes after this page appears), unzip it and drag **LiveBackdrop** into **Applications**.",
+            "2. Open it. It lives in the menu bar. The setup adds **LiveBackdrop Camera**: allow it when macOS asks (System Settings › General › Login Items & Extensions).",
+            "",
+            "macOS 13 Ventura or later, M1 or newer.",
             "",
             "Bundled third-party programs and their licences: see THIRD-PARTY-NOTICES.md."
           ) -join "`n"

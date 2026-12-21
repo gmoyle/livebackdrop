@@ -19,6 +19,11 @@
     <ProjectReference Include="..\..\src\LiveBackdrop.Mac\LiveBackdrop.Mac.csproj" />
   </ItemGroup>
 
+  <!-- On a Mac, after scripts/build-mac.sh (or the CI step) has built the Swift layer. -->
+  <ItemGroup Condition="Exists('..\..\artifacts\mac\native\libLiveBackdropMac.dylib')">
+    <None Include="..\..\artifacts\mac\native\libLiveBackdropMac.dylib" CopyToOutputDirectory="PreserveNewest" Link="libLiveBackdropMac.dylib" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
