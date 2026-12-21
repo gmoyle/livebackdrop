@@ -262,6 +262,11 @@ public sealed class AppController : IDisposable
     private volatile DaylightRecorder? _recorder;
     private string? _recordingFor;
     private DateTime _lastRecordAttempt = DateTime.MinValue;
+    private double _recordingQuality;
+    private volatile DaylightState? _dayState;
+    private string? _dayStateFor;
+    private DateTime _dayStateSaved = DateTime.MinValue;
+    private static string DaylightStatePath(string cameraId) => Path.Combine(DaylightDir, cameraId + ".json");
 
     private static string DaylightPath(string cameraId) => Path.Combine(DaylightDir, cameraId + ".mp4");
 
@@ -278,9 +283,27 @@ public sealed class AppController : IDisposable
         if (Settings.BackgroundCameraId is not { } id) return;
         _pipeline?.SetDaylightLoop(null);
         try { File.Delete(DaylightPath(id)); } catch (Exception ex) { Log.Warn("Couldn't delete the daylight recording: " + ex.Message); }
+        // Keep what's known about the light (the best seen), forget the recording.
+        if (_dayStateFor == id && _dayState is not null) { _dayState = _dayState with { RecordedAt = null, RecordedQuality = 0 }; SaveDayState(id); }
     }
 
-    /// <summary>Render thread: records a clip around midday once a week, in good daylight.</summary>
+    private void SaveDayState(string cam)
+    {
+        var state = _dayState;
+        if (state is null) return;
+        _dayStateSaved = DateTime.Now;
+        _ui.Post(_ =>
+        {
+            try { state.Save(DaylightStatePath(cam)); }
+            catch (Exception ex) { Log.Warn("Couldn't save the daylight state: " + ex.Message); }
+        }, null);
+    }
+
+    /// <summary>
+    /// Render thread: watches how good the light is and records a daylight clip
+    /// the first time it's good, then when it's clearly better or the clip is a week old
+    /// (<see cref="DaylightPlanner"/>).
+    /// </summary>
     private void OnLiveBackgroundFrame(Frame frame, NightDetector night)
     {
         var rec = _recorder;
@@ -293,13 +316,26 @@ public sealed class AppController : IDisposable
         }
         if (!Settings.AlwaysDaylight || cam is null || FfmpegPath is null) return;
         var now = DateTime.Now;
-        if (now.Hour < 10 || now.Hour >= 16 || !night.LooksLikeGoodDaylight || night.IsNight) return;
+        if (night.IsNight) return;
+        if (_dayStateFor != cam)
+        {
+            _dayState = DaylightState.Load(DaylightStatePath(cam));
+            // A recording from before this existed counts as recorded then, of unknown quality.
+            if (_dayState.RecordedAt is null && File.Exists(DaylightPath(cam)))
+                _dayState = _dayState with { RecordedAt = File.GetLastWriteTime(DaylightPath(cam)) };
+            _dayStateFor = cam;
+        }
+        double quality = DaylightPlanner.Quality(night.LastLuma, night.LastChroma);
+        var before = _dayState!;
+        _dayState = DaylightPlanner.Observe(before, quality, now);
+        if (_dayState.Best > before.Best * 1.02 && now - _dayStateSaved > TimeSpan.FromMinutes(10)) SaveDayState(cam);
         if (now - _lastRecordAttempt < TimeSpan.FromHours(1)) return;
+        if (!DaylightPlanner.ShouldRecord(_dayState, quality, now)) return;
         var path = DaylightPath(cam);
-        if (File.Exists(path) && now - File.GetLastWriteTime(path) < TimeSpan.FromDays(7)) return;
         _lastRecordAttempt = now;
         _recordingFor = cam;
-        Log.Info("Recording the background in daylight for night-time");
+        _recordingQuality = quality;
+        Log.Info($"Recording the background in daylight for night-time (light quality {quality:0.00}, best seen {DaylightPlanner.FadedBest(_dayState, now):0.00})");
         var r = new DaylightRecorder(FfmpegPath, path, frame.Width, frame.Height, Log);
         r.Finished += (done, ok) =>
         {
@@ -308,6 +344,11 @@ public sealed class AppController : IDisposable
                 if (ReferenceEquals(_recorder, done)) _recorder = null;
                 done.Dispose();
                 if (ok && Settings.BackgroundCameraId == _recordingFor) _pipeline?.SetDaylightLoop(done.OutputPath);
+                if (ok && _recordingFor is { } id && _dayStateFor == id && _dayState is not null)
+                {
+                    _dayState = _dayState with { RecordedAt = DateTime.Now, RecordedQuality = _recordingQuality };
+                    SaveDayState(id);
+                }
                 DaylightChanged?.Invoke();
             }, null);
         };

@@ -42,7 +42,8 @@ internal static class Ui
 
     public static FlowLayoutPanel Row(params Control[] controls)
     {
-        var p = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        // GrowAndShrink: the default (GrowOnly) keeps a flow panel at least its 100 px default height.
+        var p = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(0) };
         p.Controls.AddRange(controls);
         return p;
     }

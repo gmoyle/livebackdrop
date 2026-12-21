@@ -377,3 +377,16 @@ system-wide timer resolution, then spins the last fraction of a millisecond.
 worst deviation of the gaps between frames over each second
 (`FrameJitterMs`, `WorstFrameGapErrorMs`), and so does the diagnostics report.
 
+**When the daylight loop is recorded** (`DaylightPlanner`, state in
+`daylight\<camera>.json`). Each night check scores the live picture from 0
+to 1: 0.6 × colourfulness (chroma, capped at 40) + 0.4 × exposure (best
+around luma 150, falling off when dim or blown out), and 0 when it isn't
+daylight (luma < 70 or chroma < 12). The best score seen fades with a
+14-day half-life, so one glorious day doesn't set the bar for winter. It
+records the first time the picture scores above 0, at any hour. After that
+it re-records at most once every 20 hours, when the light is within 90% of
+the best seen and 10% better than the saved clip. After 7 days it refreshes
+the clip at any moment scoring 75% of the best. Recording is two ffmpeg
+passes: the raw 40 s at CRF 18, then a re-encode where the last 2 s
+cross-fade into the first 2 s (`xfade`), so the 38 s loop has no seam.
+
