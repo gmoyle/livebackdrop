@@ -45,6 +45,9 @@ public sealed class SettingsStore
         }
     }
 
+    /// <summary>The settings as they'd be saved (passwords are already encrypted; still redact before sharing).</summary>
+    public static string ToJson(AppSettings settings) => JsonSerializer.Serialize(settings, Options);
+
     public void Save(AppSettings settings)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);

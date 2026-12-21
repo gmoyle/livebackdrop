@@ -9,6 +9,16 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // The downloaded copy of a new version, asked to install itself over this one.
+        if (args.Length >= 3 && args[0] == "--apply-update" && int.TryParse(args[2], out int oldPid))
+        {
+            ApplicationConfiguration.Initialize();
+            var ulog = new FileLogger(AppPaths.LocalSub("logs"));
+            ulog.Info($"Installing LiveBackdrop {Application.ProductVersion} into {args[1]}");
+            LiveBackdrop.App.Platform.Updater.ApplyAndRestart(args[1], oldPid, ulog);
+            return;
+        }
+
         using var single = new Mutex(true, @"Local\LiveBackdrop.SingleInstance" + InstanceSuffix(), out bool first);
         if (!first)
         {
@@ -21,6 +31,7 @@ internal static class Program
         var dir = SettingsStore.DefaultDirectory;
         var log = new FileLogger(AppPaths.LocalSub("logs"));
         log.Info($"LiveBackdrop {Application.ProductVersion} starting");
+        LiveBackdrop.App.Platform.Updater.CleanUpAfterUpdate(log);
 
         Application.ThreadException += (_, e) => Report(log, e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => log.Error("Unhandled: " + e.ExceptionObject);
@@ -34,7 +45,7 @@ internal static class Program
         // create it now so AppController captures the UI context.
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         var app = new AppController(store, settings, log);
-        Application.Run(new TrayAppContext(app, minimized));
+        Application.Run(new TrayAppContext(app, minimized, args.Contains("--updated", StringComparer.OrdinalIgnoreCase)));
         log.Info("LiveBackdrop exited");
     }
 

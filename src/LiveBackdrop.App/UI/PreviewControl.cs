@@ -108,12 +108,27 @@ public sealed class PreviewControl : Control
 
         if (!string.IsNullOrEmpty(_bigText))
         {
-            using var big = new Font(Font.FontFamily, Math.Max(12f, Height / 5f), FontStyle.Bold, GraphicsUnit.Pixel);
-            var size = g.MeasureString(_bigText, big);
-            float x = (Width - size.Width) / 2, y = (Height - size.Height) / 2;
-            using var shade = new SolidBrush(Color.FromArgb(150, 0, 0, 0));
-            g.FillRectangle(shade, x - 16, y - 8, size.Width + 32, size.Height + 16);
-            g.DrawString(_bigText, big, Brushes.White, x, y);
+            // Wrapped to the control, and smaller until it fits (short countdown digits stay big).
+            int maxWidth = Math.Max(40, Width - 48);
+            float px = Math.Max(12f, Height / 5f);
+            Font big;
+            SizeF size;
+            while (true)
+            {
+                big = new Font(Font.FontFamily, px, FontStyle.Bold, GraphicsUnit.Pixel);
+                size = g.MeasureString(_bigText, big, maxWidth);
+                if (size.Height <= Height * 0.6f || px <= 12f) break;
+                big.Dispose();
+                px = Math.Max(12f, px * 0.8f);
+            }
+            using (big)
+            {
+                float x = (Width - size.Width) / 2, y = (Height - size.Height) / 2;
+                using var shade = new SolidBrush(Color.FromArgb(150, 0, 0, 0));
+                g.FillRectangle(shade, x - 16, y - 8, size.Width + 32, size.Height + 16);
+                using var center = new StringFormat { Alignment = StringAlignment.Center };
+                g.DrawString(_bigText, big, Brushes.White, new RectangleF(x, y, size.Width + 1, size.Height + 1), center);
+            }
         }
 
         if (!string.IsNullOrEmpty(Overlay))

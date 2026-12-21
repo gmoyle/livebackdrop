@@ -51,7 +51,9 @@ Features
 | **Be right back** | **Ctrl+Alt+B** (or the tray menu) hides you behind a "Be right back" card over the live background, with your own message if you like, or freezes the picture instead (Look tab). Press it again when you're back. |
 | **Camera on demand** | The virtual camera waits on standby and starts working the moment Zoom, Teams or a browser opens it, then idles again a few seconds after they let go. No button to remember, and no CPU, GPU or network used while nobody is watching. |
 | **Tray app** | Runs in the system tray; can start with Windows and start minimised. |
-| **Private** | No cloud video processing. Camera passwords are encrypted with Windows DPAPI. |
+| **Updates itself** | Once a day it asks GitHub for the latest release. When there's a new one it offers it once (never mid-meeting); it downloads it, checks its SHA-256 and restarts, keeping your settings. Turn it off in Options. |
+| **Diagnostics** | Options → "Copy diagnostics" puts a report on the clipboard (versions, GPU/NPU, driver, status, settings, recent log) with passwords, keys, sign-in names and stream credentials removed. |
+| **Private** | No cloud video processing. Camera passwords are encrypted with Windows DPAPI. The only request LiveBackdrop makes on its own is the daily update check: an anonymous request to GitHub. |
 
 Getting started
 ---------------

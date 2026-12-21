@@ -70,11 +70,15 @@ public sealed class AppController : IDisposable
 
     private readonly SynchronizationContext _ui;
 
+    /// <summary>New versions from GitHub Releases.</summary>
+    public Updater Updates { get; }
+
     public AppController(SettingsStore store, AppSettings settings, FileLogger log)
     {
         _store = store;
         Settings = settings;
         Log = log;
+        Updates = new Updater(this);
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _saveTimer = new System.Windows.Forms.Timer { Interval = 600 };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };

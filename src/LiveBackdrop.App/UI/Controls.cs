@@ -70,14 +70,16 @@ internal sealed class LabeledSlider : UserControl
             SmallChange = 1, LargeChange = Math.Max(1, (max - min) / 10),
         };
         _bar.ValueChanged += (_, _) => { UpdateLabel(); ValueChanged?.Invoke(this, EventArgs.Empty); };
-        var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-        panel.Controls.Add(_label);
-        panel.Controls.Add(_bar);
-        Controls.Add(panel);
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        // Fixed layout: AutoSize user controls in a flow panel came out far too tall on some systems.
+        _label.Location = new Point(0, 4);
+        Controls.Add(_label);
+        Controls.Add(_bar);
+        AutoScaleMode = AutoScaleMode.None;
         Margin = new Padding(0, 0, 0, 2);
         UpdateLabel();
+        int labelHeight = _label.PreferredHeight;
+        _bar.Location = new Point(0, 4 + labelHeight);
+        Size = new Size(_bar.Width, 4 + labelHeight + _bar.Height);
     }
 
     public int Value

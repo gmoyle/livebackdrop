@@ -18,13 +18,17 @@ public sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem _removalItem = new("Background &removal");
     private readonly ToolStripMenuItem _cameraItem = new();
     private readonly ToolStripMenuItem _awayItem = new("Be right &back");
+    private readonly ToolStripMenuItem _updateItem = new() { Visible = false };
+    private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 20_000 };
+    private bool _updateOfferPending;
     private readonly HotkeyWindow _hotkeys = new();
     private MainForm? _form;
     private BackgroundMode? _lastMode;
 
-    public TrayAppContext(AppController app, bool startMinimized)
+    public TrayAppContext(AppController app, bool startMinimized, bool justUpdated = false)
     {
         _app = app;
+        if (justUpdated) startMinimized = true;
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem("&Open LiveBackdrop", null, (_, _) => ShowWindow()) { Font = new Font(menu.Font, FontStyle.Bold) });
@@ -34,11 +38,19 @@ public sealed class TrayAppContext : ApplicationContext
         menu.Items.Add(_removalItem);
         menu.Items.Add(_awayItem);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(_updateItem);
         menu.Items.Add(new ToolStripMenuItem("E&xit", null, (_, _) => Exit()));
         menu.Opening += (_, _) => RefreshMenu();
         _cameraItem.Click += (_, _) => ToggleCamera();
         _removalItem.Click += (_, _) => ToggleRemoval();
         _awayItem.Click += (_, _) => _app.ToggleAway();
+        _updateItem.Click += async (_, _) => await _app.Updates.InstallAsync(null);
+        _app.Updates.Exit = Exit;
+        _app.Updates.Changed += OnUpdateChanged;
+        _app.VirtualCameraUsageChanged += () => { if (_updateOfferPending) OnUpdateChanged(); };
+        // First check shortly after start, then every few hours (it only asks GitHub once a day).
+        _updateTimer.Tick += async (_, _) => { _updateTimer.Interval = 6 * 3600_000; await _app.Updates.CheckAsync(); };
+        _updateTimer.Start();
         _app.AwayChanged += UpdateTrayText;
 
         _tray = new NotifyIcon { Icon = AppIcons.Idle, Text = "LiveBackdrop", ContextMenuStrip = menu, Visible = true };
@@ -67,6 +79,7 @@ public sealed class TrayAppContext : ApplicationContext
         if (!_app.Settings.SetupCompleted && _app.Settings.Cameras.Count > 0) { _app.Settings.SetupCompleted = true; _app.SaveNow(); }
         if (!_app.Settings.SetupCompleted) RunSetup();
         else if (!startMinimized) ShowWindow();
+        else if (justUpdated) Balloon("LiveBackdrop is up to date", $"Now running version {LiveBackdrop.App.Platform.Updater.Current.ToString(3)}.", ToolTipIcon.Info);
         else Balloon("LiveBackdrop is running", "It's in the tray. Double-click the icon to open it.", ToolTipIcon.Info);
     }
 
@@ -186,6 +199,20 @@ public sealed class TrayAppContext : ApplicationContext
         _tray.ShowBalloonTip(onClick is null ? 3000 : 10000, title, string.IsNullOrEmpty(text) ? " " : text, icon);
     }
 
+    private void OnUpdateChanged()
+    {
+        var u = _app.Updates.Available;
+        _updateItem.Visible = u is not null;
+        if (u is not null) _updateItem.Text = $"&Update to {u.Version.ToString(3)}…";
+        if (!_app.Updates.ShouldOffer) { _updateOfferPending = false; return; }
+        // Not in the middle of a meeting: wait until the camera's free.
+        if (_app.VirtualCameraInUse == true) { _updateOfferPending = true; return; }
+        _updateOfferPending = false;
+        Balloon($"LiveBackdrop {u!.Version.ToString(3)} is available", "Click to update. It takes a few seconds and keeps your settings.", ToolTipIcon.Info,
+            async () => await _app.Updates.InstallAsync(null));
+        _app.Updates.MarkOffered(); // once unasked; it stays in the tray menu and Options
+    }
+
     private void RunSetup()
     {
         using (var wizard = new SetupWizardForm(_app)) wizard.ShowDialog();
@@ -202,6 +229,7 @@ public sealed class TrayAppContext : ApplicationContext
 
     private void Exit()
     {
+        _updateTimer.Dispose();
         OptionsPanel.HotkeysToggled -= RegisterHotkeys;
         _hotkeys.Dispose();
         _tray.Visible = false;

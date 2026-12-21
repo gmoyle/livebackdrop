@@ -18,7 +18,7 @@ public sealed class OptionsPanel : UserControl
     private readonly ComboBox _quality = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
     private readonly CheckBox _gpu = new() { Text = "Use the GPU for background removal and effects", AutoSize = true };
     private readonly CheckBox _focus = new() { Text = "Run the AI only around you (faster)", AutoSize = true };
-    private readonly CheckBox _npu = new() { Text = "Use the NPU if this PC has one (Copilot+ PCs; saves battery)", AutoSize = true };
+    private readonly CheckBox _npu = new() { Text = "Use the NPU if this PC has one (saves battery)", AutoSize = true };
     private readonly CheckBox _still = new() { Text = "Skip the AI while nothing moves (faster)", AutoSize = true };
     private readonly TextBox _ffmpeg = new() { Width = 230, PlaceholderText = "Auto-detect" };
     private readonly Label _driverStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
@@ -29,7 +29,10 @@ public sealed class OptionsPanel : UserControl
     private readonly CheckBox _minimized = new() { Text = "Start minimised to the tray", AutoSize = true };
     private readonly CheckBox _autoCam = new() { Text = "Turn the virtual camera on at launch", AutoSize = true };
     private readonly CheckBox _onDemand = new() { Text = "Only work while an app is showing the camera (saves power)", AutoSize = true };
-    private readonly CheckBox _hotkeys = new() { Text = "Global hotkeys (Ctrl+Alt+0…9, Ctrl+Alt+R)", AutoSize = true };
+    private readonly CheckBox _hotkeys = new() { Text = "Global hotkeys (Ctrl+Alt+0…9, R, B)", AutoSize = true };
+    private readonly CheckBox _checkUpdates = new() { Text = "Check for new versions once a day", AutoSize = true };
+    private readonly Label _updateStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
+    private readonly Button _updateButton = new() { AutoSize = true };
     private readonly NumericUpDown _stall = new() { Minimum = 2, Maximum = 120, Width = 60 };
     private bool _loading;
 
@@ -87,12 +90,45 @@ public sealed class OptionsPanel : UserControl
         col.Controls.Add(Ui.Caption("Behaviour"));
         col.Controls.AddRange(new Control[] { _startup, _minimized, _autoCam, _onDemand, _hotkeys });
 
+        col.Controls.Add(Ui.Caption("Updates"));
+        col.Controls.Add(_checkUpdates);
+        col.Controls.Add(_updateStatus);
+        col.Controls.Add(_updateButton);
+        col.Controls.Add(Ui.Hint("Asks GitHub for the latest release; nothing about you or your cameras is sent."));
+        _checkUpdates.CheckedChanged += (_, _) => Save(s => s.CheckForUpdates = _checkUpdates.Checked);
+        _updateButton.Click += async (_, _) =>
+        {
+            if (_app.Updates.Available is not null) { await _app.Updates.InstallAsync(FindForm()); return; }
+            _updateButton.Enabled = false;
+            _updateStatus.Text = "Checking…";
+            await _app.Updates.CheckAsync(force: true);
+            _updateButton.Enabled = true;
+            UpdateUpdateStatus();
+        };
+        _app.Updates.Changed += UpdateUpdateStatus;
+        Disposed += (_, _) => _app.Updates.Changed -= UpdateUpdateStatus;
+        UpdateUpdateStatus();
+
         var setup = new LinkLabel { Text = "Run the setup again", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
         setup.LinkClicked += (_, _) => { using var w = new SetupWizardForm(_app); w.ShowDialog(FindForm()); LoadFromSettings(); };
         col.Controls.Add(setup);
         var logs = new LinkLabel { Text = "Open log folder", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
         logs.LinkClicked += (_, _) => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_app.Log.CurrentFile}\"") { UseShellExecute = true });
         col.Controls.Add(logs);
+        var diag = new LinkLabel { Text = "Copy diagnostics (for a bug report)", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+        diag.LinkClicked += (_, _) =>
+        {
+            try
+            {
+                var file = DiagnosticsReport.CopyAndSave(_app);
+                if (MessageBox.Show(this, "A report is on the clipboard and saved as\n" + file + "\n\nPaste it into a GitHub issue or an email. Passwords, keys, "
+                        + "sign-in names and stream credentials are removed, but please look it over first.\n\nShow the file?",
+                        "Diagnostics", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\"") { UseShellExecute = true });
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Diagnostics", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        };
+        col.Controls.Add(diag);
         col.Controls.Add(Ui.Hint($"LiveBackdrop {Application.ProductVersion}. All video processing happens on this PC; nothing is sent to the cloud."));
         Controls.Add(col);
 
@@ -111,6 +147,17 @@ public sealed class OptionsPanel : UserControl
             try { StartupManager.SetEnabled(_startup.Checked); Save(s => s.RunAtStartup = _startup.Checked); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Start with Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         };
+    }
+
+    private void UpdateUpdateStatus()
+    {
+        var u = _app.Updates;
+        var last = _app.Settings.LastUpdateCheckUtc;
+        _updateStatus.Text = u.Available is { } a ? $"Version {a.Version.ToString(3)} is available (you have {Platform.Updater.Current.ToString(3)})."
+            : u.LastError is { } e ? "Couldn't check: " + e
+            : last is { } t ? $"Up to date (version {Platform.Updater.Current.ToString(3)}, checked {t.ToLocalTime():g})."
+            : $"Version {Platform.Updater.Current.ToString(3)}.";
+        _updateButton.Text = u.Available is { } b ? $"Update to {b.Version.ToString(3)}…" : "Check now";
     }
 
     public void LoadFromSettings()
@@ -134,6 +181,7 @@ public sealed class OptionsPanel : UserControl
             _autoCam.Checked = s.StartVirtualCameraOnLaunch;
             _onDemand.Checked = s.CameraOnDemand;
             _hotkeys.Checked = s.EnableHotkeys;
+            _checkUpdates.Checked = s.CheckForUpdates;
             _stall.Value = Math.Clamp(s.StallTimeoutSeconds, 2, 120);
         }
         finally { _loading = false; }

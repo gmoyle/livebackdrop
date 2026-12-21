@@ -38,7 +38,7 @@ public sealed class MainForm : Form
     private readonly Button _renamePlate = new() { Text = "Rename…", AutoSize = true };
     private readonly Button _removePlate = new() { Text = "Remove", AutoSize = true };
     private readonly CheckBox _suggestPlates = new() { Text = "Suggest new pictures as the light changes", AutoSize = true };
-    private readonly Panel _plateBanner = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Visible = false, BackColor = Color.FromArgb(222, 236, 255), Padding = new Padding(8) };
+    private readonly Panel _plateBanner = new() { Dock = DockStyle.Top, Height = 40, Visible = false, BackColor = Color.FromArgb(222, 236, 255), Padding = new Padding(8) };
     private readonly Label _plateBannerText = new() { AutoSize = true, MaximumSize = new Size(560, 0), Margin = new Padding(0, 6, 8, 0) };
 
     private static readonly (CutoutMode Mode, string Text)[] CutoutModes =
@@ -66,7 +66,7 @@ public sealed class MainForm : Form
     private readonly ToolStripStatusLabel _statusBg = new();
     private readonly ToolStripStatusLabel _statusCam = new();
     private readonly ToolStripStatusLabel _statusEngine = new() { Spring = true, TextAlign = ContentAlignment.MiddleRight };
-    private readonly Panel _modelBanner = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Visible = false, BackColor = Color.FromArgb(255, 244, 206), Padding = new Padding(8) };
+    private readonly Panel _modelBanner = new() { Dock = DockStyle.Top, Height = 40, Visible = false, BackColor = Color.FromArgb(255, 244, 206), Padding = new Padding(8) };
     private readonly Label _modelText = new() { AutoSize = true, MaximumSize = new Size(560, 0), Text = "Background removal needs a one-time 15 MB AI model download (runs locally — no video leaves this PC).", Margin = new Padding(0, 6, 8, 0) };
     private readonly Button _modelButton = new() { Text = "Download", AutoSize = true };
     private readonly OptionsPanel _options;
@@ -162,19 +162,19 @@ public sealed class MainForm : Form
         tabs.TabPages.Add(new TabPage("Look") { Controls = { look } });
         tabs.TabPages.Add(new TabPage("Options") { Controls = { _options } });
 
-        var right = new Panel { Dock = DockStyle.Right, Width = 380, Padding = new Padding(6) };
+        var right = new Panel { Dock = DockStyle.Right, Width = 410, Padding = new Padding(6) };
         right.Controls.Add(tabs);
         right.Controls.Add(_start);
         right.Controls.Add(_awayButton);
 
-        _modelBanner.Controls.Add(Ui.Row(_modelText, _modelButton));
+        FitBanner(_modelBanner, Ui.Row(_modelText, _modelButton));
         var bannerCapture = new Button { Text = "Capture now…", AutoSize = true };
         var bannerLater = new Button { Text = "Not now", AutoSize = true };
         var bannerNever = new Button { Text = "Don't ask again", AutoSize = true };
         bannerCapture.Click += (_, _) => { _plateBanner.Visible = false; ShowCleanPlate(); };
         bannerLater.Click += (_, _) => { _plateBanner.Visible = false; _app.SnoozeCleanPlateSuggestion(); };
         bannerNever.Click += (_, _) => { _plateBanner.Visible = false; Effects(s => s.SuggestCleanPlates = false); LoadFromSettings(); };
-        _plateBanner.Controls.Add(Ui.Row(_plateBannerText, bannerCapture, bannerLater, bannerNever));
+        FitBanner(_plateBanner, Ui.Row(_plateBannerText, bannerCapture, bannerLater, bannerNever));
         _modelButton.Click += async (_, _) => await DownloadModelAsync();
 
         var status = new StatusStrip();
@@ -256,6 +256,21 @@ public sealed class MainForm : Form
     }
 
     private bool _previewing;
+
+    /// <summary>A banner exactly as tall as its row (which can wrap to two lines of text).</summary>
+    private static void FitBanner(Panel banner, Control row)
+    {
+        banner.Controls.Add(row);
+        void Fit()
+        {
+            row.Location = new Point(banner.Padding.Left, banner.Padding.Top);
+            int h = row.PreferredSize.Height + banner.Padding.Vertical;
+            if (banner.Height != h) banner.Height = h;
+        }
+        row.SizeChanged += (_, _) => Fit();
+        banner.VisibleChanged += (_, _) => Fit();
+        Fit();
+    }
 
     private void UpdateAwayButton()
     {

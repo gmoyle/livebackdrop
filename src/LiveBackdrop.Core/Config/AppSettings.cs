@@ -98,6 +98,11 @@ public sealed class AppSettings
     public bool SetupCompleted { get; set; }
     public bool RunAtStartup { get; set; }
     public bool EnableHotkeys { get; set; } = true;
+    /// <summary>Look for a new version on GitHub once a day.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+    public DateTime? LastUpdateCheckUtc { get; set; }
+    /// <summary>The newest version already offered unasked ("0.5.0"); it's not offered again (it stays in the menu).</summary>
+    public string? OfferedUpdateVersion { get; set; }
     /// <summary>Wyze sign-in, used to list cameras and refresh their addresses. Secrets are DPAPI-protected.</summary>
     public WyzeAccount? Wyze { get; set; }
 

@@ -343,3 +343,28 @@ Settings
 A corrupt file is kept as `settings.json.broken-<timestamp>` and defaults are
 used. Logs go to `%LocalAppData%\LiveBackdrop\logs`, and the model to
 `%LocalAppData%\LiveBackdrop\models`.
+
+**Updates** (`UpdateChecker`, `UpdateInstaller`, App `Updater`). Once a day
+(and on "Check now") the app GETs `api.github.com/repos/gmoyle/livebackdrop/releases/latest`
+with only a `LiveBackdrop/<version>` User-Agent. Pre-releases and drafts are
+ignored, as are tags with a suffix. A newer version is offered once by a tray
+balloon, deferred while an app is using the camera; it stays in the tray menu
+and Options. Installing downloads `LiveBackdrop-vX-win-x64.zip` and its
+`.sha256` (no checksum, or a mismatch, and nothing is installed), unpacks it
+under `%LocalAppData%\LiveBackdrop\updates`, and starts the new
+`LiveBackdrop.exe --apply-update <app folder> <pid>`, then exits. The new copy
+waits for the old one to exit, copies itself over the app folder, renaming
+aside (`*.lbold`) any file still in use, typically the camera driver loaded by
+a meeting app, and starts the updated app with `--updated`. The next normal
+start deletes the renamed files and the download. A folder the app can't
+write to (e.g. Program Files) gets the release page instead.
+
+**Diagnostics** (`Redactor`, App `DiagnosticsReport`). The report collects
+versions, screen and DPI, DXGI adapters, ONNX Runtime devices, driver and
+camera state, the pipeline status, the settings and the last 400 log lines.
+Before anything is shown, settings properties whose names mention passwords,
+keys, tokens, secrets, e-mail or user names are emptied. Every string, log
+lines included, has stream credentials (`user:pass@`), secret query values
+(`enr`, `uid`, `password`, `token`…), e-mail addresses and the Windows user
+name replaced.
+
