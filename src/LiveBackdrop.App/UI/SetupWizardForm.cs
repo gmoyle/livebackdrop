@@ -123,7 +123,7 @@ public sealed class SetupWizardForm : Form
     private Control BuildPrerequisites()
     {
         var col = Column();
-        col.Controls.Add(Para("LiveBackdrop puts a live camera feed, such as your garden, behind you in any meeting app. "
+        col.Controls.Add(Para("LiveBackdrop puts a live camera feed of your choice behind you in any meeting app. "
             + "This takes about a minute. Everything runs on this PC; no video goes to the cloud."));
         col.Controls.Add(Para("LiveBackdrop Camera", bold: true));
         col.Controls.Add(Para("Adds a camera called \"LiveBackdrop Camera\" to Windows that Zoom, Teams and browsers can choose. One-time; Windows asks for administrator approval."));
@@ -271,7 +271,7 @@ public sealed class SetupWizardForm : Form
     private Control BuildBackground()
     {
         var col = Column();
-        col.Controls.Add(Para("What should appear behind you? A camera in your garden, a window view, any live stream, or a still picture."));
+        col.Controls.Add(Para("What should appear behind you? Any camera you can reach (a Wyze or other IP camera, say), any live stream or video, or a still picture."));
         var list = new ListBox { Width = 480, Height = 150, IntegralHeight = false };
         col.Controls.Add(list);
         var wyze = new Button { Text = "Wyze cameras…", AutoSize = true };

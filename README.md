@@ -4,7 +4,7 @@ LiveBackdrop
 **Put yourself in front of a live camera feed on any video call.**
 
 LiveBackdrop is a Windows tray app that takes your webcam, cuts you out with
-on-device AI, and places you in front of a *live* background — your Wyze garden
+on-device AI, and places you in front of a *live* background — a Wyze
 camera, any RTSP/IP camera, or a looping video — then presents the result as a
 webcam — **"LiveBackdrop Camera"** — that Zoom, Teams, Google Meet, Slack,
 Discord and others can select.
@@ -14,7 +14,7 @@ no cloud processing. Every frame stays on your PC.
 
 ```
  Foreground camera   Built-in webcam            ▾
- Live background     Wyze – Garden camera       ▾
+ Live background     Wyze – Front porch         ▾
  Background blur     ███░░░░░░░░░  15%
  Background removal  ☑ Enabled
  Automatic recovery  ☑ Enabled
@@ -46,7 +46,7 @@ Features
 | **Light on your PC** | The AI looks only at the area around you, at a size that keeps the detail on you, and skips frames where nothing moved. Sitting at a desk, that's typically half the work or less. Blur, colour and blending run on the GPU, and the AI can use the NPU on Copilot+ PCs (Options). |
 | **Lit like you're there** | Your brightness and colour follow the scene behind you a little (warmer in front of a sunset, dimmer at dusk), eased in so passing clouds don't flicker. |
 | **Window depth** | The scene shifts a little when you move your head, so it reads as a real view behind you rather than a flat picture. |
-| **Always daylight** | When your garden camera switches to night vision, LiveBackdrop plays a daytime recording of it instead, made by itself around midday and refreshed weekly. It switches back to live in the morning. |
+| **Always daylight** | When your background camera switches to night vision, LiveBackdrop plays a daytime recording of it instead, made by itself around midday and refreshed weekly. It switches back to live in the morning. |
 | **Privacy guard** | Someone walking past behind you is kept out of the picture. Someone who sits down next to you on purpose appears after a few seconds. |
 | **Be right back** | **Ctrl+Alt+B** (or the tray menu) hides you behind a "Be right back" card over the live background, with your own message if you like, or freezes the picture instead (Look tab). Press it again when you're back. |
 | **Camera on demand** | The virtual camera waits on standby and starts working the moment Zoom, Teams or a browser opens it, then idles again a few seconds after they let go. No button to remember, and no CPU, GPU or network used while nobody is watching. |

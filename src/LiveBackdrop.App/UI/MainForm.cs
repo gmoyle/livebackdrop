@@ -603,7 +603,7 @@ public sealed class MainForm : Form
         _statusFg.Text = $"Camera: {Describe(st.Foreground, st.ForegroundError)}";
         _statusBg.Text = st.BackgroundMode switch
         {
-            BackgroundMode.Live when st.ShowingDaylight => "Background: daytime recording (it's night outside)",
+            BackgroundMode.Live when st.ShowingDaylight => "Background: daytime recording (the camera is in night mode)",
             BackgroundMode.Live => "Background: live",
             BackgroundMode.Fallback => $"Background: fallback ({Describe(st.Background ?? SourceState.Idle, st.BackgroundError)})",
             _ => "Background: fallback image",

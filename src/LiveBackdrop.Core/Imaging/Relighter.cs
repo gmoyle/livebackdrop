@@ -10,7 +10,7 @@ public readonly record struct ChannelGains(float B, float G, float R)
 /// <summary>
 /// Makes you look lit by the scene behind you: nudges your brightness and
 /// colour cast part of the way towards the background's (a warm sunset
-/// garden warms you a little, a dim evening scene dims you a little). It only
+/// scene warms you a little, a dim evening scene dims you a little). It only
 /// shifts averages, so contrast and skin detail are untouched. Changes are
 /// eased over about a second so a passing cloud doesn't make you flicker,
 /// and limited so you're never turned into a silhouette or a lamp.
