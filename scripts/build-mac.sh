@@ -70,7 +70,8 @@ sed "s|__SYSEXT__|$SYSEXT|" "$BUNDLE/App.entitlements" > "$OUT/app.entitlements"
 fill "$BUNDLE/Extension.entitlements" > "$OUT/extension.entitlements"
 
 # Inside out: every file in MacOS (the .NET files too), the camera, then the app.
-find "$APP/Contents/MacOS" -type f | while read -r f; do
+# (Not the main executable: codesign treats that as the whole bundle; it's signed with the app.)
+find "$APP/Contents/MacOS" -type f ! -path "$APP/Contents/MacOS/LiveBackdrop" | while read -r f; do
   "${SIGN[@]}" --entitlements "$OUT/app.entitlements" --sign "$IDENTITY" "$f" >/dev/null
 done
 "${SIGN[@]}" --entitlements "$OUT/extension.entitlements" --sign "$IDENTITY" "$EXT"
