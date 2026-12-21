@@ -138,7 +138,7 @@ public sealed class CameraEditForm : Form
     {
         var c = _camera.Clone();
         c.Kind = SelectedKind;
-        c.Address = (_address.Text ?? "").Trim();
+        c.Address = c.Kind == CameraKind.File ? (_address.Text ?? "").Trim() : StreamAddress.Unwrap(_address.Text ?? "");
         string? localName = null;
         if (c.Kind == CameraKind.LocalDevice && _address.SelectedIndex >= 0 && _address.SelectedIndex < _local.Count)
         {

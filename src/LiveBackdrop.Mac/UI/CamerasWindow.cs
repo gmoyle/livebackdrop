@@ -242,7 +242,7 @@ internal sealed class CameraEditWindow : Window
             c.Address = m?.Id ?? "";
             localName = m?.Name;
         }
-        else c.Address = (_address.Text ?? "").Trim();
+        else c.Address = c.Kind == CameraKind.File ? (_address.Text ?? "").Trim() : StreamAddress.Unwrap(_address.Text ?? "");
         c.Name = !string.IsNullOrWhiteSpace(_name.Text) ? _name.Text.Trim() : localName ?? DefaultName(c);
         bool network = c.Kind is CameraKind.Rtsp or CameraKind.Http;
         c.Username = network && !string.IsNullOrWhiteSpace(_user.Text) ? _user.Text.Trim() : null;
