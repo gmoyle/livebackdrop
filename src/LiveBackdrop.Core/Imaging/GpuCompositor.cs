@@ -15,7 +15,7 @@ public interface IGpuEffects : IDisposable
     /// <summary>As <see cref="Compositor.PrepareBackground"/>; the result also stays on the device for <see cref="Blend"/>.</summary>
     void PrepareBackground(Frame background, int blurPercent, ColorAdjustment color);
     /// <summary>As <see cref="Compositor.Blend"/>, over the last prepared background.</summary>
-    void Blend(Frame foreground, AlphaMask mask, Frame output);
+    void Blend(Frame foreground, AlphaMask mask, Frame output, ChannelGains gains = default);
 }
 
 /// <summary>
@@ -42,8 +42,8 @@ public sealed class GpuCompositor : IGpuEffects
     private struct Params
     {
         public uint W, H, SW, SH;
-        public uint Radius, Blurred, DoSat, Pad0;
-        public float Sat, Pad1, Pad2, Pad3;
+        public uint Radius, Blurred, DoSat, DoGain;
+        public float Sat, GainB, GainG, GainR;
     }
 
     private readonly ID3D11Device _device;
@@ -180,15 +180,20 @@ public sealed class GpuCompositor : IGpuEffects
     }
 
     /// <summary>Like <see cref="Compositor.Blend"/>, over the last prepared background.</summary>
-    public void Blend(Frame foreground, AlphaMask mask, Frame output)
+    public void Blend(Frame foreground, AlphaMask mask, Frame output, ChannelGains gains = default)
     {
+        if (gains == default) gains = ChannelGains.One;
         Check(foreground);
         Check(output);
         if (mask.Width != _w || mask.Height != _h) throw new ArgumentException("Mask must match the frame size.", nameof(mask));
         if (!_haveBackground) throw new InvalidOperationException("Prepare a background first.");
         _fg.Upload(_ctx, foreground.Data);
         _mask.Upload(_ctx, mask.Data);
-        var p = new Params { W = (uint)_w, H = (uint)_h, SW = (uint)_sw, SH = (uint)_sh };
+        var p = new Params
+        {
+            W = (uint)_w, H = (uint)_h, SW = (uint)_sw, SH = (uint)_sh,
+            DoGain = gains.IsOne ? 0u : 1u, GainB = gains.B, GainG = gains.G, GainR = gains.R,
+        };
         _ctx.UpdateSubresource(in p, _params);
         _ctx.CSSetConstantBuffers(0, new[] { _params });
         Run(_blend, _w, _h, _out, _fg, _prepared, _mask);
@@ -277,8 +282,8 @@ public sealed class GpuCompositor : IGpuEffects
         cbuffer P : register(b0)
         {
             uint W; uint H; uint SW; uint SH;
-            uint Radius; uint Blurred; uint DoSat; uint Pad0;
-            float Sat; float Pad1; float Pad2; float Pad3;
+            uint Radius; uint Blurred; uint DoSat; uint DoGain;
+            float Sat; float GainB; float GainG; float GainR;
         };
         StructuredBuffer<uint> In0 : register(t0);
         StructuredBuffer<uint> In1 : register(t1);
@@ -364,6 +369,7 @@ public sealed class GpuCompositor : IGpuEffects
             uint i = id.y * W + id.x;
             uint a = (In2[i >> 2] >> ((i & 3) * 8)) & 255;
             uint3 f = Unpack(In0[i]), b = Unpack(In1[i]);
+            if (DoGain != 0) f = min(255u, (uint3)(float3(f) * float3(GainB, GainG, GainR) + 0.5f));
             Out0[i] = Pack((f * a + b * (255 - a) + 127) / 255);
         }
         """;

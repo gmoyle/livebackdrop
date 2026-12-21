@@ -46,6 +46,8 @@ public sealed class AppSettings
     public int CleanPlateStrength { get; set; } = 90;
     /// <summary>0-100: how different a pixel must be from the empty room to count as you.</summary>
     public int CleanPlateTolerance { get; set; } = 40;
+    /// <summary>0..100: how much your lighting follows the background's (brightness and colour cast).</summary>
+    public int RelightStrength { get; set; } = 50;
     /// <summary>Offer to capture another empty-room picture when the room looks different at a new time of day.</summary>
     public bool SuggestCleanPlates { get; set; } = true;
     /// <summary>"Not now" on a suggestion: no more until this local time.</summary>

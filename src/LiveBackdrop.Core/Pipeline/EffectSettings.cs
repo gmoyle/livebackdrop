@@ -14,7 +14,8 @@ public sealed record EffectSettings(
     int MaskFeather = 2,
     CutoutMode CutoutMode = CutoutMode.Automatic,
     int CleanPlateStrength = 90,
-    int CleanPlateTolerance = 40)
+    int CleanPlateTolerance = 40,
+    int RelightStrength = 0)
 {
     public ColorAdjustment Bg => BackgroundColor ?? ColorAdjustment.Identity;
     public ColorAdjustment Fg => ForegroundColor ?? ColorAdjustment.Identity;
@@ -22,5 +23,5 @@ public sealed record EffectSettings(
     public static EffectSettings From(AppSettings s) => new(
         s.BackgroundRemoval, s.BackgroundBlurPercent, s.BackgroundColor, s.ForegroundColor,
         s.MirrorForeground, s.MaskSmoothing, s.MaskFeather,
-        s.CutoutMode, s.CleanPlateStrength, s.CleanPlateTolerance);
+        s.CutoutMode, s.CleanPlateStrength, s.CleanPlateTolerance, s.RelightStrength);
 }

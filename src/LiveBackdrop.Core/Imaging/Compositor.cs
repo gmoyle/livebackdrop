@@ -53,7 +53,11 @@ public sealed class Compositor
     /// output = fg * a + bg * (1 - a), per channel, with a from <paramref name="mask"/>.
     /// The mask must already be at frame resolution.
     /// </summary>
-    public static void Blend(Frame foreground, Frame background, AlphaMask mask, Frame output)
+    public static void Blend(Frame foreground, Frame background, AlphaMask mask, Frame output) =>
+        Blend(foreground, background, mask, output, ChannelGains.One);
+
+    /// <summary>As above, with the person's colour scaled by <paramref name="gains"/> (see <see cref="Relighter"/>).</summary>
+    public static void Blend(Frame foreground, Frame background, AlphaMask mask, Frame output, ChannelGains gains)
     {
         if (!foreground.SameSizeAs(background) || !foreground.SameSizeAs(output))
             throw new ArgumentException("Foreground, background and output must be the same size.");
@@ -62,6 +66,12 @@ public sealed class Compositor
 
         var f = foreground.Data; var b = background.Data; var o = output.Data; var m = mask.Data;
         int w = foreground.Width;
+        if (!gains.IsOne)
+        {
+            BlendWithGains(f, b, o, m, w, foreground.Height, gains);
+            output.TimestampMs = foreground.TimestampMs;
+            return;
+        }
 
         Parallel.For(0, foreground.Height, y =>
         {
@@ -82,6 +92,24 @@ public sealed class Compositor
             }
         });
         output.TimestampMs = foreground.TimestampMs;
+    }
+
+    private static void BlendWithGains(byte[] f, byte[] b, byte[] o, byte[] m, int w, int h, ChannelGains gains)
+    {
+        var lb = new byte[256]; var lg = new byte[256]; var lr = new byte[256];
+        Relighter.Tables(gains, lb, lg, lr);
+        Parallel.For(0, h, y =>
+        {
+            int mi = y * w, pi = mi * 4, end = mi + w;
+            for (; mi < end; mi++, pi += 4)
+            {
+                int a = m[mi], ia = 255 - a;
+                o[pi] = (byte)((lb[f[pi]] * a + b[pi] * ia + 127) / 255);
+                o[pi + 1] = (byte)((lg[f[pi + 1]] * a + b[pi + 1] * ia + 127) / 255);
+                o[pi + 2] = (byte)((lr[f[pi + 2]] * a + b[pi + 2] * ia + 127) / 255);
+                o[pi + 3] = 255;
+            }
+        });
     }
 
     /// <summary>Mirrors a frame horizontally in place.</summary>

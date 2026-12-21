@@ -91,5 +91,11 @@ public class GpuCompositorTests
         Compositor.Blend(fg2, cpuBg, mask, cpuOut);
         gpu.Blend(fg2, mask, gpuOut);
         Assert.True(MaxDiff(cpuOut, gpuOut) <= 1);
+
+        // With relighting gains.
+        var g = new ChannelGains(0.9f, 1.05f, 1.2f);
+        Compositor.Blend(fg2, cpuBg, mask, cpuOut, g);
+        gpu.Blend(fg2, mask, gpuOut, g);
+        Assert.True(MaxDiff(cpuOut, gpuOut) <= 1, $"Relit: GPU differs from CPU by {MaxDiff(cpuOut, gpuOut)}.");
     }
 }

@@ -51,6 +51,7 @@ public sealed class MainForm : Form
     private readonly LabeledSlider _bgWarmth = new("Warmth", -100, 100);
     private readonly LabeledSlider _fgBrightness = new("My brightness", -100, 100);
     private readonly LabeledSlider _fgSaturation = new("My saturation", -100, 100);
+    private readonly LabeledSlider _relight = new("Match the background's light", 0, 100, "%");
     private readonly TextBox _fallback = new() { Width = 240, ReadOnly = true, PlaceholderText = "Built-in gradient" };
     private readonly Button _start = new() { Text = "Start Virtual Camera", Height = 44, Dock = DockStyle.Bottom, Font = new Font((SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont).FontFamily, 11f, FontStyle.Bold) };
     private readonly ToolStripStatusLabel _statusFg = new();
@@ -121,7 +122,8 @@ public sealed class MainForm : Form
         look.Controls.Add(Ui.Caption("Background colour"));
         look.Controls.AddRange(new Control[] { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth });
         look.Controls.Add(Ui.Caption("Me"));
-        look.Controls.AddRange(new Control[] { _fgBrightness, _fgSaturation });
+        look.Controls.AddRange(new Control[] { _fgBrightness, _fgSaturation, _relight });
+        look.Controls.Add(Ui.Hint("Nudges your brightness and colour towards the scene behind you, so you look like you're really there."));
         look.Controls.Add(Ui.Caption("Cut-out edges"));
         look.Controls.AddRange(new Control[] { _smoothing, _feather });
         look.Controls.Add(Ui.Caption("Empty-room matching"));
@@ -187,6 +189,7 @@ public sealed class MainForm : Form
         _plateTolerance.ValueChanged += (_, _) => Effects(s => s.CleanPlateTolerance = _plateTolerance.Value);
         foreach (var sl in new[] { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth })
             sl.ValueChanged += (_, _) => Effects(s => s.BackgroundColor = new ColorAdjustment(_bgBrightness.Value, _bgContrast.Value, _bgSaturation.Value, _bgWarmth.Value));
+        _relight.ValueChanged += (_, _) => Effects(s => s.RelightStrength = _relight.Value);
         foreach (var sl in new[] { _fgBrightness, _fgSaturation })
             sl.ValueChanged += (_, _) => Effects(s => s.ForegroundColor = s.ForegroundColor with { Brightness = _fgBrightness.Value, Saturation = _fgSaturation.Value });
         _recovery.CheckedChanged += (_, _) => { if (!_loading) Own(() => _app.SetAutomaticRecovery(_recovery.Checked)); };
@@ -297,6 +300,7 @@ public sealed class MainForm : Form
             _bgWarmth.Value = s.BackgroundColor.Warmth;
             _fgBrightness.Value = s.ForegroundColor.Brightness;
             _fgSaturation.Value = s.ForegroundColor.Saturation;
+            _relight.Value = s.RelightStrength;
             _fallback.Text = s.FallbackImagePath ?? "";
             _options.LoadFromSettings();
         }
@@ -345,6 +349,7 @@ public sealed class MainForm : Form
         s.MaskFeather = new AppSettings().MaskFeather;
         s.CleanPlateStrength = new AppSettings().CleanPlateStrength;
         s.CleanPlateTolerance = new AppSettings().CleanPlateTolerance;
+        s.RelightStrength = new AppSettings().RelightStrength;
         _app.ApplyEffects();
         LoadFromSettings();
     }

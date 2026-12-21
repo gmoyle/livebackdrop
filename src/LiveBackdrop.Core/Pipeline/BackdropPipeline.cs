@@ -493,6 +493,8 @@ public sealed class BackdropPipeline : IDisposable
         bool fgHasMask = false, haveFg = false;
         long fgSlotSeq = 0;
         var compositor = new Compositor();
+        var relighter = new Relighter();
+        var gains = ChannelGains.One;
         var defaultBackdrop = Frame.CreateDefaultBackdrop(_w, _h);
         IGpuEffects? gpu = null;
         try { gpu = GpuEffectsFactory?.Invoke(); }
@@ -587,6 +589,10 @@ public sealed class BackdropPipeline : IDisposable
 
                 bool fgAlive = haveFg && fg is not null && fg.HasFreshFrame;
 
+                // Light you like the scene behind you (eased, so it follows slowly).
+                if (fx.RelightStrength <= 0 || !fx.BackgroundRemoval) { if (!gains.IsOne) { relighter.Reset(); gains = ChannelGains.One; } }
+                else if (newFg && fgHasMask) gains = relighter.Update(fgFrame, fgMask, bgPrepared, fx.RelightStrength);
+
                 if (newFg || bgChanged || !fgAlive)
                 {
                     if (!fgAlive) bgPrepared.CopyTo(output);
@@ -595,10 +601,10 @@ public sealed class BackdropPipeline : IDisposable
                         bool done = false;
                         if (gpu is not null)
                         {
-                            try { gpu.Blend(fgFrame, fgMask, output); done = true; }
+                            try { gpu.Blend(fgFrame, fgMask, output, gains); done = true; }
                             catch (Exception ex) { DropGpu(ex); }
                         }
-                        if (!done) Compositor.Blend(fgFrame, bgPrepared, fgMask, output);
+                        if (!done) Compositor.Blend(fgFrame, bgPrepared, fgMask, output, gains);
                     }
                     else fgFrame.CopyTo(output);
                 }

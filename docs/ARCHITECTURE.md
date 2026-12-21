@@ -80,6 +80,16 @@ a new foreground costs one upload of you and the mask and one download of
 the finished frame. Machines with only the "Basic Render" driver stay on the
 CPU. Any GPU error switches to the CPU for the rest of the run.
 
+**Relighting** (`Relighter`, "Match the background's light", default 50%).
+Each new cut-out compares the average colour of you (mask ≥ 200) with the
+visible background, sampled sparsely and ignoring clipped highlights and
+deep shadows. It aims part of the way there: brightness by
+(bg/you)^(0.35·s), limited to 0.75–1.3×; the colour cast per channel by
+^(0.25·s), limited to 0.88–1.14×, and normalised so the cast doesn't change
+brightness. Gains ease in at 12% per update. They're applied inside the
+blend (lookup tables on the CPU, three multiplies in the shader), so they
+cost nothing extra and touch only you.
+
 Because the mask always belongs to the frame it is applied to, a slow model
 lowers how often *you* update, never the output frame rate, and never leaves
 ghost edges. The live background keeps moving at full rate either way.
