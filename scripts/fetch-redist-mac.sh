@@ -28,15 +28,27 @@ echo "go2rtc: $name"
 curl -fsSL -o "$WORK/go2rtc.dl" "$url"
 echo "$digest  $WORK/go2rtc.dl" | shasum -a 256 -c -
 mkdir -p "$WORK/go2rtc"
-if [[ "$name" == *.zip ]]; then unzip -q -o "$WORK/go2rtc.dl" -d "$WORK/go2rtc"; else cp "$WORK/go2rtc.dl" "$WORK/go2rtc/go2rtc"; fi
+case "$name" in
+  *.zip) unzip -q -o "$WORK/go2rtc.dl" -d "$WORK/go2rtc" ;;
+  *.tar.gz|*.tgz) tar -xzf "$WORK/go2rtc.dl" -C "$WORK/go2rtc" ;;
+  *) cp "$WORK/go2rtc.dl" "$WORK/go2rtc/go2rtc" ;;
+esac
 find "$WORK/go2rtc" -type f -name 'go2rtc*' -exec cp {} "$OUT/go2rtc" \; -quit
 chmod +x "$OUT/go2rtc"
 
 # --- ffmpeg -------------------------------------------------------------------
-FF="https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip"
-curl -fsSL -o "$WORK/ffmpeg.zip" "$FF"
-expected="$(curl -fsSL "$FF.sha256" | awk '{print $1}')"
-[[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "No SHA-256 published for ffmpeg" >&2; exit 1; }
+FF="${FFMPEG_URL:-https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip}"
+echo "ffmpeg: $FF"
+curl -fsSL -o "$WORK/ffmpeg.zip" "$FF" || { echo "Couldn't download $FF" >&2; exit 1; }
+expected=""
+for sum in "$FF.sha256" "$FF.sha256sum" "${FF%.zip}.sha256"; do
+  if text="$(curl -fsSL "$sum" 2>/dev/null)"; then
+    expected="$(awk '{print tolower($1)}' <<<"$text" | head -1)"
+    echo "checksum from $sum"
+    break
+  fi
+done
+[[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "No SHA-256 published for $FF (tried .sha256, .sha256sum)" >&2; exit 1; }
 echo "$expected  $WORK/ffmpeg.zip" | shasum -a 256 -c -
 unzip -q -o "$WORK/ffmpeg.zip" -d "$WORK/ffmpeg"
 find "$WORK/ffmpeg" -type f -name ffmpeg -exec cp {} "$OUT/ffmpeg" \; -quit
