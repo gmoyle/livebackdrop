@@ -135,7 +135,8 @@ public sealed class AppController : IDisposable
             {
                 ISegmenter rvm = new RvmSegmenter(ModelStore.Find(s.ModelPath) ?? throw new FileNotFoundException("The background-removal model hasn't been downloaded yet."),
                     s.SegmentationWidth, aspect, s.UseGpu, Log);
-                return s.FocusOnPerson ? new FocusedSegmenter(rvm) : rvm;
+                if (s.FocusOnPerson) rvm = new FocusedSegmenter(rvm);
+                return s.SkipStillFrames ? new StillnessGate(rvm) : rvm;
             },
             Policy(), Log);
         _pipeline.StatusChanged += st => _ui.Post(_ => { LastStatus = st; StatusChanged?.Invoke(st); ConsiderSuggestingCleanPlate(st); }, null);

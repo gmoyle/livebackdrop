@@ -18,6 +18,7 @@ public sealed class OptionsPanel : UserControl
     private readonly ComboBox _quality = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
     private readonly CheckBox _gpu = new() { Text = "Use the GPU for background removal", AutoSize = true };
     private readonly CheckBox _focus = new() { Text = "Run the AI only around you (faster)", AutoSize = true };
+    private readonly CheckBox _still = new() { Text = "Skip the AI while nothing moves (faster)", AutoSize = true };
     private readonly TextBox _ffmpeg = new() { Width = 230, PlaceholderText = "Auto-detect" };
     private readonly Label _driverStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
     private readonly Button _driverInstall = new() { AutoSize = true };
@@ -55,6 +56,7 @@ public sealed class OptionsPanel : UserControl
         col.Controls.Add(_quality);
         col.Controls.Add(_gpu);
         col.Controls.Add(_focus);
+        col.Controls.Add(_still);
         col.Controls.Add(Ui.Caption("Stream recovery"));
         col.Controls.Add(Ui.Row(new Label { Text = "Treat a stream as dead after", AutoSize = true, Margin = new Padding(0, 6, 4, 0) }, _stall,
             new Label { Text = "s without a frame", AutoSize = true, Margin = new Padding(4, 6, 0, 0) }));
@@ -122,6 +124,7 @@ public sealed class OptionsPanel : UserControl
             _quality.SelectedIndex = q < 0 ? 2 : q;
             _gpu.Checked = s.UseGpu;
             _focus.Checked = s.FocusOnPerson;
+            _still.Checked = s.SkipStillFrames;
             _ffmpeg.Text = s.FfmpegPath ?? "";
             _startup.Checked = SafeIsStartupEnabled(s.RunAtStartup);
             _minimized.Checked = s.StartMinimized;
@@ -181,6 +184,7 @@ public sealed class OptionsPanel : UserControl
         s.SegmentationWidth = Qualities[Math.Max(0, _quality.SelectedIndex)].Width;
         s.UseGpu = _gpu.Checked;
         s.FocusOnPerson = _focus.Checked;
+        s.SkipStillFrames = _still.Checked;
         s.FfmpegPath = NullIfEmpty(_ffmpeg.Text);
         if (s.FfmpegPath is not null && !File.Exists(s.FfmpegPath))
         {

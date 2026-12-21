@@ -88,6 +88,13 @@ It goes back to the whole frame when:
 * nobody is found.
 After a change it waits 15 runs before zooming in again.
 
+**Skipping still frames** (`StillnessGate`, on by default, wrapped around the
+focused segmenter). Before each run it builds a 64×36 brightness grid, each
+cell the average of a 4×4 block to flatten camera noise. It compares the grid
+with the frame the AI last saw, not the previous frame, so slow drift adds
+up. If fewer than 0.4% of cells moved by more than 10 levels, the last mask
+is reused. The AI still runs at least once a second.
+
 Camera switches and effect changes are safe from any thread and take effect on
 the next frame. A segmenter that fails to load degrades to pass-through
 instead of stopping the pipeline.
