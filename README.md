@@ -47,7 +47,7 @@ Features
 Getting started
 ---------------
 
-1. Download and unzip LiveBackdrop, then run `LiveBackdrop.exe`.
+1. Download the latest zip from [Releases](https://github.com/gmoyle/livebackdrop/releases/latest), unzip it, and run `LiveBackdrop.exe`.
 2. Click **Start Virtual Camera**. The first time, LiveBackdrop offers to add
    **LiveBackdrop Camera** to Windows; approve the administrator prompt once.
 3. The first time you use background removal it offers a one-time 15 MB model
@@ -116,6 +116,22 @@ webcam ─ffmpeg─► ResilientFrameSource ─► segmentation thread ─(frame
 Wyze cam ─go2rtc─ffmpeg─► ResilientFrameSource ─► blur / colour ────────────┘        (30 fps)    └─► preview      (DirectShow DLL in Zoom/Teams/…)
                          └─ offline? ─► fallback image
 ```
+
+Making a release
+----------------
+
+Push a version tag from `main`:
+
+```sh
+git tag v0.3.0
+git push origin v0.3.0
+```
+
+The `build` workflow then builds and tests that commit, stamps the version
+into the app, and publishes a GitHub Release named "LiveBackdrop v0.3.0". The
+Release holds `LiveBackdrop-v0.3.0-win-x64.zip` and its SHA-256. Tags with a
+suffix, such as `v0.3.0-beta.1`, are marked as pre-releases. If any test
+fails, no Release is published.
 
 Known limitations
 -----------------
