@@ -206,9 +206,17 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
                 map["r3o"].AsTensor<float>().ToDenseTensor(),
                 map["r4o"].AsTensor<float>().ToDenseTensor(),
             };
-            AlphaMask.Resize(_small, mask);
+            // Scale up along the picture's own edges (plain bilinear if it's the same size or switched off).
+            if (SharpEdges && mask.Width == frame.Width && mask.Height == frame.Height && mask.Width > _small.Width)
+                _upsampler.Upsample(_src.Buffer, _small, frame, mask);
+            else AlphaMask.Resize(_small, mask);
         }
     }
+
+    private readonly GuidedUpsampler _upsampler = new();
+
+    /// <summary>Scale the AI's cut-out up with a guided filter rather than bilinear (crisper hair and outlines).</summary>
+    public bool SharpEdges { get; set; } = true;
 
     // Bilinear-ish resample of the BGRA frame into planar RGB floats.
     private void FillInput(Frame frame)

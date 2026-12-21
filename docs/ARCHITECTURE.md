@@ -80,6 +80,30 @@ a new foreground costs one upload of you and the mask and one download of
 the finished frame. Machines with only the "Basic Render" driver stay on the
 CPU. Any GPU error switches to the CPU for the rest of the run.
 
+When the only thing listening is the virtual camera (no window showing a
+preview, not "be right back"), the finished frame doesn't come back as BGRA
+at all: a fifth shader converts it to NV12 (four pixels across per thread,
+the same integer maths as `Nv12Converter`, checked byte for byte on CI) and
+only that is read back, 1.5 bytes per pixel instead of 4, and copied into the
+driver's shared memory. The app subscribes to `FrameReady` only while a
+window is open, which is what lets this happen. If something needs the BGRA
+frame later, `ReadResult` fetches the last blend. Without the GPU, the CPU
+conversion runs two rows per task, straight into the shared-memory slot
+(0.9 ms at 1280×720 on 4 cores, from 2.8 ms).
+
+**Sharper edges** (`GuidedUpsampler`, in `RvmSegmenter`). The AI's cut-out
+(512×288, or smaller on a crop) is scaled up to the camera's resolution with
+a colour guided filter (He & Sun's fast guided filter) instead of bilinear
+scaling. At low resolution each 5×5 neighbourhood fits alpha ≈ a·RGB + b
+(a 3×3 solve per pixel, ε = 0.0015); a and b are smoothed, scaled up and
+applied to the full-resolution colour, so the edge lands where the camera
+picture has it. Where everything is one colour, a ≈ 0 and it's the plain
+upscale. The fit runs at half the AI's size when that's at least 144 px on
+the short side. On a synthetic head-and-shoulders scene, edge error drops
+about 3× (36 → 12 levels at half size, 67 → 22 at a quarter), including when
+you and the room are equally bright but differently coloured. Cost: about
+4.5 ms per AI frame at 1280×720 on 4 CPU cores, on the AI thread.
+
 **Relighting** (`Relighter`, "Match the background's light", default 50%).
 Each new cut-out compares the average colour of you (mask ≥ 200) with the
 visible background, sampled sparsely and ignoring clipped highlights and

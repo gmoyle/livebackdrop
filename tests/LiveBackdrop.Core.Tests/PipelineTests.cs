@@ -226,8 +226,12 @@ public class PipelineTests
         p.Start();
 
         // Nobody else looking: NV12 straight from the "GPU", no BGRA readback.
+        // (Until your camera is live, the background-only frames are plain CPU copies.)
         await WaitUntil(() => cam.Nv12 > 5);
-        Assert.Equal(0, cam.Bgra);
+        int bgra0; lock (cam) bgra0 = cam.Bgra;
+        int nv0 = cam.Nv12;
+        await WaitUntil(() => cam.Nv12 > nv0 + 10);
+        lock (cam) Assert.Equal(bgra0, cam.Bgra);
         Assert.Equal(0, gpu.Readbacks);
         Assert.True(gpu.KeptOnDevice > 0);
         // Left half is you (Y of 250 grey), right half the background (Y of 40 grey).
