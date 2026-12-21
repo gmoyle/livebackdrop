@@ -74,6 +74,10 @@ public sealed class CleanPlateForm : Form
 
     private async Task RunAsync()
     {
+        if (_app.VirtualCameraInUse == true && MessageBox.Show(this,
+                $"{_app.VirtualCameraUser ?? "An app"} is using LiveBackdrop Camera right now, so people may see the room while you're out of view. Capture anyway?",
+                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
         _run?.Cancel();
         _run = new CancellationTokenSource();
         var ct = _run.Token;

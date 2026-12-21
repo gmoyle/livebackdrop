@@ -15,7 +15,9 @@ namespace LiveBackdrop.Core.Output;
 /// 12 uint32 offsets[3]    24 uint32 type         28 uint32 cx
 /// 32 uint32 cy            40 uint64 interval     48 uint32 reserved[8]
 /// </code>
-/// sizeof = 80, aligned to 96.
+/// sizeof = 80, aligned to 96. OBS leaves <c>reserved</c> zero; the LiveBackdrop
+/// Camera driver writes a heartbeat there while it delivers frames to an app:
+/// 48 uint64 consumer_tick (GetTickCount64), 56 uint32 consumer_pid.
 /// </remarks>
 public sealed class FrameQueueLayout
 {
@@ -27,7 +29,7 @@ public sealed class FrameQueueLayout
     public const int FrameHeaderSize = 32;
 
     public const int OffWriteIndex = 0, OffReadIndex = 4, OffState = 8, OffOffsets = 12, OffType = 24,
-        OffWidth = 28, OffHeight = 32, OffInterval = 40;
+        OffWidth = 28, OffHeight = 32, OffInterval = 40, OffConsumerTick = 48, OffConsumerPid = 56;
 
     public const uint StateInvalid = 0, StateStarting = 1, StateReady = 2, StateStopping = 3;
 

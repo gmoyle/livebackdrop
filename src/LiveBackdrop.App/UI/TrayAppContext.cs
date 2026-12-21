@@ -40,8 +40,12 @@ public sealed class TrayAppContext : ApplicationContext
         _tray = new NotifyIcon { Icon = AppIcons.Idle, Text = "LiveBackdrop", ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => ShowWindow();
 
-        _app.VirtualCameraChanged += on => { _tray.Icon = on ? AppIcons.Live : AppIcons.Idle; _tray.Text = on ? "LiveBackdrop — " + _app.VirtualCameraName + " on" : "LiveBackdrop"; };
+        _app.VirtualCameraChanged += on => { _tray.Icon = on ? AppIcons.Live : AppIcons.Idle; UpdateTrayText(); };
         _app.StatusChanged += OnStatus;
+        _app.CleanPlateSuggested += OnPlateSuggested;
+        _app.VirtualCameraUsageChanged += UpdateTrayText;
+        _tray.BalloonTipClicked += (_, _) => { var a = _balloonClick; _balloonClick = null; a?.Invoke(); };
+        _tray.BalloonTipClosed += (_, _) => _balloonClick = null;
         OptionsPanel.HotkeysToggled += RegisterHotkeys;
         RegisterHotkeys();
 
@@ -139,9 +143,32 @@ public sealed class TrayAppContext : ApplicationContext
     }
 
     private bool _lastFgFailed;
+    private Action? _balloonClick;
 
-    private void Balloon(string title, string text, ToolTipIcon icon) =>
-        _tray.ShowBalloonTip(3000, title, string.IsNullOrEmpty(text) ? " " : text, icon);
+    private void UpdateTrayText()
+    {
+        string text = !_app.VirtualCameraOn ? "LiveBackdrop"
+            : _app.VirtualCameraInUse == true ? "LiveBackdrop — in use by " + (_app.VirtualCameraUser ?? "an app")
+            : "LiveBackdrop — " + _app.VirtualCameraName + " on";
+        _tray.Text = text.Length > 63 ? text[..62] + "…" : text; // NotifyIcon's limit
+    }
+
+    private void OnPlateSuggested(LiveBackdrop.Core.Imaging.PlateLibrary.Reason reason)
+    {
+        if (_form is { IsDisposed: false } f && f.CanShowSuggestions) return; // the window shows its own banner
+        Balloon("Empty-room picture", LiveBackdrop.App.UI.MainForm.SuggestionText(reason) + " Click to capture it.", ToolTipIcon.Info, () =>
+        {
+            if (_app.VirtualCameraInUse == true) return; // a meeting started meanwhile
+            ShowWindow();
+            _form!.ShowCleanPlate();
+        });
+    }
+
+    private void Balloon(string title, string text, ToolTipIcon icon, Action? onClick = null)
+    {
+        _balloonClick = onClick;
+        _tray.ShowBalloonTip(onClick is null ? 3000 : 10000, title, string.IsNullOrEmpty(text) ? " " : text, icon);
+    }
 
     private void ShowWindow()
     {

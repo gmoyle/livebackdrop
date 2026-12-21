@@ -130,9 +130,10 @@ cases:
 * nothing matches;
 * the room is somewhat off (above 8%) at a time of day with no plate.
 
-The condition must hold for a while first, and only while the main window is
-visible, never from the tray mid-meeting. "Not now" lasts until the time of
-day changes.
+The condition must hold for a while first, and never while a meeting app is
+using the virtual camera (see *Virtual camera*). With the window open the
+suggestion is a banner; otherwise it's a tray notification that opens the
+capture. "Not now" lasts until the time of day changes.
 
 Virtual camera
 --------------
@@ -154,6 +155,24 @@ Two halves that share a named memory-mapped queue:
   a dark placeholder instead. It handles the writer restarting or crashing.
   64- and 32-bit builds are produced. `regsvr32`, run elevated once from
   the app, registers them.
+
+**Is a meeting app using it?** Each time the driver hands a frame to the
+app hosting it, it writes a heartbeat into the queue header's reserved
+bytes, at most every 250 ms: a `GetTickCount64` timestamp at offset 48 and
+its process id at offset 56. OBS leaves those bytes zero. The app reads them
+once a second (`SharedMemoryCameraSink.LastConsumer`). A heartbeat newer than
+3 s means in use, and the process id gives a name ("in use by Zoom
+Meetings").
+
+The app creates the mapping with an explicit security descriptor: full
+access for the user and SYSTEM, read/write for app packages, and a
+low-integrity label. That way consumers whose camera code runs with reduced
+rights can still open it read-write. A consumer that only gets read access
+still shows video; it just can't report.
+
+Empty-room suggestions are never made while the camera is in use. With
+OBS's driver, where use can't be detected, they're only made while the
+window is in view.
 
 CI registers the driver on a Windows runner, publishes a known colour, and
 captures it back with `ffmpeg -f dshow`, the same path a meeting app takes.

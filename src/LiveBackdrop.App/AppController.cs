@@ -19,6 +19,7 @@ public sealed class AppController : IDisposable
 {
     private readonly SettingsStore _store;
     private readonly System.Windows.Forms.Timer _saveTimer;
+    private readonly System.Windows.Forms.Timer _usageTimer;
     private BackdropPipeline? _pipeline;
     private SharedMemoryCameraSink? _vcam;
     private Go2RtcHost? _go2rtc;
@@ -53,6 +54,9 @@ public sealed class AppController : IDisposable
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _saveTimer = new System.Windows.Forms.Timer { Interval = 600 };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };
+        _usageTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        _usageTimer.Tick += (_, _) => UpdateVirtualCameraUsage();
+        _usageTimer.Start();
         FfmpegPath = FfmpegLocator.Find(settings.FfmpegPath);
         var go2rtc = Go2RtcHost.Find();
         if (go2rtc is not null)
@@ -186,7 +190,7 @@ public sealed class AppController : IDisposable
     /// <summary>Raised (on the UI thread) when it's a good moment to capture another empty-room picture.</summary>
     public event Action<PlateLibrary.Reason>? CleanPlateSuggested;
 
-    /// <summary>Set by the main window: suggestions are only made while you can see it (never mid-meeting).</summary>
+    /// <summary>Set by the main window while it's in view.</summary>
     public bool CanSuggestCleanPlate { get; set; }
 
     private void LoadCleanPlates()
@@ -260,7 +264,10 @@ public sealed class AppController : IDisposable
     private void ConsiderSuggestingCleanPlate(PipelineStatus st)
     {
         var s = Settings;
-        bool eligible = s.SuggestCleanPlates && s.BackgroundRemoval && CanSuggestCleanPlate
+        // Never while a meeting app is using the camera. If we can't tell (OBS's driver),
+        // only while the window is in view.
+        bool quietTime = VirtualCameraInUse == false || (VirtualCameraInUse is null && CanSuggestCleanPlate);
+        bool eligible = s.SuggestCleanPlates && s.BackgroundRemoval && quietTime
             && s.CutoutMode != CutoutMode.AiOnly && st.Foreground == SourceState.Live;
         var reason = eligible ? PlateLibrary.ShouldOffer(CleanPlates, DateTime.Now, st.RoomMismatch, s.CleanPlateSnoozeUntil) : null;
         if (reason is null || reason == _lastSuggestion) { if (reason is null) { _suggestSince = -1; _lastSuggestion = null; } return; }
@@ -301,6 +308,65 @@ public sealed class AppController : IDisposable
 
     // ---- Virtual camera -------------------------------------------------
 
+    /// <summary>
+    /// Whether an app (Zoom, Teams, a browser…) is taking frames from the virtual
+    /// camera right now. Null when we can't tell: OBS's driver doesn't report it.
+    /// </summary>
+    public bool? VirtualCameraInUse { get; private set; } = false;
+
+    /// <summary>The app using the virtual camera, when known (e.g. "Zoom Meetings").</summary>
+    public string? VirtualCameraUser { get; private set; }
+
+    public event Action? VirtualCameraUsageChanged;
+
+    private int _userPid;
+
+    private void UpdateVirtualCameraUsage()
+    {
+        bool? inUse;
+        string? user = null;
+        if (_vcam is null) inUse = false;
+        else if (_vcam.Name != "LiveBackdrop Camera") inUse = null;
+        else
+        {
+            var c = _vcam.LastConsumer;
+            inUse = c is { } x && x.Ago < TimeSpan.FromSeconds(3);
+            if (inUse == true)
+            {
+                if (c!.Value.ProcessId != _userPid || VirtualCameraUser is null)
+                {
+                    _userPid = c.Value.ProcessId;
+                    user = DescribeProcess(_userPid);
+                }
+                else user = VirtualCameraUser;
+            }
+        }
+        if (inUse == VirtualCameraInUse && user == VirtualCameraUser) return;
+        if (inUse == true && VirtualCameraInUse != true) Log.Info($"Virtual camera in use by {user ?? "an app"}");
+        else if (inUse == false && VirtualCameraInUse == true) Log.Info("Virtual camera no longer in use");
+        VirtualCameraInUse = inUse;
+        VirtualCameraUser = user;
+        if (inUse != true) _userPid = 0;
+        VirtualCameraUsageChanged?.Invoke();
+    }
+
+    private static string? DescribeProcess(int pid)
+    {
+        if (pid <= 0) return null;
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            try
+            {
+                var desc = p.MainModule?.FileVersionInfo.FileDescription;
+                if (!string.IsNullOrWhiteSpace(desc)) return desc.Trim();
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+            return p.ProcessName;
+        }
+        catch (ArgumentException) { return null; } // already exited
+    }
+
     /// <summary>Which driver the virtual camera will feed.</summary>
     public string VirtualCameraName =>
         VirtualCameraDriver.IsInstalled() || !VirtualCameraDriver.IsObsInstalled() ? "LiveBackdrop Camera" : "OBS Virtual Camera";
@@ -335,6 +401,7 @@ public sealed class AppController : IDisposable
         UpdateRunning();
         Log.Info($"Virtual camera started ({_vcam.Name})");
         VirtualCameraChanged?.Invoke(true);
+        UpdateVirtualCameraUsage();
         return null;
     }
 
@@ -410,6 +477,7 @@ public sealed class AppController : IDisposable
         _pipeline?.RemoveSink(_vcam);
         _vcam.Dispose();
         _vcam = null;
+        UpdateVirtualCameraUsage();
         Log.Info("Virtual camera stopped");
         UpdateRunning();
         VirtualCameraChanged?.Invoke(false);
@@ -439,5 +507,6 @@ public sealed class AppController : IDisposable
         _pipeline = null;
         _go2rtc?.Dispose();
         _saveTimer.Dispose();
+        _usageTimer.Dispose();
     }
 }

@@ -32,7 +32,7 @@ Features
 | | |
 |---|---|
 | **Live backgrounds** | Wyze cameras, any RTSP or HTTP camera, any camera Windows supports, or a video/image file. |
-| **Empty-room pictures** | A countdown gives you time to step out of view, then LiveBackdrop photographs the empty room. Like a green screen, it then knows exactly what to remove: it cleans up what the AI gets wrong and copes with your shadow and the camera's auto-exposure. Keep several (morning, evening, lamp on…): the best match is picked automatically, and LiveBackdrop suggests a new one when the room looks different at a new time of day. |
+| **Empty-room pictures** | A countdown gives you time to step out of view, then LiveBackdrop photographs the empty room. Like a green screen, it then knows exactly what to remove: it cleans up what the AI gets wrong and copes with your shadow and the camera's auto-exposure. Keep several (morning, evening, lamp on…): the best match is picked automatically, and LiveBackdrop suggests a new one when the room looks different at a new time of day. It never asks while a meeting app is using the camera. |
 | **Automatic cut-out method** | Uses the empty room alone when it agrees closely with the AI (much faster, with the AI spot-checking every couple of seconds), both together when they disagree, and the AI alone when no picture matches the room any more. |
 | **Every Windows camera** | Webcams and capture cards, plus cameras that only Windows' newer camera system offers, such as network cameras added in Windows Settings → Cameras. Those are captured directly through Windows' camera API. |
 | **Wyze, built in** | Sign in once and pick cameras. Video streams directly from the camera over your home network through a built-in relay (go2rtc) — no bridge, no Docker. |

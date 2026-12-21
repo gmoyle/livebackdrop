@@ -55,6 +55,7 @@ public sealed class MainForm : Form
     private readonly Button _start = new() { Text = "Start Virtual Camera", Height = 44, Dock = DockStyle.Bottom, Font = new Font((SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont).FontFamily, 11f, FontStyle.Bold) };
     private readonly ToolStripStatusLabel _statusFg = new();
     private readonly ToolStripStatusLabel _statusBg = new();
+    private readonly ToolStripStatusLabel _statusCam = new();
     private readonly ToolStripStatusLabel _statusEngine = new() { Spring = true, TextAlign = ContentAlignment.MiddleRight };
     private readonly Panel _modelBanner = new() { Dock = DockStyle.Top, Height = 40, Visible = false, BackColor = Color.FromArgb(255, 244, 206), Padding = new Padding(8) };
     private readonly Label _modelText = new() { AutoSize = true, Text = "Background removal needs a one-time 15 MB AI model download (runs locally — no video leaves this PC).", Margin = new Padding(0, 6, 8, 0) };
@@ -152,7 +153,7 @@ public sealed class MainForm : Form
         _modelButton.Click += async (_, _) => await DownloadModelAsync();
 
         var status = new StatusStrip();
-        status.Items.AddRange(new ToolStripItem[] { _statusFg, new ToolStripSeparator(), _statusBg, _statusEngine });
+        status.Items.AddRange(new ToolStripItem[] { _statusFg, new ToolStripSeparator(), _statusBg, new ToolStripSeparator(), _statusCam, _statusEngine });
 
         var left = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8) };
         left.Controls.Add(_preview);
@@ -180,6 +181,7 @@ public sealed class MainForm : Form
         _cutoutMode.SelectedIndexChanged += (_, _) => Effects(s => s.CutoutMode = CutoutModes[Math.Max(0, _cutoutMode.SelectedIndex)].Mode);
         _suggestPlates.CheckedChanged += (_, _) => Effects(s => s.SuggestCleanPlates = _suggestPlates.Checked);
         _app.CleanPlateSuggested += ShowPlateSuggestion;
+        _app.VirtualCameraUsageChanged += OnCameraUsage;
         _plateStrength.ValueChanged += (_, _) => Effects(s => s.CleanPlateStrength = _plateStrength.Value);
         _plateTolerance.ValueChanged += (_, _) => Effects(s => s.CleanPlateTolerance = _plateTolerance.Value);
         foreach (var sl in new[] { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth })
@@ -192,10 +194,24 @@ public sealed class MainForm : Form
         _app.FrameReady += _preview.Submit;
         _app.StatusChanged += ShowStatus;
         _app.SettingsChanged += OnExternalSettingsChange;
-        _app.VirtualCameraChanged += _ => UpdateStartButton();
+        _app.VirtualCameraChanged += _ => { UpdateStartButton(); OnCameraUsage(); };
 
         LoadFromSettings();
         UpdateStartButton();
+        OnCameraUsage();
+    }
+
+    private void OnCameraUsage()
+    {
+        _statusCam.Text = !_app.VirtualCameraOn ? "Virtual camera off"
+            : _app.VirtualCameraInUse switch
+            {
+                true => "In use by " + (_app.VirtualCameraUser ?? "an app"),
+                false => "Virtual camera on, not in use",
+                null => "Virtual camera on",
+            };
+        // A meeting just started: put away anything that asks you to step out of view.
+        if (_app.VirtualCameraInUse == true) _plateBanner.Visible = false;
     }
 
     // ---- Lifetime: only run the pipeline for the preview while visible --
@@ -239,6 +255,7 @@ public sealed class MainForm : Form
             _app.StatusChanged -= ShowStatus;
             _app.SettingsChanged -= OnExternalSettingsChange;
             _app.CleanPlateSuggested -= ShowPlateSuggestion;
+            _app.VirtualCameraUsageChanged -= OnCameraUsage;
         }
         base.Dispose(disposing);
     }
@@ -351,7 +368,7 @@ public sealed class MainForm : Form
         LoadFromSettings();
     }
 
-    private void ShowCleanPlate()
+    public void ShowCleanPlate()
     {
         if (_app.Settings.ForegroundCameraId is null)
         {
@@ -417,16 +434,25 @@ public sealed class MainForm : Form
         UpdatePlateStatus();
     }
 
+    /// <summary>Shown here when the window is in view; otherwise the tray shows a notification.</summary>
+    public bool CanShowSuggestions => Visible && WindowState != FormWindowState.Minimized;
+
     private void ShowPlateSuggestion(PlateLibrary.Reason reason)
     {
+        if (!CanShowSuggestions) return;
+        _plateBannerText.Text = SuggestionText(reason);
+        _plateBanner.Visible = true;
+    }
+
+    public static string SuggestionText(PlateLibrary.Reason reason)
+    {
         var when = PlateLibrary.Name(PlateLibrary.Of(DateTime.Now)).ToLowerInvariant();
-        _plateBannerText.Text = reason switch
+        return reason switch
         {
             PlateLibrary.Reason.FirstPicture => "Tip: a picture of the empty room makes background removal cleaner and faster.",
             PlateLibrary.Reason.NewTimeOfDay => $"The room looks different this {when}. Add an empty-room picture for the {when}?",
             _ => "The room doesn't match your empty-room pictures any more. Add one for how it looks now?",
         };
-        _plateBanner.Visible = true;
     }
 
     private void ShowWyze()

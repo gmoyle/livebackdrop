@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.IO.MemoryMappedFiles;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 using System.Runtime.Versioning;
 using LiveBackdrop.Core.Imaging;
 
@@ -15,6 +18,7 @@ public sealed unsafe class SharedMemoryCameraSink : IFrameSink
 {
     private readonly FrameQueueLayout _layout;
     private readonly MemoryMappedFile _map;
+    private readonly SafeMemoryMappedFileHandle? _owner;
     private readonly MemoryMappedViewAccessor _view;
     private readonly byte* _base;
     private readonly byte[] _nv12;
@@ -30,10 +34,14 @@ public sealed unsafe class SharedMemoryCameraSink : IFrameSink
         _nv12 = new byte[_layout.FrameSize];
         try
         {
-            _map = MemoryMappedFile.CreateNew(mappingName, _layout.TotalSize, MemoryMappedFileAccess.ReadWrite);
+            _owner = CreateSharedMapping(mappingName, _layout.TotalSize);
+            _map = _owner is null
+                ? MemoryMappedFile.CreateNew(mappingName, _layout.TotalSize, MemoryMappedFileAccess.ReadWrite)
+                : MemoryMappedFile.OpenExisting(mappingName, MemoryMappedFileRights.ReadWrite);
         }
         catch (IOException)
         {
+            _owner?.Dispose();
             throw new InvalidOperationException(
                 $"The {displayName} is already being fed by another program (another copy of LiveBackdrop, or OBS's own \"Start Virtual Camera\"). Stop it and try again.");
         }
@@ -52,6 +60,66 @@ public sealed unsafe class SharedMemoryCameraSink : IFrameSink
     }
 
     private ref uint U32(int offset) => ref *(uint*)(_base + offset);
+
+    /// <summary>
+    /// How long ago the camera driver last handed a frame to an app (a meeting app,
+    /// browser…), and which process; null if no app has used it since we started.
+    /// Only the LiveBackdrop Camera driver reports this; OBS's never does.
+    /// </summary>
+    public (TimeSpan Ago, int ProcessId)? LastConsumer
+    {
+        get
+        {
+            if (_disposed) return null;
+            ulong tick = Volatile.Read(ref *(ulong*)(_base + FrameQueueLayout.OffConsumerTick));
+            if (tick == 0) return null;
+            Thread.MemoryBarrier();
+            int pid = (int)Volatile.Read(ref U32(FrameQueueLayout.OffConsumerPid));
+            long ago = Environment.TickCount64 - (long)tick; // same clock as GetTickCount64
+            return (TimeSpan.FromMilliseconds(Math.Max(0, ago)), pid);
+        }
+    }
+
+    /// <summary>
+    /// Creates the mapping so apps that run their camera code with reduced
+    /// rights (low integrity, app packages) can still open it read-write to
+    /// report that they're using it. Null if that isn't possible; the caller
+    /// then falls back to default security.
+    /// </summary>
+    private static SafeMemoryMappedFileHandle? CreateSharedMapping(string name, int size)
+    {
+        string? user = WindowsIdentity.GetCurrent().User?.Value;
+        if (user is null) return null;
+        // System and this user: full access. App packages: read/write. Low-integrity
+        // processes may write (no-write-up would otherwise block them).
+        string sddl = $"D:P(A;;GA;;;SY)(A;;GA;;;{user})(A;;GRGW;;;AC)S:(ML;;NW;;;LW)";
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out var sd, out _)) return null;
+        try
+        {
+            var sa = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), Descriptor = sd, Inherit = 0 };
+            var handle = CreateFileMappingW(new IntPtr(-1), ref sa, PageReadWrite, 0, (uint)size, name);
+            int error = Marshal.GetLastWin32Error();
+            if (handle.IsInvalid) { handle.Dispose(); return error == ErrorAccessDenied ? throw new IOException("in use") : null; }
+            if (error == ErrorAlreadyExists) { handle.Dispose(); throw new IOException("in use"); }
+            return handle;
+        }
+        finally { LocalFree(sd); }
+    }
+
+    private const uint PageReadWrite = 0x04;
+    private const int ErrorAlreadyExists = 183, ErrorAccessDenied = 5;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SecurityAttributes { public int Length; public IntPtr Descriptor; public int Inherit; }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint revision, out IntPtr descriptor, out uint size);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeMemoryMappedFileHandle CreateFileMappingW(IntPtr file, ref SecurityAttributes attributes, uint protect, uint sizeHigh, uint sizeLow, string name);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr mem);
 
     public void Write(Frame frame)
     {
@@ -77,5 +145,6 @@ public sealed unsafe class SharedMemoryCameraSink : IFrameSink
         _view.SafeMemoryMappedViewHandle.ReleasePointer();
         _view.Dispose();
         _map.Dispose();
+        _owner?.Dispose();
     }
 }

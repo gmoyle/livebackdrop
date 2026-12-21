@@ -28,6 +28,7 @@ public class WindowsEndToEndTests
         // 2. Publish a solid colour and capture it back through DirectShow.
         const int W = 640, H = 360;
         using var sink = new SharedMemoryCameraSink(FrameQueueLayout.LiveBackdropMappingName, "LiveBackdrop Camera", W, H, 30);
+        Assert.Null(sink.LastConsumer); // nobody has used it yet
         var frame = new Frame(W, H);
         frame.Fill(b: 40, g: 180, r: 220); // orange-ish
         using var cts = new CancellationTokenSource();
@@ -51,6 +52,13 @@ public class WindowsEndToEndTests
             Assert.InRange((int)last!.Data[i + 2], 205, 235); // R
             Assert.InRange((int)last.Data[i + 1], 165, 195);  // G
             Assert.InRange((int)last.Data[i], 25, 60);        // B
+
+            // 3. The driver reported that an app (ffmpeg, standing in for Zoom) was taking frames.
+            var consumer = sink.LastConsumer;
+            Assert.NotNull(consumer);
+            Assert.True(consumer!.Value.Ago < TimeSpan.FromSeconds(5), $"Last heartbeat {consumer.Value.Ago} ago.");
+            Assert.NotEqual(0, consumer.Value.ProcessId);
+            Assert.NotEqual(Environment.ProcessId, consumer.Value.ProcessId);
         }
         finally
         {

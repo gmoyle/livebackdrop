@@ -641,6 +641,7 @@ void CamPin::StreamThread()
             first = false;
 
             HRESULT hr = input_->Receive(sample);
+            if (hr == S_OK) queue_.Heartbeat(); // a meeting app took the frame
             if (hr == S_FALSE || FAILED(hr))
             {
                 // Downstream asked us to stop delivering (e.g. flushing or stopping).
