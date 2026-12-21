@@ -141,18 +141,25 @@ Wyze cam ─go2rtc─ffmpeg─► ResilientFrameSource ─► blur / colour ─�
 Making a release
 ----------------
 
-Either way, the `build` workflow builds and tests the code, stamps the version
-into the app, and publishes a GitHub Release, for example "LiveBackdrop v0.3.0"
-with `LiveBackdrop-v0.3.0-win-x64.zip`, `LiveBackdrop-v0.3.0-osx-arm64.zip` and
-their SHA-256 files. The Mac zip is signed and notarised once the Apple secrets
-are set ([docs/MAC.md](docs/MAC.md#signing-and-notarisation-apple-developer-account)). If any test fails, no
-Release is published. Versions with a suffix, such as `0.3.0-beta.1`, become
+The `release` workflow (`.github/workflows/release.yml`) builds and tests both
+apps with the version stamped in, then publishes one GitHub Release, for
+example "LiveBackdrop v0.5.0", with all of these attached at once:
+
+* `LiveBackdrop-v0.5.0-win-x64.zip`
+* `LiveBackdrop-v0.5.0-osx-arm64.zip`, signed and notarised. Until the Apple
+  secrets are set ([docs/MAC.md](docs/MAC.md#signing-and-notarisation-apple-developer-account)),
+  it's attached as `…-osx-arm64-unsigned.zip`, marked as a test build. The
+  apps' update check ignores it.
+* a `.sha256` file for each zip.
+
+If any build or test fails, nothing is published. A version that's already
+released is refused. Versions with a suffix, such as `0.5.0-beta.1`, become
 pre-releases.
 
-* **From the website:** go to **Actions** → **build** → **Run workflow**,
-  choose `main`, enter the version (e.g. `0.3.0`) and click **Run workflow**.
-  The `v0.3.0` tag is created for you.
-* **From git:** `git tag v0.3.0 && git push origin v0.3.0`.
+* **From the website:** go to **Actions** → **release** → **Run workflow**,
+  choose `main`, enter the version (e.g. `0.5.0`) and click **Run workflow**.
+  The `v0.5.0` tag is created on the commit that was built.
+* **From git:** `git tag v0.5.0 && git push origin v0.5.0`.
 
 Known limitations
 -----------------

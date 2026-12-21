@@ -1,0 +1,122 @@
+name: release
+
+# Publishes a GitHub Release with the Windows and Mac apps. Start it from
+# Actions › release › Run workflow (enter a version such as 1.2.3), or push a
+# tag such as v1.2.3. Both apps are built and tested first; if anything fails,
+# nothing is published.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 1.2.3 (or 1.2.3-beta.1 for a pre-release)"
+        required: true
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - id: v
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          v="${REF_TAG:-$INPUT_VERSION}"
+          v="$(echo "$v" | xargs)"; v="${v#v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::'$v' isn't a version like 1.2.3 or 1.2.3-beta.1"; exit 1; }
+          if gh release view "v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release v$v already exists. Pick a new version."; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    secrets: inherit
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      NOTARIZED: ${{ needs.build.outputs.mac_notarized }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LiveBackdrop-win-x64
+          path: win/LiveBackdrop
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: LiveBackdrop-osx-arm64
+          path: mac
+
+      - name: Package
+        run: |
+          mkdir out
+          win="LiveBackdrop-$TAG-win-x64.zip"
+          (cd win && zip -qr "../out/$win" LiveBackdrop)
+          mac_src="$(ls mac/LiveBackdrop-*-osx-arm64.zip)"
+          # Only a notarised Mac build gets the normal name, which is the one the app's
+          # update check looks for; a test build is marked so nobody mistakes it.
+          if [[ "$NOTARIZED" == "true" ]]; then mac="LiveBackdrop-$TAG-osx-arm64.zip"; else mac="LiveBackdrop-$TAG-osx-arm64-unsigned.zip"; fi
+          cp "$mac_src" "out/$mac"
+          cd out
+          for f in "$win" "$mac"; do sha256sum "$f" > "$f.sha256"; done
+          echo "WIN_ZIP=$win" >> "$GITHUB_ENV"
+          echo "MAC_ZIP=$mac" >> "$GITHUB_ENV"
+          echo "WIN_SHA=$(cut -d' ' -f1 "$win.sha256")" >> "$GITHUB_ENV"
+          echo "MAC_SHA=$(cut -d' ' -f1 "$mac.sha256")" >> "$GITHUB_ENV"
+
+      - name: Notes
+        run: |
+          {
+            echo "## Windows"
+            echo
+            echo "1. Download **$WIN_ZIP** below and unzip it anywhere."
+            echo "2. Run \`LiveBackdrop.exe\`. Keep the files together: the camera driver, go2rtc and ffmpeg live in the same folder."
+            echo "3. The setup adds **LiveBackdrop Camera**: approve the one-time Windows prompt."
+            echo
+            echo "Windows 10 (2004) or later, 64-bit. SHA-256: \`$WIN_SHA\`"
+            echo
+            echo "## Mac (Apple Silicon)"
+            echo
+            if [[ "$NOTARIZED" == "true" ]]; then
+              echo "1. Download **$MAC_ZIP** below, unzip it and drag **LiveBackdrop** into **Applications**."
+              echo "2. Open it. It lives in the menu bar. The setup adds **LiveBackdrop Camera**: allow it when macOS asks (System Settings › General › Login Items & Extensions)."
+            else
+              echo "> **Test build, not signed for distribution.** It runs, but macOS won't add LiveBackdrop Camera from it. Signed builds come once the Apple signing secrets are set up (docs/MAC.md)."
+            fi
+            echo
+            echo "macOS 13 Ventura or later, M1 or newer. SHA-256: \`$MAC_SHA\`"
+            echo
+            echo "Bundled third-party programs and their licences: see [THIRD-PARTY-NOTICES.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/THIRD-PARTY-NOTICES.md)."
+          } > notes.md
+          cat notes.md
+
+      - name: Publish
+        run: |
+          args=("$TAG" out/* --repo "$GITHUB_REPOSITORY" --title "LiveBackdrop $TAG" --notes-file notes.md --generate-notes)
+          # A pushed tag exists already; from Run workflow, tag the commit that was built.
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then args+=(--verify-tag); else args+=(--target "$GITHUB_SHA"); fi
+          [[ "$TAG" == *-* ]] && args+=(--prerelease)
+          gh release create "${args[@]}"
+          echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"

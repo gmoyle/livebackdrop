@@ -1,18 +1,31 @@
 name: build
 
+# Builds and tests both apps on every push. Releases are made by release.yml,
+# which runs this workflow with a version and then publishes what it built.
 on:
   push:
+    branches: ["**"]   # tags are release.yml's
   pull_request:
   workflow_dispatch:
+  workflow_call:
     inputs:
-      release_version:
-        description: "To publish a Release, enter a version such as 0.2.0 (leave empty for a plain build)"
-        required: false
-        default: ""
+      version:
+        description: "Version to stamp into the apps, e.g. 1.2.3"
+        type: string
+        required: true
+    outputs:
+      mac_notarized:
+        description: "true when the Mac app was signed with a Developer ID and notarised"
+        value: ${{ jobs.mac.outputs.notarized }}
+
+permissions:
+  contents: read
 
 jobs:
   mac:
     runs-on: macos-15
+    outputs:
+      notarized: ${{ steps.notarized.outputs.notarized }}
     env:
       # Signing and notarisation, used only when set (see docs/MAC.md). Without
       # them the app is signed ad hoc: fine for testing, but macOS won't add the camera.
@@ -28,16 +41,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Release version
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
+      - name: Version
+        if: inputs.version != ''
         env:
-          REF_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          INPUT_VERSION: ${{ inputs.release_version }}
-        run: |
-          v="${REF_TAG#v}"
-          [[ -z "$v" ]] && v="$(echo "$INPUT_VERSION" | xargs)" && v="${v#v}"
-          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "'$v' isn't a version like 1.2.3"; exit 1; }
-          echo "VERSION=$v" >> "$GITHUB_ENV"
+          INPUT_VERSION: ${{ inputs.version }}
+        run: echo "VERSION=$INPUT_VERSION" >> "$GITHUB_ENV"
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -97,6 +105,18 @@ jobs:
           grep -q "starting" "$LIVEBACKDROP_DATA_DIR"/logs/*.log
           if grep -q "native layer missing" "$LIVEBACKDROP_DATA_DIR"/logs/*.log; then exit 1; fi
 
+      - name: Gatekeeper check (signed builds)
+        id: notarized
+        run: |
+          if [[ -n "${MAC_SIGN_IDENTITY:-}" && -n "${NOTARY_KEY_PATH:-}" ]]; then
+            xcrun stapler validate artifacts/mac/LiveBackdrop.app
+            spctl --assess --type execute -vv artifacts/mac/LiveBackdrop.app
+            echo "notarized=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Not signed for distribution (no Apple secrets): macOS won't add the camera from this build."
+            echo "notarized=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: LiveBackdrop-osx-arm64
@@ -104,47 +124,17 @@ jobs:
             artifacts/LiveBackdrop-*-osx-arm64.zip
             artifacts/LiveBackdrop-*-osx-arm64.zip.sha256
 
-  # Adds the Mac zip to the Release the Windows job creates.
-  mac-release:
-    needs: [mac, windows]
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: LiveBackdrop-osx-arm64
-      - name: Attach to the Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REF_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          INPUT_VERSION: ${{ inputs.release_version }}
-        run: |
-          v="${REF_TAG#v}"
-          [[ -z "$v" ]] && v="$(echo "$INPUT_VERSION" | xargs)" && v="${v#v}"
-          gh release upload "v$v" LiveBackdrop-*-osx-arm64.zip LiveBackdrop-*-osx-arm64.zip.sha256 --repo "$GITHUB_REPOSITORY" --clobber
-
   windows:
     runs-on: windows-latest
-    permissions:
-      contents: write   # only used to publish a Release when a v* tag is pushed
     steps:
       - uses: actions/checkout@v4
 
-      # A Release comes from pushing a tag like v1.2.3, or from "Run workflow" with a
-      # version. It sets the app's version; other builds use Directory.Build.props.
-      - name: Release version
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
+      - name: Version
+        if: inputs.version != ''
         shell: pwsh
         env:
-          REF_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          INPUT_VERSION: ${{ inputs.release_version }}
-        run: |
-          $v = if ($env:REF_TAG) { $env:REF_TAG.Substring(1) } else { $env:INPUT_VERSION.Trim().TrimStart('v') }
-          if ($v -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "'$v' isn't a version like 1.2.3 or 1.2.3-beta.1" }
-          "VERSION_ARG=-p:Version=$v" >> $env:GITHUB_ENV
-          "RELEASE_TAG=v$v" >> $env:GITHUB_ENV
+          INPUT_VERSION: ${{ inputs.version }}
+        run: '"VERSION_ARG=-p:Version=$env:INPUT_VERSION" >> $env:GITHUB_ENV'
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -240,38 +230,3 @@ jobs:
           name: screenshots
           path: screenshots
           if-no-files-found: ignore
-
-      - name: Publish GitHub Release
-        if: env.RELEASE_TAG != ''
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $zip = "LiveBackdrop-$env:RELEASE_TAG-win-x64.zip"
-          Compress-Archive -Path dist/LiveBackdrop -DestinationPath $zip
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  $zip" | Set-Content -NoNewline "$zip.sha256"
-          $notes = @(
-            "## Install",
-            "",
-            "1. Download **$zip** below and unzip it anywhere.",
-            "2. Run ``LiveBackdrop.exe``. Keep the files together: the camera driver, go2rtc and ffmpeg live in the same folder.",
-            "3. Click **Start Virtual Camera** and approve the one-time Windows prompt that adds **LiveBackdrop Camera**.",
-            "",
-            "Windows 10 (2004) or later, 64-bit. SHA-256: ``$hash``",
-            "",
-            "## Mac (Apple Silicon)",
-            "",
-            "1. Download **LiveBackdrop-$env:RELEASE_TAG-osx-arm64.zip** below (it's added a few minutes after this page appears), unzip it and drag **LiveBackdrop** into **Applications**.",
-            "2. Open it. It lives in the menu bar. The setup adds **LiveBackdrop Camera**: allow it when macOS asks (System Settings › General › Login Items & Extensions).",
-            "",
-            "macOS 13 Ventura or later, M1 or newer.",
-            "",
-            "Bundled third-party programs and their licences: see THIRD-PARTY-NOTICES.md."
-          ) -join "`n"
-          $ghArgs = @($env:RELEASE_TAG, $zip, "$zip.sha256", '--title', "LiveBackdrop $env:RELEASE_TAG", '--notes', $notes, '--generate-notes')
-          # A pushed tag already exists; from "Run workflow", create it on the commit just built.
-          $ghArgs += if ('${{ github.ref_type }}' -eq 'tag') { '--verify-tag' } else { @('--target', '${{ github.sha }}') }
-          if ($env:RELEASE_TAG.Contains('-')) { $ghArgs += '--prerelease' }
-          gh release create @ghArgs
-          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

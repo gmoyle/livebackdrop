@@ -105,7 +105,7 @@ extension unless you turn off System Integrity Protection and run
 `systemextensionsctl developer on`. For a build that works on any Mac, sign it as below.
 
 The `build` workflow does all of this on a `macos-15` runner for every push.
-It also starts the app to check it launches, and attaches the zip to every Release.
+It also starts the app to check it launches. The `release` workflow publishes the zip with each Release.
 
 Signing and notarisation (Apple Developer account)
 --------------------------------------------------
