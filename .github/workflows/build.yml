@@ -109,8 +109,8 @@ jobs:
           dotnet test tests/LiveBackdrop.UiTests -c Release --no-build --logger "console;verbosity=normal"
 
       # Also in the log, for reviewers who can read the log but not download artifacts.
-      - name: Screenshots (base64)
-        if: always()
+      - name: Screenshots (base64, when the screen tests fail)
+        if: failure()
         shell: pwsh
         run: |
           Get-ChildItem screenshots -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object {
