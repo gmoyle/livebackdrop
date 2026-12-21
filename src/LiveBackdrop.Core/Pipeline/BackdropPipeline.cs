@@ -70,6 +70,17 @@ public sealed class BackdropPipeline : IDisposable
         _log = log ?? NullLogger.Instance;
     }
 
+    /// <summary>
+    /// Optional GPU for the render thread's effects (blur, colour, blending).
+    /// Created on the render thread when it starts; any failure falls back to the CPU.
+    /// </summary>
+    public Func<IGpuEffects?>? GpuEffectsFactory { get; set; }
+
+    private volatile string? _effectsDevice;
+
+    /// <summary>Where the effects run: the GPU's name, or null for the CPU.</summary>
+    public string? EffectsDevice => _effectsDevice;
+
     public int Width => _w;
     public int Height => _h;
     public int Fps => _fps;
@@ -258,7 +269,8 @@ public sealed class BackdropPipeline : IDisposable
                 fg?.State ?? SourceState.Idle, fg?.LastError,
                 bg?.State, bg?.LastError,
                 _bgMode, _outFps, _segFps, _segmenterDescription, _plateState, _method, _activePlate,
-                double.IsNaN(Volatile.Read(ref _roomMismatch)) ? null : Volatile.Read(ref _roomMismatch));
+                double.IsNaN(Volatile.Read(ref _roomMismatch)) ? null : Volatile.Read(ref _roomMismatch),
+                _effectsDevice);
         }
     }
 
@@ -482,6 +494,18 @@ public sealed class BackdropPipeline : IDisposable
         long fgSlotSeq = 0;
         var compositor = new Compositor();
         var defaultBackdrop = Frame.CreateDefaultBackdrop(_w, _h);
+        IGpuEffects? gpu = null;
+        try { gpu = GpuEffectsFactory?.Invoke(); }
+        catch (Exception ex) { _log.Warn("GPU effects unavailable: " + ex.Message); }
+        _effectsDevice = gpu?.Name;
+        void DropGpu(Exception ex)
+        {
+            _log.Warn($"GPU effects failed, continuing on the CPU: {ex.Message}");
+            try { gpu?.Dispose(); } catch { }
+            gpu = null;
+            _effectsDevice = null;
+            PublishStatus();
+        }
 
         long bgSeq = 0;
         ResilientFrameSource? lastFg = null, lastBg = null;
@@ -534,8 +558,15 @@ public sealed class BackdropPipeline : IDisposable
                 bool bgChanged = bgKey != key;
                 if (bgChanged)
                 {
-                    (mode == BackgroundMode.Live ? bgRaw : fallback ?? defaultBackdrop).CopyTo(bgPrepared);
-                    compositor.PrepareBackground(bgPrepared, fx.BlurPercent, fx.Bg);
+                    var bgSource = mode == BackgroundMode.Live ? bgRaw : fallback ?? defaultBackdrop;
+                    bgSource.CopyTo(bgPrepared);
+                    bool done = false;
+                    if (gpu is not null)
+                    {
+                        try { gpu.PrepareBackground(bgPrepared, fx.BlurPercent, fx.Bg); done = true; }
+                        catch (Exception ex) { DropGpu(ex); bgSource.CopyTo(bgPrepared); }
+                    }
+                    if (!done) compositor.PrepareBackground(bgPrepared, fx.BlurPercent, fx.Bg);
                     bgKey = key;
                 }
 
@@ -559,7 +590,16 @@ public sealed class BackdropPipeline : IDisposable
                 if (newFg || bgChanged || !fgAlive)
                 {
                     if (!fgAlive) bgPrepared.CopyTo(output);
-                    else if (fx.BackgroundRemoval && fgHasMask) Compositor.Blend(fgFrame, bgPrepared, fgMask, output);
+                    else if (fx.BackgroundRemoval && fgHasMask)
+                    {
+                        bool done = false;
+                        if (gpu is not null)
+                        {
+                            try { gpu.Blend(fgFrame, fgMask, output); done = true; }
+                            catch (Exception ex) { DropGpu(ex); }
+                        }
+                        if (!done) Compositor.Blend(fgFrame, bgPrepared, fgMask, output);
+                    }
                     else fgFrame.CopyTo(output);
                 }
                 output.TimestampMs = Environment.TickCount64;
@@ -591,6 +631,8 @@ public sealed class BackdropPipeline : IDisposable
                 PublishStatus();
             }
         }
+        try { gpu?.Dispose(); } catch { }
+        _effectsDevice = null;
     }
 
     private ISegmenter EnsureSegmenter()

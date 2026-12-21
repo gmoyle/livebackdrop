@@ -539,7 +539,7 @@ public sealed class MainForm : Form
             CutoutMethod.AiAndEmptyRoom => $"{st.Segmenter} + empty room ({st.ActivePlate})",
             CutoutMethod.None => "background removal off",
             _ => st.Segmenter,
-        };
+        } + (st.EffectsDevice is null ? "" : " · effects on GPU");
         if (st.CleanPlate != _plateState || st.ActivePlate != _shownActivePlate)
         {
             _plateState = st.CleanPlate;

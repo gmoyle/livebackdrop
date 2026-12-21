@@ -16,7 +16,7 @@ public sealed class OptionsPanel : UserControl
     private readonly ComboBox _resolution = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
     private readonly ComboBox _fps = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80 };
     private readonly ComboBox _quality = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
-    private readonly CheckBox _gpu = new() { Text = "Use the GPU for background removal", AutoSize = true };
+    private readonly CheckBox _gpu = new() { Text = "Use the GPU for background removal and effects", AutoSize = true };
     private readonly CheckBox _focus = new() { Text = "Run the AI only around you (faster)", AutoSize = true };
     private readonly CheckBox _still = new() { Text = "Skip the AI while nothing moves (faster)", AutoSize = true };
     private readonly TextBox _ffmpeg = new() { Width = 230, PlaceholderText = "Auto-detect" };

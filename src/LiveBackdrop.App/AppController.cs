@@ -139,6 +139,7 @@ public sealed class AppController : IDisposable
                 return s.SkipStillFrames ? new StillnessGate(rvm) : rvm;
             },
             Policy(), Log);
+        if (s.UseGpu) _pipeline.GpuEffectsFactory = () => GpuCompositor.TryCreate(s.OutputWidth & ~1, s.OutputHeight & ~1, Log);
         _pipeline.StatusChanged += st => _ui.Post(_ => { LastStatus = st; StatusChanged?.Invoke(st); ConsiderSuggestingCleanPlate(st); }, null);
         _pipeline.FrameReady += f => FrameReady?.Invoke(f);
         _pipeline.Effects = EffectSettings.From(s);

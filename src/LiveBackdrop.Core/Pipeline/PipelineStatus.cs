@@ -35,4 +35,5 @@ public sealed record PipelineStatus(
     CleanPlateState CleanPlate = CleanPlateState.Off,
     CutoutMethod Method = CutoutMethod.None,
     string? ActivePlate = null,
-    double? RoomMismatch = null);
+    double? RoomMismatch = null,
+    string? EffectsDevice = null);

@@ -58,6 +58,19 @@ public sealed class ColorCorrector
 
     private void Build(ColorAdjustment adj)
     {
+        var (b, g, r) = Tables(adj);
+        b.CopyTo(_lutB, 0);
+        g.CopyTo(_lutG, 0);
+        r.CopyTo(_lutR, 0);
+        _built = adj;
+    }
+
+    /// <summary>The per-channel lookup tables for brightness, contrast and warmth (also used on the GPU).</summary>
+    public static (byte[] B, byte[] G, byte[] R) Tables(ColorAdjustment adj)
+    {
+        var lutB = new byte[256];
+        var lutG = new byte[256];
+        var lutR = new byte[256];
         float brightness = Math.Clamp(adj.Brightness, -100, 100) * 1.28f;      // up to ±128 levels
         float contrast = 1f + Math.Clamp(adj.Contrast, -100, 100) / 100f;      // 0..2
         float warmth = Math.Clamp(adj.Warmth, -100, 100) / 100f * 0.25f;       // up to ±25% gain
@@ -65,11 +78,11 @@ public sealed class ColorCorrector
         for (int v = 0; v < 256; v++)
         {
             float x = (v - 127.5f) * contrast + 127.5f + brightness;
-            _lutG[v] = (byte)Clamp(x);
-            _lutR[v] = (byte)Clamp(x * (1f + warmth));
-            _lutB[v] = (byte)Clamp(x * (1f - warmth));
+            lutG[v] = (byte)Clamp(x);
+            lutR[v] = (byte)Clamp(x * (1f + warmth));
+            lutB[v] = (byte)Clamp(x * (1f - warmth));
         }
-        _built = adj;
+        return (lutB, lutG, lutR);
     }
 
     private static int Clamp(float v) => v <= 0 ? 0 : v >= 255 ? 255 : (int)(v + 0.5f);

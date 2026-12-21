@@ -69,6 +69,17 @@ Two threads:
    * writes the result to every `IFrameSink` and raises `FrameReady` for the
      preview.
 
+**GPU effects** (`GpuCompositor`, on with "Use the GPU"). The render
+thread's work also runs as Direct3D 11 compute shaders: the background's
+quarter-resolution box blur, colour tables and saturation, and blending.
+They're compiled at start-up by Windows' own `d3dcompiler_47`. Pixels are
+packed BGRA in structured buffers, and the integer maths and rounding match
+`Compositor`, so the result is the same to within one level (CI checks this
+on the WARP software device). The prepared background stays on the GPU, so
+a new foreground costs one upload of you and the mask and one download of
+the finished frame. Machines with only the "Basic Render" driver stay on the
+CPU. Any GPU error switches to the CPU for the rest of the run.
+
 Because the mask always belongs to the frame it is applied to, a slow model
 lowers how often *you* update, never the output frame rate, and never leaves
 ghost edges. The live background keeps moving at full rate either way.
