@@ -12,6 +12,17 @@ namespace LiveBackdrop.Core.Tests;
 /// </summary>
 public class IntegrationTests
 {
+    /// <summary>ffmpeg can hold a file for a moment after it's told to stop (Windows).</summary>
+    private static void DeleteSoon(DirectoryInfo dir)
+    {
+        for (int i = 0; i < 20; i++)
+        {
+            try { dir.Delete(true); return; }
+            catch (IOException) { Thread.Sleep(100); }
+            catch (UnauthorizedAccessException) { Thread.Sleep(100); }
+        }
+    }
+
     private static string? Ffmpeg => FfmpegLocator.Find();
 
     [Fact]
@@ -58,7 +69,7 @@ public class IntegrationTests
             Assert.NotNull(last);
             Assert.InRange((int)last!.Data[(90 * 320 + 160) * 4 + 1], 135, 165); // still green after H.264
         }
-        finally { dir.Delete(true); }
+        finally { DeleteSoon(dir); }
     }
 
     [Fact]
@@ -102,7 +113,7 @@ public class IntegrationTests
             // And it still changes in between (it's the recording, not a still).
             Assert.True(Level(n / 2) - first > 40, $"Middle {Level(n / 2)} vs first {first}.");
         }
-        finally { dir.Delete(true); }
+        finally { DeleteSoon(dir); }
     }
 
     [Fact]
@@ -131,7 +142,7 @@ public class IntegrationTests
             Assert.InRange((int)frame.Data[i], 0xCC - 3, 0xCC + 3);     // B
             Assert.InRange((int)frame.Data[i + 2], 0x33 - 3, 0x33 + 3); // R
         }
-        finally { dir.Delete(true); }
+        finally { DeleteSoon(dir); }
     }
 
     [Fact]
