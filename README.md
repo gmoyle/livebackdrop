@@ -3,14 +3,14 @@ LiveBackdrop
 
 **Put yourself in front of a live camera feed on any video call.**
 
-LiveBackdrop is a Windows tray app that takes your webcam, cuts you out with
+LiveBackdrop is a Windows and Mac app that takes your webcam, cuts you out with
 on-device AI, and places you in front of a *live* background — a Wyze
 camera, any RTSP/IP camera, or a looping video — then presents the result as a
 webcam — **"LiveBackdrop Camera"** — that Zoom, Teams, Google Meet, Slack,
 Discord and others can select.
 
 One download, nothing else to install: no OBS, no Docker, no Wyze bridge, and
-no cloud processing. Every frame stays on your PC.
+no cloud processing. Every frame stays on your computer.
 
 ```
  Foreground camera   Built-in webcam            ▾
@@ -21,8 +21,8 @@ no cloud processing. Every frame stays on your PC.
                      [ Start Virtual Camera ]
 ```
 
-* Platform: Windows 10 (2004+) / Windows 11, x64
-* Language: C# / .NET 8, WinForms
+* Platforms: Windows 10 (2004+) / Windows 11, x64; **macOS 13+ on Apple Silicon** (see [docs/MAC.md](docs/MAC.md))
+* Language: C# / .NET 8 (WinForms on Windows, Avalonia on the Mac, with a thin Swift layer)
 * Status: **0.2.** The engine, the virtual camera driver and the Wyze relay are
   tested end-to-end on Windows in CI; the UI has not yet been tried by hand.
 
@@ -57,6 +57,8 @@ Features
 
 Getting started
 ---------------
+
+On a Mac, see [docs/MAC.md](docs/MAC.md). On Windows:
 
 1. Download the latest zip from [Releases](https://github.com/gmoyle/livebackdrop/releases/latest), unzip it, and run `LiveBackdrop.exe`.
    The first time, a short setup walks you through the steps below and ends
@@ -116,6 +118,9 @@ also registers the camera driver, captures frames back from it through
 DirectShow as a meeting app would, and relays a stream through go2rtc. Then it
 uploads the complete app folder as an artifact on every push.
 
+For the Mac app, see [docs/MAC.md](docs/MAC.md#building). The workflow builds
+it on a `macos-15` runner, tests it there, and checks that it starts.
+
 `LiveBackdrop.Core` targets plain `net8.0`, so the engine builds and its tests
 run on Linux and macOS too. Integration tests use the real `ffmpeg` if it's
 on PATH and the real model if `LIVEBACKDROP_MODEL` points at it; otherwise they
@@ -138,7 +143,9 @@ Making a release
 
 Either way, the `build` workflow builds and tests the code, stamps the version
 into the app, and publishes a GitHub Release, for example "LiveBackdrop v0.3.0"
-with `LiveBackdrop-v0.3.0-win-x64.zip` and its SHA-256. If any test fails, no
+with `LiveBackdrop-v0.3.0-win-x64.zip`, `LiveBackdrop-v0.3.0-osx-arm64.zip` and
+their SHA-256 files. The Mac zip is signed and notarised once the Apple secrets
+are set ([docs/MAC.md](docs/MAC.md#signing-and-notarisation-apple-developer-account)). If any test fails, no
 Release is published. Versions with a suffix, such as `0.3.0-beta.1`, become
 pre-releases.
 

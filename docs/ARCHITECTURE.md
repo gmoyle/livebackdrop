@@ -7,9 +7,16 @@ Projects
 | Project | Target | Contents |
 |---|---|---|
 | `src/LiveBackdrop.Core` | `net8.0` (any OS) | Imaging, sources, segmentation, discovery, pipeline, settings. No Win32. |
-| `src/LiveBackdrop.App` | `net8.0-windows` | WinForms tray app, camera-driver install, DPAPI, hotkeys, start-at-login. |
+| `src/LiveBackdrop.Host` | `net8.0` (any OS) | `AppController`: the app's state and actions, shared by both apps. It reaches the OS only through `IAppPlatform` (secrets, the virtual camera, cameras, person finder, GPU effects, the away card). |
+| `src/LiveBackdrop.App` | `net8.0-windows` | WinForms tray app and `WindowsPlatform`: camera-driver install, DPAPI, hotkeys, start-at-login. |
+| `src/LiveBackdrop.Mac` | `net8.0` (runs on macOS) | Avalonia menu bar app and `MacPlatform`, over the Swift layer through `Native/MacNative.cs`. |
 | `native/LiveBackdropCam` | C++ (CMake) | DirectShow virtual camera DLL, x64 + x86. |
+| `native/mac` | Swift | `Bridge`: `libLiveBackdropMac.dylib` (AVFoundation cameras, Vision, the camera sink, Keychain, hotkeys, login item, notifications) with a plain C interface. `CameraExtension`: the CoreMediaIO camera extension. `Bundle`: Info.plists and entitlements. |
 | `tests/LiveBackdrop.Core.Tests` | `net8.0` | xUnit tests for Core, including optional real-ffmpeg and real-model tests. |
+| `tests/LiveBackdrop.Mac.Tests` | `net8.0` | The Mac windows on Avalonia's headless platform (any OS), and the Swift layer on a Mac. |
+
+The Mac design, and why it was chosen over a Swift rewrite, .NET's macOS
+bindings, NativeAOT or Electron, is in [MAC.md](MAC.md#how-its-built).
 
 Pixel format
 ------------
