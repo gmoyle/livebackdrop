@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Host;
 using LiveBackdrop.Mac.Platform;
@@ -59,7 +60,7 @@ internal sealed class SetupWindow : Window
     {
         _index = Math.Clamp(index, 0, _pages.Length - 1);
         _step.Text = $"Step {_index + 1} of {_pages.Length}";
-        _heading.Text = _pages[_index].Title;
+        _heading.Text = _index == _pages.Length - 1 && _app.VirtualCameraNeedsDriver ? "Almost set" : _pages[_index].Title;
         _page.Content = _pages[_index].Build();
         _back.IsEnabled = _index > 0;
         _next.Content = _index == _pages.Length - 1 ? "Finish" : "Next";
@@ -117,7 +118,8 @@ internal sealed class SetupWindow : Window
             {
                 Update();
                 if (MacVirtualCamera.WaitingForApproval) MainWindow.OpenUrl("x-apple.systempreferences:com.apple.LoginItems-Settings.extension");
-                for (int i = 0; i < 240 && _app.VirtualCameraNeedsDriver && IsVisible; i++) await Task.Delay(500);
+                // Wait as long as it takes to find the switch, while this window is open.
+                while (_app.VirtualCameraNeedsDriver && IsVisible && _index == 0) await Task.Delay(500);
                 Update();
             }
             install.IsEnabled = true;
@@ -150,7 +152,7 @@ internal sealed class SetupWindow : Window
                 return;
             }
             try { found = MacCameras.List(); }
-            catch (Exception ex) { state.Text = "Couldn't list cameras: " + ex.Message; return; }
+            catch (Exception ex) { _app.Log.Warn("Listing cameras failed: " + ex.Message); state.Text = "macOS didn't list this Mac's cameras. Reconnect the camera, then go Back and Next to look again."; return; }
             list.ItemsSource = found.Select(f => f.Name).ToList();
             var current = _app.Settings.FindCamera(_app.Settings.ForegroundCameraId);
             int sel = current is null ? -1 : found.ToList().FindIndex(f => f.Id == current.Address);
@@ -258,16 +260,34 @@ internal sealed class SetupWindow : Window
         var login = Ui.Check("Open LiveBackdrop when you log in (recommended)");
         login.IsChecked = LoginItem.IsEnabled(_app.Settings.RunAtStartup);
         login.OnChecked(v => { LoginItem.Set(v); _app.Settings.RunAtStartup = v; _app.SaveNow(); });
-        var page = Page(
-            Para("In Zoom, Teams, Meet, FaceTime or any app, choose \"LiveBackdrop Camera\" as your camera. LiveBackdrop starts by itself when an app opens it, and rests when the meeting ends."),
-            login,
+        var tips = new Control[]
+        {
             Ui.Caption("Tips"),
-            Para("• ⌃⌥1…9 switches the background during a meeting; ⌃⌥B hides you when you step away.\n• The Look tab adjusts colours and edges.\n• LiveBackdrop lives in the menu bar. Run this setup again any time from Options."));
-        if (!_app.VirtualCameraOn && !_app.VirtualCameraNeedsDriver)
+            Para("• ⌃⌥1…9 switches the background during a meeting; ⌃⌥B hides you when you step away.\n• The Look tab adjusts colours and edges.\n• LiveBackdrop lives in the menu bar. Run this setup again any time from Settings."),
+        };
+        if (_app.VirtualCameraNeedsDriver)
+        {
+            // Don't promise a camera that meeting apps can't see yet.
+            var page = Page(
+                Ui.Caption("One step left: add the camera"),
+                Para(MacVirtualCamera.WaitingForApproval
+                    ? "LiveBackdrop Camera is waiting for you to allow it in System Settings › General › Login Items & Extensions › Camera Extensions. Until then, Zoom, Teams and other apps can't see it."
+                    : "LiveBackdrop Camera isn't added to macOS yet, so Zoom, Teams and other apps can't see it."),
+                Ui.Button("Go to step 1 to add it", () => Go(0)),
+                Ui.Hint("You can also finish now and add it later from Settings."),
+                login);
+            page.Children.AddRange(tips);
+            return page;
+        }
+        var done = Page(
+            Para("In Zoom, Teams, Meet, FaceTime or any app, choose \"LiveBackdrop Camera\" as your camera. LiveBackdrop starts by itself when an app opens it, and rests when the meeting ends."),
+            login);
+        done.Children.AddRange(tips);
+        if (!_app.VirtualCameraOn)
         {
             var err = _app.StartVirtualCamera();
-            if (err is not null) page.Children.Add(Para("The virtual camera couldn't start: " + err));
+            if (err is not null) done.Children.Add(Para("The virtual camera couldn't start: " + err));
         }
-        return page;
+        return done;
     }
 }

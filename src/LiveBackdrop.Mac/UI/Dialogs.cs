@@ -19,7 +19,8 @@ internal static class Dialogs
         int result = -1;
         var win = Build(title, out var body, out var row);
         body.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 });
-        for (int i = 0; i < buttons.Length; i++)
+        // Mac order: the main button on the right, Cancel to its left.
+        for (int i = buttons.Length - 1; i >= 0; i--)
         {
             int index = i;
             var b = new Button { Content = buttons[i], IsDefault = i == 0, IsCancel = i == buttons.Length - 1 && buttons.Length > 1 };
@@ -35,14 +36,15 @@ internal static class Dialogs
         string? result = null;
         var win = Build(title, out var body, out var row);
         var box = new TextBox { Text = initial, Width = 320 };
+        Avalonia.Automation.AutomationProperties.SetName(box, label.TrimEnd(':'));
         body.Children.Add(new TextBlock { Text = label });
         body.Children.Add(box);
         var ok = new Button { Content = "OK", IsDefault = true };
         ok.Click += (_, _) => { result = box.Text; win.Close(); };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         cancel.Click += (_, _) => win.Close();
-        row.Children.Add(ok);
         row.Children.Add(cancel);
+        row.Children.Add(ok);
         win.Opened += (_, _) => { box.Focus(); box.SelectAll(); };
         await Show(win, owner);
         return result;

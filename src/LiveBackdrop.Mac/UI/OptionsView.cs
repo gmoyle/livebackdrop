@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
+using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Segmentation;
 using LiveBackdrop.Host;
@@ -40,6 +41,8 @@ internal sealed class OptionsView : UserControl
     private readonly TextBlock _updateStatus = Ui.Text();
     private readonly Button _updateButton = new();
     private bool _loading;
+    private readonly Avalonia.Threading.DispatcherTimer _engineTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    private readonly TextBlock _engineNote = Ui.Hint("");
 
     /// <summary>Raised when hotkey enablement changes, so the menu bar can re-register.</summary>
     public static event Action? HotkeysToggled;
@@ -50,7 +53,7 @@ internal sealed class OptionsView : UserControl
         _owner = owner;
         foreach (var f in FrameRates) _fps.Items.Add($"{f} fps");
         _finder.Items.Add("Built into macOS (recommended)");
-        _finder.Items.Add("Downloadable model (Core ML)");
+        _finder.Items.Add("Downloadable model (about 15 MB)");
 
         _cameraInstall.Click += async (_, _) =>
         {
@@ -67,32 +70,52 @@ internal sealed class OptionsView : UserControl
             UpdateStatusLabels();
         };
         _modelDownload.Click += async (_, _) => await DownloadModelAsync();
-        _finder.SelectionChanged += (_, _) => { if (!_loading) ShowQualities(); };
+        _finder.SelectionChanged += (_, _) => { if (!_loading) { ShowQualities(); EngineChanged(); } };
+        _fps.SelectionChanged += (_, _) => EngineChanged();
+        _quality.SelectionChanged += (_, _) => EngineChanged();
+        _focus.OnChecked(_ => EngineChanged());
+        _still.OnChecked(_ => EngineChanged());
+        _ffmpeg.LostFocus += (_, _) => { if ((_ffmpeg.Text ?? "").Trim() != (_app.Settings.FfmpegPath ?? "")) EngineChanged(); };
+        _ffmpeg.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) EngineChanged(); };
+        _engineTimer.Tick += (_, _) => { _engineTimer.Stop(); ApplyEngine(); };
 
         var browse = Ui.Button("Choose…", () => _ = BrowseFfmpegAsync());
-        var apply = Ui.Button("Apply engine settings", ApplyEngine);
-        apply.Margin = new Avalonia.Thickness(0, 8, 0, 0);
+        var forget = Ui.Button("Forget account", () => _ = ForgetWyzeAsync());
+
+        var advanced = new Expander
+        {
+            Header = "Advanced",
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+            Content = Ui.Column(
+                Ui.Caption("Reconnecting"),
+                Ui.Row(Ui.Text("Reconnect a live background after"), _stall, Ui.Text("seconds without a picture")),
+                Ui.Caption("Video tool (ffmpeg)"),
+                Ui.Hint("Opens network cameras, streams and video files. LiveBackdrop includes it; choose another copy only if you need to."),
+                Ui.Row(_ffmpeg, browse), _ffmpegFound),
+        };
+        Ui.Name(_stall, "Seconds without a picture before reconnecting");
+        Ui.Name(_ffmpeg, "ffmpeg location");
+        Ui.Name(_fps, "Frame rate");
+        Ui.Name(_finder, "How LiveBackdrop finds you");
+        Ui.Name(_quality, "Quality");
 
         var col = Ui.Column(
             Ui.Caption("Virtual camera"), _cameraStatus, Ui.Row(_cameraInstall, _cameraRemove),
-            Ui.Caption("Output"),
+            Ui.Caption("Behaviour"), _login, _minimized, _autoCam, _onDemand, _hotkeys,
+            Ui.Caption("Picture"),
             Ui.Row(_fps, Ui.Hint("1280 × 720, the size LiveBackdrop Camera offers.")),
             Ui.Caption("Finding you in the picture"), _finder,
-            Ui.Hint("macOS's own person finder runs on the Neural Engine and needs no download. The model is the same one the Windows version uses; try it if the edges look better to you."),
+            Ui.Hint("The macOS option runs on this Mac's Neural Engine and needs no download. The model is the one the Windows version uses; try it if the edges look better to you."),
             Ui.Caption("Quality"), _quality, _modelStatus, _modelDownload,
             _focus, _still,
-            Ui.Caption("Stream recovery"),
-            Ui.Row(Ui.Text("Treat a stream as dead after"), _stall, Ui.Text("seconds without a frame")),
-            Ui.Caption("ffmpeg"), Ui.Row(_ffmpeg, browse), _ffmpegFound,
-            apply,
+            _engineNote,
             Ui.Caption("Wyze account"), _wyzeStatus,
-            Ui.Row(Ui.Button("Wyze cameras…", () => _ = ShowWyzeAsync()),
-                Ui.Button("Forget account", () => { _app.Settings.Wyze = null; _app.SaveNow(); UpdateStatusLabels(); })),
-            Ui.Caption("Behaviour"), _login, _minimized, _autoCam, _onDemand, _hotkeys,
+            Ui.Row(Ui.Button("Wyze cameras…", () => _ = ShowWyzeAsync()), forget),
             Ui.Caption("Updates"), _checkUpdates, _updateStatus, _updateButton,
             Ui.Hint("Asks GitHub for the latest release; nothing about you or your cameras is sent."),
+            advanced,
             Ui.Caption("Help"),
-            Ui.Row(Ui.Button("Run the setup again", () => _ = RunSetupAsync()),
+            Ui.Row(Ui.Button("Run setup again", () => _ = RunSetupAsync()),
                 Ui.Button("Show log folder", () => Reveal(_app.Log.CurrentFile)),
                 Ui.Button("Copy diagnostics", () => _ = CopyDiagnosticsAsync())),
             Ui.Hint($"LiveBackdrop {MacUpdater.Current.ToString(3)}. All video processing happens on this Mac; nothing is sent to the cloud."));
@@ -213,7 +236,7 @@ internal sealed class OptionsView : UserControl
             await ModelStore.DownloadAsync(AppController.Http, progress, _app.Log);
             _app.ModelInstalled();
         }
-        catch (Exception ex) { _modelStatus.Text = "Download failed: " + ex.Message; _modelDownload.IsEnabled = true; return; }
+        catch (Exception ex) { _app.Log.Warn("Model download failed: " + ex.Message); _modelStatus.Text = "The download didn't finish. Check the internet connection, then click Download the model again."; _modelDownload.IsEnabled = true; return; }
         _modelDownload.IsEnabled = true;
         UpdateModelStatus();
     }
@@ -221,7 +244,7 @@ internal sealed class OptionsView : UserControl
     private async Task BrowseFfmpegAsync()
     {
         var files = await _owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Choose ffmpeg", AllowMultiple = false });
-        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) _ffmpeg.Text = path;
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) { _ffmpeg.Text = path; EngineChanged(); }
     }
 
     private async Task ShowWyzeAsync()
@@ -255,14 +278,23 @@ internal sealed class OptionsView : UserControl
         try { System.Diagnostics.Process.Start("open", new[] { "-R", file }); } catch { /* nothing to do */ }
     }
 
-    private async void ApplyEngine()
+    /// <summary>Engine settings restart the video, so a burst of changes is applied once, shortly after the last.</summary>
+    private void EngineChanged()
+    {
+        if (_loading) return;
+        _engineTimer.Stop();
+        _engineTimer.Start();
+    }
+
+    private void ApplyEngine()
     {
         var s = _app.Settings;
         var ffmpeg = string.IsNullOrWhiteSpace(_ffmpeg.Text) ? null : _ffmpeg.Text.Trim();
+        string? ffmpegProblem = null;
         if (ffmpeg is not null && !File.Exists(ffmpeg))
         {
-            await Dialogs.InfoAsync(_owner, "LiveBackdrop", "That ffmpeg path doesn't exist.");
-            return;
+            ffmpegProblem = "There's no file at that location, so LiveBackdrop kept using the one it had. Choose ffmpeg again, or clear the box to find it automatically.";
+            ffmpeg = s.FfmpegPath;
         }
         s.OutputWidth = MacVirtualCamera.Width;
         s.OutputHeight = MacVirtualCamera.Height;
@@ -278,7 +310,20 @@ internal sealed class OptionsView : UserControl
         _app.RefreshFfmpeg();
         _app.RebuildPipeline();
         UpdateStatusLabels();
+        if (ffmpegProblem is not null) _ffmpegFound.Text = ffmpegProblem;
+        _engineNote.Text = $"Applied at {DateTime.Now:HH:mm:ss}. The video restarts for a moment when these change.";
         if (_owner is MainWindow mw) mw.LoadFromSettings();
+    }
+
+    private async Task ForgetWyzeAsync()
+    {
+        if (_app.Settings.Wyze is null) return;
+        if (!await Dialogs.ConfirmAsync(_owner, "Forget Wyze account",
+                "Sign out of Wyze on this Mac? Your Wyze cameras stay in the list, but their addresses won't be refreshed until you sign in again.", "Forget"))
+            return;
+        _app.Settings.Wyze = null;
+        _app.SaveNow();
+        UpdateStatusLabels();
     }
 
     private void Save(Action<AppSettings> change)

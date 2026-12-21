@@ -77,12 +77,16 @@ public sealed class WindowTests : IDisposable
         w.Show();
         Dispatch();
         var next = FindButton(w, "Next");
-        foreach (var expected in new[] { "Your camera", "What's behind you", "The empty room", "All set" })
+        // The last page only says "All set" once meeting apps can see the camera.
+        var last = _app.VirtualCameraNeedsDriver ? "Almost set" : "All set";
+        foreach (var expected in new[] { "Your camera", "What's behind you", "The empty room", last })
         {
             Click(next);
             Dispatch();
             Assert.Contains(w.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == expected);
         }
+        if (_app.VirtualCameraNeedsDriver)
+            Assert.Contains(w.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "One step left: add the camera");
         Assert.Equal("Finish", next.Content);
         Click(next);
         Assert.True(_app.Settings.SetupCompleted);

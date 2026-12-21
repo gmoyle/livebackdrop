@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Sources;
 using LiveBackdrop.Host;
@@ -14,7 +15,7 @@ namespace LiveBackdrop.Mac.UI;
 internal sealed class CamerasWindow : Window
 {
     private readonly AppController _app;
-    private readonly ListBox _list = new() { MinHeight = 260 };
+    private readonly ListBox _list = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Cameras", MinHeight = 260 };
 
     private sealed record Row(CameraDefinition Camera, string Text) { public override string ToString() => Text; }
 
@@ -48,7 +49,7 @@ internal sealed class CamerasWindow : Window
         }
 
         var grid = new DockPanel { Margin = new Thickness(12) };
-        var hint = Ui.Hint("The order here is the hotkey order: ⌃⌥1 is the first background camera, ⌃⌥2 the second, …");
+        var hint = Ui.Hint("Each background's shortcut is shown next to it. Move a camera up or down to change its shortcut.");
         DockPanel.SetDock(hint, Dock.Bottom);
         DockPanel.SetDock(buttons, Dock.Right);
         grid.Children.Add(hint);
@@ -60,9 +61,12 @@ internal sealed class CamerasWindow : Window
 
     private void Reload(string? selectId = null)
     {
+        var order = _app.BackgroundCandidates.Select(c => c.Id).ToList();
+        string Key(CameraDefinition c) =>
+            c.Id == _app.Settings.ForegroundCameraId ? "   (your camera)"
+            : order.IndexOf(c.Id) is var i and >= 0 and < 9 ? $"   ⌃⌥{i + 1}" : "";
         var rows = _app.Settings.Cameras.Select(c => new Row(c,
-            $"{c.Name}    ·  {KindText(c.Kind)}  ·  {FfmpegArguments.Redact(c.Address)}"
-            + (c.Id == _app.Settings.ForegroundCameraId ? "   (you)" : ""))).ToList();
+            $"{c.Name}    ·  {KindText(c.Kind)}  ·  {FfmpegArguments.Redact(c.Address)}{Key(c)}")).ToList();
         _list.ItemsSource = rows;
         _list.SelectedItem = rows.FirstOrDefault(r => r.Camera.Id == selectId);
     }
@@ -107,7 +111,10 @@ internal sealed class CamerasWindow : Window
     private async Task RemoveAsync()
     {
         if (Selected is not { } cam) return;
-        if (!await Dialogs.ConfirmAsync(this, "Cameras", $"Remove \"{cam.Name}\"?", "Remove")) return;
+        var effect = cam.Id == _app.Settings.ForegroundCameraId ? "\n\nIt's your camera now, so the preview and meeting apps will show nothing until you choose another."
+            : cam.Id == _app.Settings.BackgroundCameraId ? "\n\nIt's your live background now, so the fallback background is shown until you choose another."
+            : "";
+        if (!await Dialogs.ConfirmAsync(this, "Remove camera", $"Remove \"{cam.Name}\"?{effect}", "Remove")) return;
         _app.Settings.Cameras.Remove(cam);
         _app.CamerasChanged();
         Reload();
@@ -138,14 +145,14 @@ internal sealed class CameraEditWindow : Window
 
     private readonly AppController _app;
     private readonly CameraDefinition _camera;
-    private readonly TextBox _name = new() { Width = 380 };
-    private readonly ComboBox _kind = new() { Width = 380 };
-    private readonly TextBox _address = new() { Width = 300 };
-    private readonly ComboBox _local = new() { Width = 380 };
+    private readonly TextBox _name = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Camera name", Width = 380 };
+    private readonly ComboBox _kind = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Camera type", Width = 380 };
+    private readonly TextBox _address = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Address", Width = 300 };
+    private readonly ComboBox _local = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Camera on this Mac", Width = 380 };
     private readonly Button _browse = new() { Content = "Choose…" };
     private readonly TextBlock _addressHint = Ui.Hint("");
-    private readonly TextBox _user = new() { Width = 185, Watermark = "User name" };
-    private readonly TextBox _pass = new() { Width = 185, Watermark = "Password", PasswordChar = '•' };
+    private readonly TextBox _user = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "User name", Width = 185, Watermark = "User name" };
+    private readonly TextBox _pass = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Password", Width = 185, Watermark = "Password", PasswordChar = '•' };
     private readonly CheckBox _tcp = Ui.Check("RTSP over TCP (recommended)");
     private readonly PreviewView _snapshot = new() { Width = 380, Height = 214 };
     private readonly TextBlock _testResult = Ui.Text();
@@ -212,7 +219,7 @@ internal sealed class CameraEditWindow : Window
         _tcp.IsVisible = kind == CameraKind.Rtsp;
         if (!local) return;
         try { _macCameras = MacCameras.List(); }
-        catch (Exception ex) { _macCameras = Array.Empty<MacCameraInfo>(); _addressHint.Text = "Couldn't list cameras: " + ex.Message; }
+        catch (Exception ex) { _macCameras = Array.Empty<MacCameraInfo>(); _app.Log.Warn("Listing cameras failed: " + ex.Message); _addressHint.Text = "macOS didn't list this Mac's cameras. Reconnect the camera, or quit and reopen LiveBackdrop."; }
         _local.ItemsSource = _macCameras.Select(c => c.Name).ToList();
         int current = _macCameras.ToList().FindIndex(c => c.Id == _camera.Address);
         _local.SelectedIndex = current >= 0 ? current : _macCameras.Count > 0 ? 0 : -1;
@@ -294,7 +301,7 @@ internal sealed class CameraEditWindow : Window
         {
             var r = await CameraProbe.TestAsync(_app.CreateSourceFactory(), c, 640, 360, TimeSpan.FromSeconds(15), _testCts.Token);
             _testResult.Text = r.Message;
-            _testResult.Foreground = r.Success ? Brushes.ForestGreen : Brushes.Firebrick;
+            _testResult.Foreground = r.Success ? Ui.Success : Ui.Problem;
             if (r.FirstFrame is { } f) _snapshot.ShowStill(f);
         }
         finally

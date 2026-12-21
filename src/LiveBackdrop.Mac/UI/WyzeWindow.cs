@@ -12,10 +12,10 @@ namespace LiveBackdrop.Mac.UI;
 internal sealed class WyzeWindow : Window
 {
     private readonly AppController _app;
-    private readonly TextBox _email = new() { Width = 320 };
-    private readonly TextBox _password = new() { Width = 320, PasswordChar = '•' };
-    private readonly TextBox _apiId = new() { Width = 320, Watermark = "API key ID" };
-    private readonly TextBox _apiKey = new() { Width = 320, Watermark = "API key", PasswordChar = '•' };
+    private readonly TextBox _email = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Wyze email", Width = 320 };
+    private readonly TextBox _password = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Wyze password", Width = 320, PasswordChar = '•' };
+    private readonly TextBox _apiId = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "API key ID", Width = 320, Watermark = "API key ID" };
+    private readonly TextBox _apiKey = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "API key", Width = 320, Watermark = "API key", PasswordChar = '•' };
     private readonly Button _signIn = new() { Content = "Sign in and list cameras", IsDefault = true };
     private readonly StackPanel _list = new() { Spacing = 2 };
     private readonly TextBlock _status = Ui.Text();
@@ -106,8 +106,8 @@ internal sealed class WyzeWindow : Window
         }
         catch (Exception ex)
         {
-            _status.Foreground = Brushes.Firebrick;
-            _status.Text = ex is WyzeException ? ex.Message : "Couldn't reach Wyze: " + ex.Message;
+            _status.Foreground = Ui.Problem;
+            _status.Text = ex is WyzeException ? ex.Message : "Couldn't reach Wyze. Check the internet connection and try again.";
         }
         finally { _signIn.IsEnabled = true; }
     }

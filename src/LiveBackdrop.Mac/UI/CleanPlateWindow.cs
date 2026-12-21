@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Imaging;
 using LiveBackdrop.Host;
 
@@ -19,8 +20,8 @@ internal sealed class CleanPlateWindow : Window
     private readonly AppController _app;
     private readonly PreviewView _preview = new() { Width = 560, Height = 315 };
     private readonly TextBlock _message = Ui.Text(Intro);
-    private readonly TextBox _name = new() { Width = 220 };
-    private readonly ComboBox _delay = new() { Width = 130 };
+    private readonly TextBox _name = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Picture name", Width = 220 };
+    private readonly ComboBox _delay = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Countdown", Width = 130 };
     private readonly CheckBox _sound = Ui.Check("Sound");
     private readonly Button _start = new() { Content = "Start", IsDefault = true };
     private readonly Button _use = new() { Content = "Use this", IsVisible = false };
@@ -48,7 +49,7 @@ internal sealed class CleanPlateWindow : Window
             if (_result is null) return;
             _result.Name = string.IsNullOrWhiteSpace(_name.Text) ? _app.SuggestCleanPlateName() : _name.Text.Trim();
             try { _app.SaveCleanPlate(_result); }
-            catch (Exception ex) { await Dialogs.InfoAsync(this, Title ?? "", "Couldn't save it: " + ex.Message); return; }
+            catch (Exception ex) { await Dialogs.InfoAsync(this, Title ?? "", "Couldn't save the picture. Make sure your disk isn't full, then click Use this again. (" + ex.Message + ")"); return; }
             Close(true);
         };
 
@@ -113,7 +114,8 @@ internal sealed class CleanPlateWindow : Window
         catch (Exception ex)
         {
             _preview.BigText = null;
-            _message.Text = "Couldn't capture: " + ex.Message;
+            _app.Log.Warn("Empty-room capture failed: " + ex.Message);
+            _message.Text = "The picture couldn't be taken. Check your camera shows in the preview, then try again.";
             _start.Content = "Try again";
         }
         finally { _start.IsEnabled = _delay.IsEnabled = true; }

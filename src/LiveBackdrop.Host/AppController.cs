@@ -577,7 +577,7 @@ public sealed class AppController : IDisposable
     public string? StartVirtualCamera()
     {
         if (_vcam is not null) return null;
-        if (!HasFfmpeg) return "ffmpeg was not found. Reinstall LiveBackdrop, or set ffmpeg's path under Options.";
+        if (!HasFfmpeg) return "ffmpeg was not found. Download LiveBackdrop again, or choose ffmpeg's location in LiveBackdrop's settings.";
         if (VirtualCameraNeedsDriver) return Platform.Camera.InstallHint;
 
         try

@@ -71,7 +71,7 @@ internal sealed class DiscoveryWindow : Window
                 ? "No IP cameras answered. For Wyze cameras click \"Wyze cameras…\". Other cameras need ONVIF turned on, or can be added by their RTSP address."
                 : $"Found {r.Cameras.Count} camera(s). Tick the ones to add." + (r.Problems.Count > 0 ? "  (" + string.Join("; ", r.Problems) + ")" : "");
         }
-        catch (Exception ex) { _status.Text = "Scan failed: " + ex.Message; }
+        catch (Exception ex) { _status.Text = "The scan stopped early. Check this Mac is on the same network as the cameras, then scan again. (" + ex.Message + ")"; }
         finally { _scan.IsEnabled = _add.IsEnabled = true; }
     }
 

@@ -65,6 +65,9 @@ internal sealed class App : Application
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             desktop.Exit += (_, _) => Shutdown();
+            // macOS's own Quit (Dock, log out, restart, another app) arrives here. Mark it as a real
+            // quit so the window's hide-on-close doesn't cancel it.
+            desktop.ShutdownRequested += (_, _) => CleanUp();
         }
         if (SynchronizationContext.Current is null) SynchronizationContext.SetSynchronizationContext(new AvaloniaSynchronizationContext());
 
@@ -107,6 +110,8 @@ internal sealed class App : Application
 
         var open = new NativeMenuItem("Open LiveBackdrop…");
         open.Click += (_, _) => ShowWindow();
+        var settings = new NativeMenuItem("Settings…") { Gesture = new KeyGesture(Key.OemComma, KeyModifiers.Meta) };
+        settings.Click += (_, _) => { ShowWindow(); _window!.ShowSettings(); };
         _cameraItem.Click += (_, _) => _ = ToggleCameraAsync();
         _removalItem.Click += (_, _) => ToggleRemoval();
         _awayItem.Click += (_, _) => _app.ToggleAway();
@@ -116,6 +121,7 @@ internal sealed class App : Application
 
         _menu.Items.Add(_statusItem);
         _menu.Items.Add(open);
+        _menu.Items.Add(settings);
         _menu.Items.Add(_cameraItem);
         _menu.Items.Add(new NativeMenuItemSeparator());
         _menu.Items.Add(_backgroundItem);
@@ -278,6 +284,14 @@ internal sealed class App : Application
     private void Shutdown()
     {
         if (Quitting) return;
+        CleanUp();
+        (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
+    }
+
+    /// <summary>Stops everything before the app exits. Runs once, however the quit started.</summary>
+    private void CleanUp()
+    {
+        if (Quitting) return;
         Quitting = true;
         _updateTimer?.Stop();
         OptionsView.HotkeysToggled -= RegisterHotkeys;
@@ -286,7 +300,6 @@ internal sealed class App : Application
         _tray.IsVisible = false;
         _app.Dispose();
         Log.Info("LiveBackdrop exited");
-        (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
     }
 
     // ---- Hotkeys (Carbon RegisterEventHotKey: no Accessibility permission needed) ------
@@ -302,15 +315,20 @@ internal sealed class App : Application
         UnregisterHotkeys();
         if (!_app.Settings.EnableHotkeys || !MacNative.Available) return;
         if (!_callbackSet) { MacNative.lb_hotkeys_set_callback(&OnHotkey); _callbackSet = true; }
-        for (int i = 0; i <= 9; i++) Register(i, DigitKeyCodes[i], $"⌃⌥{i}");
-        Register(RId, RKey, "⌃⌥R");
-        Register(BId, BKey, "⌃⌥B");
+        var taken = new List<string>();
+        for (int i = 0; i <= 9; i++) Register(i, DigitKeyCodes[i], $"⌃⌥{i}", taken);
+        Register(RId, RKey, "⌃⌥R", taken);
+        Register(BId, BKey, "⌃⌥B", taken);
+        if (taken.Count > 0)
+            Notify("Some shortcuts aren't available",
+                $"{string.Join(", ", taken)} {(taken.Count == 1 ? "is" : "are")} already used by another app. Use the menu bar menu instead.");
     }
 
-    private void Register(int id, int key, string name)
+    private void Register(int id, int key, string name, List<string> taken)
     {
-        if (MacNative.lb_hotkey_register(id, key, ControlKey | OptionKey) != 0)
-            _app.Log.Warn($"{name} is used by another app; that hotkey isn't available.");
+        if (MacNative.lb_hotkey_register(id, key, ControlKey | OptionKey) == 0) return;
+        _app.Log.Warn($"{name} is used by another app; that hotkey isn't available.");
+        taken.Add(name);
     }
 
     private static void UnregisterHotkeys()
@@ -326,9 +344,15 @@ internal sealed class App : Application
     {
         switch (id)
         {
-            case 0: _app.SetBackground(null); break;
-            case RId: ToggleRemoval(); break;
-            case BId: _app.ToggleAway(); break;
+            case 0: _app.SetBackground(null); Notify("Background", "No live background"); break;
+            case RId:
+                ToggleRemoval();
+                Notify("Background removal", _app.Settings.BackgroundRemoval ? "On" : "Off");
+                break;
+            case BId:
+                _app.ToggleAway();
+                Notify(_app.Away ? "Be right back" : "You're back", _app.Away ? "Meeting apps see your away screen." : "Meeting apps see you again.");
+                break;
             case >= 1 and <= 9:
                 var list = _app.BackgroundCandidates;
                 if (id - 1 < list.Count)
