@@ -43,7 +43,7 @@ Features
 | **Switch mid-meeting** | Tray menu or global hotkeys: **Ctrl+Alt+1…9** pick a background camera, **Ctrl+Alt+0** the fallback image, **Ctrl+Alt+R** toggles removal. |
 | **Automatic recovery** | Dropped or frozen streams are detected (stall watchdog) and reconnected with exponential backoff, independently for your camera and the background. |
 | **Static fallback** | While the live background is down, your chosen image (or a neutral gradient) is shown instead, and you're notified when it drops and comes back. |
-| **Light on your PC** | The AI looks only at the area around you, at a size that keeps the detail on you, and skips frames where nothing moved. Sitting at a desk, that's typically half the work or less. |
+| **Light on your PC** | The AI looks only at the area around you, at a size that keeps the detail on you, and skips frames where nothing moved. Sitting at a desk, that's typically half the work or less. Blur, colour and blending run on the GPU, and the AI can use the NPU on Copilot+ PCs (Options). |
 | **Camera on demand** | The virtual camera waits on standby and starts working the moment Zoom, Teams or a browser opens it, then idles again a few seconds after they let go. No button to remember, and no CPU, GPU or network used while nobody is watching. |
 | **Tray app** | Runs in the system tray; can start with Windows and start minimised. |
 | **Private** | No cloud video processing. Camera passwords are encrypted with Windows DPAPI. |

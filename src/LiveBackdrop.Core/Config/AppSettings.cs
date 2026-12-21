@@ -68,6 +68,8 @@ public sealed class AppSettings
     public int SegmentationWidth { get; set; } = 512;
     /// <summary>Run the AI only on the area around you (faster; same detail on you).</summary>
     public bool FocusOnPerson { get; set; } = true;
+    /// <summary>Run the AI on the NPU if Windows has one set up (Copilot+ PCs); falls back to the GPU.</summary>
+    public bool PreferNpu { get; set; }
     /// <summary>Reuse the last cut-out while nothing in the picture moves.</summary>
     public bool SkipStillFrames { get; set; } = true;
 

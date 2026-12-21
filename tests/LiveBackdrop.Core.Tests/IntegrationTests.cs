@@ -71,4 +71,35 @@ public class IntegrationTests
         seg.Reset();
         seg.Segment(frame, mask);
     }
+
+    [Fact]
+    public void Rvm_model_runs_at_the_smaller_sizes_used_when_focused()
+    {
+        var model = Environment.GetEnvironmentVariable("LIVEBACKDROP_MODEL");
+        if (string.IsNullOrEmpty(model) || !File.Exists(model)) return;
+
+        using var seg = new RvmSegmenter(model, 512, 16 / 9.0, useGpu: false);
+        var frame = new Frame(640, 360);
+        frame.Fill(90, 140, 60);
+        var mask = new AlphaMask(640, 360);
+        foreach (var scale in new[] { 0.375, 0.5, 0.625, 0.75, 0.875, 1.0, 0.5 })
+        {
+            seg.InputScale = scale;
+            for (int i = 0; i < 2; i++) seg.Segment(frame, mask);
+            Assert.True(mask.Data.Average(b => b) < 40, $"Empty scene at scale {scale}.");
+        }
+    }
+
+    [Fact]
+    public void Asking_for_the_NPU_without_one_falls_back()
+    {
+        var model = Environment.GetEnvironmentVariable("LIVEBACKDROP_MODEL");
+        if (string.IsNullOrEmpty(model) || !File.Exists(model)) return;
+
+        using var seg = new RvmSegmenter(model, 256, 16 / 9.0, useGpu: false, preferNpu: true);
+        Assert.Contains("CPU", seg.Description); // CI machines have no NPU
+        var frame = new Frame(320, 180);
+        var mask = new AlphaMask(320, 180);
+        seg.Segment(frame, mask);
+    }
 }

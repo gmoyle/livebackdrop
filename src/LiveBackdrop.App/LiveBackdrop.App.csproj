@@ -20,7 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\LiveBackdrop.Core\LiveBackdrop.Core.csproj" />
     <!-- GPU (DirectML: any DX12 GPU — NVIDIA, AMD, Intel) with automatic CPU fallback. -->
-    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.20.1" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 

@@ -99,6 +99,21 @@ It goes back to the whole frame when:
 * nobody is found.
 After a change it waits 15 runs before zooming in again.
 
+Measured on a 4-core CPU with the real model: 106 ms per run for the whole
+frame (512×288), 58 ms for a person at a desk (384×224), and 27 ms for a
+smaller person (256×144).
+
+**NPU** (off by default: "Use the NPU" in Options). On Copilot+ PCs, Windows
+ML installs the chip vendor's ONNX Runtime execution provider (Qualcomm QNN,
+Intel OpenVINO, AMD Vitis AI) as a system package. `NpuProviders` finds
+packages whose name contains "WinML" and registers their
+`onnxruntime_providers_*.dll` with our ONNX Runtime
+(`RegisterExecutionProviderLibrary`, ORT 1.22+). `RvmSegmenter` then looks
+for an `OrtEpDevice` whose hardware type is NPU. It runs the model twice
+(the second run with the real recurrent-state shapes) before relying on
+it, because NPUs support fewer operations. If anything fails, it falls back
+to DirectML and then the CPU. Nothing is downloaded.
+
 **Skipping still frames** (`StillnessGate`, on by default, wrapped around the
 focused segmenter). Before each run it builds a 64×36 brightness grid, each
 cell the average of a 4×4 block to flatten camera noise. It compares the grid

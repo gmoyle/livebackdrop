@@ -17,7 +17,7 @@ namespace LiveBackdrop.Core.Segmentation;
 /// </remarks>
 public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
 {
-    private readonly InferenceSession _session;
+    private InferenceSession _session;
     private readonly int _baseWidth, _baseHeight;
     private int _width, _height;
     private DenseTensor<float> _src;
@@ -31,17 +31,45 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
     /// <param name="modelPath">Path to rvm_mobilenetv3_fp32.onnx.</param>
     /// <param name="inputWidth">Width the network runs at; height keeps the frame's aspect ratio.</param>
     /// <param name="aspect">Frame width / height.</param>
-    public RvmSegmenter(string modelPath, int inputWidth, double aspect, bool useGpu, ILogger? log = null)
+    /// <param name="preferNpu">
+    /// Try an NPU first (Copilot+ PCs), through any NPU execution provider registered
+    /// with ONNX Runtime; falls back to the GPU/CPU if there's none or the model won't run on it.
+    /// </param>
+    public RvmSegmenter(string modelPath, int inputWidth, double aspect, bool useGpu, ILogger? log = null, bool preferNpu = false)
     {
         log ??= NullLogger.Instance;
         _baseWidth = Even(Math.Max(64, inputWidth));
         _baseHeight = Even(Math.Max(64, (int)Math.Round(_baseWidth / aspect)));
 
-        var (session, provider) = CreateSession(modelPath, useGpu, log);
-        _session = session;
-        _provider = provider;
         Allocate(1, out _src, out _ratio, out _small);
         _state = InitialState();
+        InferenceSession? session = null;
+        string provider = "";
+        if (preferNpu && TryCreateNpuSession(modelPath, log) is { } npu)
+        {
+            // NPUs support fewer operations: prove the model really runs before trusting it.
+            _session = npu.Session;
+            try
+            {
+                var probe = new Frame(_width, _height);
+                var m = new AlphaMask(_width, _height);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                Segment(probe, m);
+                Segment(probe, m); // second run: with the real recurrent-state shapes
+                log.Info($"NPU ({npu.Name}) runs the model: {sw.ElapsedMilliseconds / 2} ms per frame on first use");
+                session = npu.Session;
+                provider = "NPU/" + npu.Name;
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"The NPU ({npu.Name}) can't run the model, using the GPU instead: {ex.Message}");
+                npu.Session.Dispose();
+            }
+            _state = InitialState();
+        }
+        if (session is null) (session, provider) = CreateSession(modelPath, useGpu, log);
+        _session = session;
+        _provider = provider;
         log.Info($"Segmenter: {Description}, downsample_ratio={_ratio.Buffer.Span[0]:0.###}");
     }
 
@@ -77,6 +105,29 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
         float ratio = (float)Math.Clamp(512.0 / Math.Max(_width, _height), 0.1, 1.0);
         ratioTensor = new DenseTensor<float>(new[] { ratio }, new[] { 1 });
         small = new AlphaMask(_width, _height);
+    }
+
+    private static (InferenceSession Session, string Name)? TryCreateNpuSession(string modelPath, ILogger log)
+    {
+        try
+        {
+            var env = OrtEnv.Instance();
+            var npus = env.GetEpDevices().Where(d => d.HardwareDevice.Type == OrtHardwareDeviceType.NPU).ToList();
+            if (npus.Count == 0)
+            {
+                log.Info("No NPU is available to the AI runtime on this PC.");
+                return null;
+            }
+            string ep = npus[0].EpName;
+            var options = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
+            options.AppendExecutionProvider(env, npus.Where(d => d.EpName == ep).ToList(), new Dictionary<string, string>());
+            return (new InferenceSession(modelPath, options), $"{ep}, {npus[0].HardwareDevice.Vendor}");
+        }
+        catch (Exception ex)
+        {
+            log.Warn("Couldn't use the NPU: " + ex.Message);
+            return null;
+        }
     }
 
     private static (InferenceSession, string) CreateSession(string modelPath, bool useGpu, ILogger log)
