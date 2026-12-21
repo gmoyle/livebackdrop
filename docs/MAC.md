@@ -139,6 +139,14 @@ repository, CI signs and notarises every build.
    | `NOTARY_KEY_ID` | the key's ID |
    | `NOTARY_ISSUER` | the Issuer ID |
 
+`scripts/set-mac-secrets.sh` checks the files in `~/LiveBackdropSigning` and
+sets all eight secrets for you. Run it yourself in Terminal (`DRY_RUN=1` checks
+without sending anything).
+
+The current Developer ID certificate expires on **1 February 2027**. Before
+then, make a new one, make both profiles again with it, and rerun the script.
+Apps already notarised keep working after it expires.
+
 To sign locally, set the same values as environment variables, using file
 paths instead of base64 (see the top of `scripts/build-mac.sh`).
 
