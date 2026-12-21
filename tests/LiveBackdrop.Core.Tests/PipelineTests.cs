@@ -177,6 +177,80 @@ public class PipelineTests
         await WaitUntil(() => sink.Last is { } f && G(f, W - 2, H / 2) == 250);
     }
 
+    /// <summary>A "GPU" that does the work with the CPU code, counting what was asked of it.</summary>
+    private sealed class CpuGpu : IGpuEffects
+    {
+        private readonly Compositor _c = new();
+        private Frame? _bg, _last;
+        public int Readbacks, Nv12s, KeptOnDevice;
+        public string Name => "test GPU";
+        public bool SupportsNv12 => true;
+        public void PrepareBackground(Frame background, int blurPercent, ColorAdjustment color)
+        {
+            _c.PrepareBackground(background, blurPercent, color);
+            _bg = background.Clone();
+        }
+        public void Blend(Frame foreground, AlphaMask mask, Frame? output, ChannelGains gains = default)
+        {
+            _last ??= new Frame(foreground.Width, foreground.Height);
+            Compositor.Blend(foreground, _bg!, mask, _last, gains == default ? ChannelGains.One : gains);
+            if (output is null) Interlocked.Increment(ref KeptOnDevice); else _last.CopyTo(output);
+        }
+        public void ToNv12(byte[] nv12) { Interlocked.Increment(ref Nv12s); Nv12Converter.Convert(_last!, nv12); }
+        public void ReadResult(Frame output) { Interlocked.Increment(ref Readbacks); _last!.CopyTo(output); }
+        public void Dispose() { }
+    }
+
+    private sealed class Nv12Capture : INv12Sink
+    {
+        public string Name => "nv12";
+        public int Bgra, Nv12;
+        public byte[]? Last;
+        public void Write(Frame frame) { lock (this) { Bgra++; Last = new byte[Nv12Converter.BufferSize(frame.Width, frame.Height)]; Nv12Converter.Convert(frame, Last); } }
+        public void WriteNv12(ReadOnlySpan<byte> nv12, int width, int height) { lock (this) { Nv12++; Last = nv12.ToArray(); } }
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task Only_the_camera_watching_keeps_the_frame_on_the_GPU()
+    {
+        var gpu = new CpuGpu();
+        using var p = new BackdropPipeline(W, H, 30, new Factory(), () => new LeftHalf(),
+            new ReconnectPolicy(InitialDelay: TimeSpan.FromMilliseconds(20), StallTimeout: TimeSpan.FromSeconds(1)));
+        p.GpuEffectsFactory = () => gpu;
+        p.Effects = new EffectSettings(BackgroundRemoval: true, BlurPercent: 0, MaskSmoothing: 0, MaskFeather: 0);
+        var cam = new Nv12Capture();
+        p.AddSink(cam);
+        p.SetForeground(Cam("fg"));
+        p.SetBackground(Cam("bg"));
+        p.Start();
+
+        // Nobody else looking: NV12 straight from the "GPU", no BGRA readback.
+        await WaitUntil(() => cam.Nv12 > 5);
+        Assert.Equal(0, cam.Bgra);
+        Assert.Equal(0, gpu.Readbacks);
+        Assert.True(gpu.KeptOnDevice > 0);
+        // Left half is you (Y of 250 grey), right half the background (Y of 40 grey).
+        byte[] last; lock (cam) last = cam.Last!;
+        Assert.Equal(((66 + 129 + 25) * 250 + 128 >> 8) + 16, last[H / 2 * W + 2]);
+        Assert.Equal(((66 + 129 + 25) * 40 + 128 >> 8) + 16, last[H / 2 * W + W - 2]);
+
+        // The window opens (a preview listener): BGRA comes back again.
+        int seen = 0;
+        Action<Frame> preview = f => Interlocked.Increment(ref seen);
+        p.FrameReady += preview;
+        await WaitUntil(() => seen > 5);
+        Assert.True(gpu.Readbacks > 0 || cam.Bgra > 0);
+        p.FrameReady -= preview;
+
+        // Be right back draws on the CPU, so the camera gets that picture.
+        p.SetAway(AwayMode.Card);
+        int before; lock (cam) before = cam.Bgra;
+        await WaitUntil(() => { lock (cam) return cam.Bgra > before + 3; });
+        lock (cam) last = cam.Last!;
+        Assert.Equal(((66 + 129 + 25) * 40 + 128 >> 8) + 16, last[H / 2 * W + 2]); // you're hidden
+    }
+
     [Fact]
     public async Task Keeps_emitting_frames_without_any_camera()
     {

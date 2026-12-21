@@ -14,14 +14,14 @@ namespace LiveBackdrop.Core.Output;
 /// meeting app that opens the camera and reads the newest frame from here.
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed unsafe class SharedMemoryCameraSink : IFrameSink
+public sealed unsafe class SharedMemoryCameraSink : INv12Sink
 {
     private readonly FrameQueueLayout _layout;
     private readonly MemoryMappedFile _map;
     private readonly SafeMemoryMappedFileHandle? _owner;
     private readonly MemoryMappedViewAccessor _view;
     private readonly byte* _base;
-    private readonly byte[] _nv12;
+    private readonly int _nv12Size;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private bool _disposed;
 
@@ -31,7 +31,7 @@ public sealed unsafe class SharedMemoryCameraSink : IFrameSink
     {
         Name = displayName;
         _layout = new FrameQueueLayout(width, height, fps);
-        _nv12 = new byte[_layout.FrameSize];
+        _nv12Size = _layout.FrameSize;
         try
         {
             _owner = CreateSharedMapping(mappingName, _layout.TotalSize);
@@ -126,12 +126,26 @@ public sealed unsafe class SharedMemoryCameraSink : IFrameSink
         if (_disposed) return;
         if (frame.Width != _layout.Width || frame.Height != _layout.Height) return;
 
-        Nv12Converter.Convert(frame, _nv12);
-
+        // Straight into the next slot; the driver reads only the slot it was last told about.
         uint inc = Interlocked.Increment(ref U32(FrameQueueLayout.OffWriteIndex));
         int slot = _layout.SlotOffsets[inc % 3];
+        Nv12Converter.Convert(frame, _base + slot + FrameQueueLayout.FrameHeaderSize, _nv12Size);
+        Publish(inc, slot);
+    }
+
+    public void WriteNv12(ReadOnlySpan<byte> nv12, int width, int height)
+    {
+        if (_disposed) return;
+        if (width != _layout.Width || height != _layout.Height || nv12.Length < _nv12Size) return;
+        uint inc = Interlocked.Increment(ref U32(FrameQueueLayout.OffWriteIndex));
+        int slot = _layout.SlotOffsets[inc % 3];
+        nv12[.._nv12Size].CopyTo(new Span<byte>(_base + slot + FrameQueueLayout.FrameHeaderSize, _nv12Size));
+        Publish(inc, slot);
+    }
+
+    private void Publish(uint inc, int slot)
+    {
         *(ulong*)(_base + slot) = (ulong)(_clock.Elapsed.Ticks * 100); // ns
-        _nv12.AsSpan().CopyTo(new Span<byte>(_base + slot + FrameQueueLayout.FrameHeaderSize, _nv12.Length));
         Thread.MemoryBarrier();
         Volatile.Write(ref U32(FrameQueueLayout.OffReadIndex), inc);
         Volatile.Write(ref U32(FrameQueueLayout.OffState), FrameQueueLayout.StateReady);

@@ -14,8 +14,18 @@ public interface IGpuEffects : IDisposable
     string Name { get; }
     /// <summary>As <see cref="Compositor.PrepareBackground"/>; the result also stays on the device for <see cref="Blend"/>.</summary>
     void PrepareBackground(Frame background, int blurPercent, ColorAdjustment color);
-    /// <summary>As <see cref="Compositor.Blend"/>, over the last prepared background.</summary>
-    void Blend(Frame foreground, AlphaMask mask, Frame output, ChannelGains gains = default);
+    /// <summary>
+    /// As <see cref="Compositor.Blend"/>, over the last prepared background.
+    /// With a null <paramref name="output"/> the result stays on the device
+    /// (for <see cref="ToNv12"/> or <see cref="ReadResult"/>).
+    /// </summary>
+    void Blend(Frame foreground, AlphaMask mask, Frame? output, ChannelGains gains = default);
+    /// <summary>Whether <see cref="ToNv12"/> works at this size.</summary>
+    bool SupportsNv12 { get; }
+    /// <summary>The last blend as NV12, exactly as <see cref="Nv12Converter"/> would make it.</summary>
+    void ToNv12(byte[] nv12);
+    /// <summary>The last blend as BGRA.</summary>
+    void ReadResult(Frame output);
 }
 
 /// <summary>
@@ -48,10 +58,11 @@ public sealed class GpuCompositor : IGpuEffects
 
     private readonly ID3D11Device _device;
     private readonly ID3D11DeviceContext _ctx;
-    private readonly ID3D11ComputeShader _down, _blurH, _blurV, _finish, _blend;
+    private readonly ID3D11ComputeShader _down, _blurH, _blurV, _finish, _blend, _nv12;
     private readonly ID3D11Buffer _params;
     private readonly int _w, _h, _sw, _sh;
     private readonly GpuBuffer _bgIn, _smallA, _smallB, _prepared, _fg, _mask, _out, _lut;
+    private readonly GpuBuffer? _nv12Out;
     private readonly ID3D11Buffer _staging;
     private readonly uint[] _lutData = new uint[256];
     private ColorAdjustment? _lutFor;
@@ -75,6 +86,7 @@ public sealed class GpuCompositor : IGpuEffects
         _blurV = Compile("BlurV");
         _finish = Compile("Finish");
         _blend = Compile("Blend");
+        _nv12 = Compile("Nv12");
         _params = device.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<Params>(), BindFlags.ConstantBuffer, ResourceUsage.Default));
 
         int n = width * height;
@@ -86,6 +98,7 @@ public sealed class GpuCompositor : IGpuEffects
         _mask = new GpuBuffer(device, n / 4);
         _out = new GpuBuffer(device, n);
         _lut = new GpuBuffer(device, 256);
+        if (SupportsNv12) _nv12Out = new GpuBuffer(device, n * 3 / 8);
         _staging = device.CreateBuffer(new BufferDescription((uint)(n * 4), BindFlags.None, ResourceUsage.Staging, CpuAccessFlags.Read, ResourceOptionFlags.BufferStructured, 4));
     }
 
@@ -180,11 +193,11 @@ public sealed class GpuCompositor : IGpuEffects
     }
 
     /// <summary>Like <see cref="Compositor.Blend"/>, over the last prepared background.</summary>
-    public void Blend(Frame foreground, AlphaMask mask, Frame output, ChannelGains gains = default)
+    public void Blend(Frame foreground, AlphaMask mask, Frame? output, ChannelGains gains = default)
     {
         if (gains == default) gains = ChannelGains.One;
         Check(foreground);
-        Check(output);
+        if (output is not null) Check(output);
         if (mask.Width != _w || mask.Height != _h) throw new ArgumentException("Mask must match the frame size.", nameof(mask));
         if (!_haveBackground) throw new InvalidOperationException("Prepare a background first.");
         _fg.Upload(_ctx, foreground.Data);
@@ -197,8 +210,35 @@ public sealed class GpuCompositor : IGpuEffects
         _ctx.UpdateSubresource(in p, _params);
         _ctx.CSSetConstantBuffers(0, new[] { _params });
         Run(_blend, _w, _h, _out, _fg, _prepared, _mask);
+        _haveResult = true;
+        if (output is null) return;
         Download(_out, output.Data);
         output.TimestampMs = foreground.TimestampMs;
+    }
+
+    private bool _haveResult;
+
+    /// <summary>NV12 is made four pixels across at a time, so the width must be a multiple of 4.</summary>
+    public bool SupportsNv12 => _w % 4 == 0 && _h % 2 == 0;
+
+    public void ToNv12(byte[] nv12)
+    {
+        if (_nv12Out is null) throw new NotSupportedException($"NV12 needs a width that's a multiple of 4 (this is {_w}).");
+        if (!_haveResult) throw new InvalidOperationException("Blend first.");
+        int bytes = Nv12Converter.BufferSize(_w, _h);
+        if (nv12.Length < bytes) throw new ArgumentException("NV12 buffer too small.", nameof(nv12));
+        var p = new Params { W = (uint)_w, H = (uint)_h, SW = (uint)_sw, SH = (uint)_sh };
+        _ctx.UpdateSubresource(in p, _params);
+        _ctx.CSSetConstantBuffers(0, new[] { _params });
+        Run(_nv12, _w / 4, _h / 2, _nv12Out, _out);
+        Download(_nv12Out, nv12, bytes);
+    }
+
+    public void ReadResult(Frame output)
+    {
+        Check(output);
+        if (!_haveResult) throw new InvalidOperationException("Blend first.");
+        Download(_out, output.Data);
     }
 
     private void Check(Frame f)
@@ -228,20 +268,23 @@ public sealed class GpuCompositor : IGpuEffects
         _ctx.CSSetUnorderedAccessViews(0, new ID3D11UnorderedAccessView[1]);
     }
 
-    private void Download(GpuBuffer src, byte[] dst)
+    private void Download(GpuBuffer src, byte[] dst, int? bytes = null)
     {
-        _ctx.CopyResource(_staging, src.Buffer);
+        int n = bytes ?? _w * _h * 4;
+        // The staging buffer is frame-sized; copy just the part in use.
+        _ctx.CopySubresourceRegion(_staging, 0, 0, 0, 0, src.Buffer, 0, new Vortice.Mathematics.Box(0, 0, 0, n, 1, 1));
         var map = _ctx.Map(_staging, 0, MapMode.Read);
-        try { Marshal.Copy(map.DataPointer, dst, 0, Math.Min(dst.Length, _w * _h * 4)); }
+        try { Marshal.Copy(map.DataPointer, dst, 0, Math.Min(dst.Length, n)); }
         finally { _ctx.Unmap(_staging, 0); }
     }
 
     public void Dispose()
     {
         foreach (var b in new[] { _bgIn, _smallA, _smallB, _prepared, _fg, _mask, _out, _lut }) b.Dispose();
+        _nv12Out?.Dispose();
         _staging.Dispose();
         _params.Dispose();
-        foreach (var s in new[] { _down, _blurH, _blurV, _finish, _blend }) s.Dispose();
+        foreach (var s in new[] { _down, _blurH, _blurV, _finish, _blend, _nv12 }) s.Dispose();
         _ctx.ClearState();
         _ctx.Dispose();
         _device.Dispose();
@@ -371,6 +414,39 @@ public sealed class GpuCompositor : IGpuEffects
             uint3 f = Unpack(In0[i]), b = Unpack(In1[i]);
             if (DoGain != 0) f = min(255u, (uint3)(float3(f) * float3(GainB, GainG, GainR) + 0.5f));
             Out0[i] = Pack((f * a + b * (255 - a) + 127) / 255);
+        }
+
+        // Mirrors Nv12Converter. One thread per 4x2 block of pixels: two uints of Y
+        // (one per row) and one uint of interleaved UV (two 2x2 blocks).
+        int LumaOf(uint3 c) { return ((66 * (int)c.z + 129 * (int)c.y + 25 * (int)c.x + 128) >> 8) + 16; }
+        uint ClampU(int v) { return (uint)clamp(v, 0, 255); }
+
+        [numthreads(8, 8, 1)]
+        void Nv12(uint3 id : SV_DispatchThreadID)
+        {
+            uint qw = W / 4;
+            if (id.x >= qw || id.y >= H / 2) return;
+            uint x0 = id.x * 4, y0 = id.y * 2;
+            uint i0 = y0 * W + x0, i1 = i0 + W;
+            uint3 t[4], u[4];
+            [unroll] for (uint k = 0; k < 4; k++) { t[k] = Unpack(In0[i0 + k]); u[k] = Unpack(In0[i1 + k]); }
+            uint y0w = 0, y1w = 0, uv = 0;
+            [unroll] for (uint k = 0; k < 4; k++)
+            {
+                y0w |= (uint)LumaOf(t[k]) << (k * 8);
+                y1w |= (uint)LumaOf(u[k]) << (k * 8);
+            }
+            [unroll] for (uint j = 0; j < 2; j++)
+            {
+                uint3 s = t[2 * j] + t[2 * j + 1] + u[2 * j] + u[2 * j + 1];
+                int bb = (int)((s.x + 2) >> 2), gg = (int)((s.y + 2) >> 2), rr = (int)((s.z + 2) >> 2);
+                uint cb = ClampU(((-38 * rr - 74 * gg + 112 * bb + 128) >> 8) + 128);
+                uint cr = ClampU(((112 * rr - 94 * gg - 18 * bb + 128) >> 8) + 128);
+                uv |= (cb | (cr << 8)) << (j * 16);
+            }
+            Out0[i0 / 4] = y0w;
+            Out0[i1 / 4] = y1w;
+            Out0[(W * H + y0 / 2 * W + x0) / 4] = uv;
         }
         """;
 }

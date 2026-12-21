@@ -55,8 +55,17 @@ public sealed class SetupWizardForm : Form
         var header = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
         header.Controls.Add(_title);
         header.Controls.Add(_step);
+        // The meeting preview shrinks to fit smaller screens (the instructions keep their width).
+        var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+        int spare = work.Width - _page.Width - _mock.Margin.Horizontal - Padding.Horizontal - 40;
+        if (spare < _mock.Width)
+        {
+            _mock.Width = Math.Max(280, spare);
+            _mock.Height = _mock.Width * 420 / 520;
+        }
         var body = Ui.Row(_page, _mock);
-        var buttons = Ui.Row(_skip, new Label { Width = 640, Height = 1 }, _back, _next);
+        int bodyWidth = _page.Width + _mock.Margin.Horizontal + _mock.Width;
+        var buttons = Ui.Row(_skip, new Label { Width = Math.Max(40, bodyWidth - 360), Height = 1 }, _back, _next);
         var col = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
         col.Controls.AddRange(new Control[] { header, body, buttons });
         Controls.Add(col);

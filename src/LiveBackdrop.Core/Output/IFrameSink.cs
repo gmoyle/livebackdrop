@@ -9,3 +9,14 @@ public interface IFrameSink : IDisposable
     /// <summary>Called on the render thread. The frame is only valid during the call.</summary>
     void Write(Frame frame);
 }
+
+/// <summary>
+/// A sink that wants NV12 in the end. When the GPU already converted the
+/// frame, the pipeline hands over that instead and the BGRA frame may never
+/// have left the GPU.
+/// </summary>
+public interface INv12Sink : IFrameSink
+{
+    /// <summary>Called on the render thread; <paramref name="nv12"/> is only valid during the call.</summary>
+    void WriteNv12(ReadOnlySpan<byte> nv12, int width, int height);
+}

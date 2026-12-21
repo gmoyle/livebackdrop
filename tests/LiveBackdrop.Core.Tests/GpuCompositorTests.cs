@@ -98,4 +98,26 @@ public class GpuCompositorTests
         gpu.Blend(fg2, mask, gpuOut, g);
         Assert.True(MaxDiff(cpuOut, gpuOut) <= 1, $"Relit: GPU differs from CPU by {MaxDiff(cpuOut, gpuOut)}.");
     }
+
+    [Fact]
+    public void Converts_to_NV12_exactly_like_the_CPU()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var gpu = Gpu();
+        Assert.NotNull(gpu);
+        Assert.True(gpu!.SupportsNv12);
+        var mask = new AlphaMask(W, H);
+        for (int i = 0; i < mask.Data.Length; i++) mask.Data[i] = (byte)(i % 251);
+        gpu.PrepareBackground(Picture(5), 20, new ColorAdjustment(0, 0, 0, 0));
+        gpu.Blend(Picture(6), mask, null); // nothing comes back...
+
+        var bgra = new Frame(W, H);
+        gpu.ReadResult(bgra);              // ...until asked
+        var expected = new byte[Nv12Converter.BufferSize(W, H)];
+        Nv12Converter.Convert(bgra, expected);
+        var onGpu = new byte[expected.Length];
+        gpu.ToNv12(onGpu);
+        for (int i = 0; i < expected.Length; i++)
+            if (expected[i] != onGpu[i]) Assert.Fail($"NV12 differs at byte {i} ({(i < W * H ? "Y" : "UV")}): CPU {expected[i]}, GPU {onGpu[i]}.");
+    }
 }

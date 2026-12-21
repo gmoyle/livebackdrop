@@ -14,7 +14,7 @@ public static class Layout
         ControlType.Hyperlink, ControlType.Slider, ControlType.List, ControlType.RadioButton, ControlType.Spinner,
     };
 
-    private sealed record Item(Rectangle Box, string Label, int[] Path);
+    private sealed record Item(Rectangle Box, string Label);
 
     public static List<string> Problems(Window window, Rectangle screen)
     {
@@ -24,7 +24,7 @@ public static class Layout
             problems.Add($"the window ({win.Width}×{win.Height} at {win.X},{win.Y}) doesn't fit the screen ({screen.Width}×{screen.Height})");
 
         var leaves = new List<Item>();
-        Walk(window, Array.Empty<int>(), leaves, problems);
+        Walk(window, win, leaves, problems);
 
         for (int i = 0; i < leaves.Count; i++)
             for (int j = i + 1; j < leaves.Count; j++)
@@ -35,16 +35,16 @@ public static class Layout
         return problems;
     }
 
-    private static void Walk(AutomationElement parent, int[] path, List<Item> leaves, List<string> problems)
+    /// <param name="clip">What's visible of the parent: its box cut down by every container above it.</param>
+    private static void Walk(AutomationElement parent, Rectangle clip, List<Item> leaves, List<string> problems)
     {
         Rectangle own; AutomationElement[] children; bool scrolls = false;
         try { own = parent.BoundingRectangle; children = parent.FindAllChildren(); }
         catch { return; }
         try { scrolls = parent.Patterns.Scroll.IsSupported; } catch { }
 
-        for (int k = 0; k < children.Length; k++)
+        foreach (var c in children)
         {
-            var c = children[k];
             Rectangle box; ControlType type; string name; bool off;
             try { box = c.BoundingRectangle; type = c.ControlType; name = c.Name ?? ""; off = c.IsOffscreen; }
             catch { continue; }
@@ -56,9 +56,11 @@ public static class Layout
             if (!scrolls && !Inside(own, box))
                 problems.Add($"{label} is cut off ({Desc(box)} outside {Desc(own)})");
 
-            var p = path.Append(k).ToArray();
-            if (Leaves.Contains(type)) leaves.Add(new Item(box, label, p));
-            else Walk(c, p, leaves, problems); // don't look inside combo boxes, sliders and the like
+            // Only what's on screen can overlap: scrolled-away parts don't count.
+            var visible = Rectangle.Intersect(box, clip);
+            if (visible.Width <= 0 || visible.Height <= 0) continue;
+            if (Leaves.Contains(type)) leaves.Add(new Item(visible, label));
+            else Walk(c, visible, leaves, problems); // don't look inside combo boxes, sliders and the like
         }
     }
 

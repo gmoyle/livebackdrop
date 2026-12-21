@@ -42,7 +42,31 @@ public sealed class AppController : IDisposable
     public event Action? SettingsChanged;
     public event Action<bool>? VirtualCameraChanged;
     /// <summary>Raised on the render thread; see <see cref="BackdropPipeline.FrameReady"/>.</summary>
-    public event Action<Frame>? FrameReady;
+    /// <remarks>
+    /// The pipeline is only subscribed while someone here is, so with no window
+    /// showing a preview the finished picture can stay on the GPU.
+    /// </remarks>
+    public event Action<Frame>? FrameReady
+    {
+        add { lock (_frameGate) { _frameReady += value; AttachFrames(); } }
+        remove { lock (_frameGate) { _frameReady -= value; AttachFrames(); } }
+    }
+    private Action<Frame>? _frameReady;
+    private readonly object _frameGate = new();
+    private BackdropPipeline? _framesFrom;
+    private void ForwardFrame(Frame f) => _frameReady?.Invoke(f);
+
+    private void AttachFrames()
+    {
+        lock (_frameGate)
+        {
+            var want = _frameReady is null ? null : _pipeline;
+            if (ReferenceEquals(want, _framesFrom)) return;
+            if (_framesFrom is not null) _framesFrom.FrameReady -= ForwardFrame;
+            if (want is not null) want.FrameReady += ForwardFrame;
+            _framesFrom = want;
+        }
+    }
 
     private readonly SynchronizationContext _ui;
 
@@ -142,7 +166,7 @@ public sealed class AppController : IDisposable
             Policy(), Log);
         if (s.UseGpu) _pipeline.GpuEffectsFactory = () => GpuCompositor.TryCreate(s.OutputWidth & ~1, s.OutputHeight & ~1, Log);
         _pipeline.StatusChanged += st => _ui.Post(_ => { LastStatus = st; StatusChanged?.Invoke(st); ConsiderSuggestingCleanPlate(st); }, null);
-        _pipeline.FrameReady += f => FrameReady?.Invoke(f);
+        AttachFrames();
         _pipeline.Effects = EffectSettings.From(s);
         _pipeline.SetForeground(s.FindCamera(s.ForegroundCameraId));
         _pipeline.SetBackground(s.FindCamera(s.BackgroundCameraId));
@@ -161,6 +185,7 @@ public sealed class AppController : IDisposable
         if (wasVcam) StopVirtualCamera();
         _pipeline?.Dispose();
         _pipeline = null;
+        AttachFrames();
         if (wasVcam) StartVirtualCamera();
         UpdateRunning();
     }
@@ -654,6 +679,7 @@ public sealed class AppController : IDisposable
         StopVirtualCamera();
         _pipeline?.Dispose();
         _pipeline = null;
+        AttachFrames();
         _go2rtc?.Dispose();
         _saveTimer.Dispose();
         _usageTimer.Dispose();

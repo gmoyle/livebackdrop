@@ -108,6 +108,18 @@ jobs:
           $env:LIVEBACKDROP_UI_SHOTS = "$PWD\screenshots"
           dotnet test tests/LiveBackdrop.UiTests -c Release --no-build --logger "console;verbosity=normal"
 
+      # Also in the log, for reviewers who can read the log but not download artifacts.
+      - name: Screenshots (base64)
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem screenshots -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object {
+            "SHOT-BEGIN $($_.Name)"
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            for ($i = 0; $i -lt $b.Length; $i += 4000) { $b.Substring($i, [Math]::Min(4000, $b.Length - $i)) }
+            "SHOT-END"
+          }
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

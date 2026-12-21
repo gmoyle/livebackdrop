@@ -38,8 +38,8 @@ public sealed class MainForm : Form
     private readonly Button _renamePlate = new() { Text = "Rename…", AutoSize = true };
     private readonly Button _removePlate = new() { Text = "Remove", AutoSize = true };
     private readonly CheckBox _suggestPlates = new() { Text = "Suggest new pictures as the light changes", AutoSize = true };
-    private readonly Panel _plateBanner = new() { Dock = DockStyle.Top, Height = 40, Visible = false, BackColor = Color.FromArgb(222, 236, 255), Padding = new Padding(8) };
-    private readonly Label _plateBannerText = new() { AutoSize = true, Margin = new Padding(0, 6, 8, 0) };
+    private readonly Panel _plateBanner = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Visible = false, BackColor = Color.FromArgb(222, 236, 255), Padding = new Padding(8) };
+    private readonly Label _plateBannerText = new() { AutoSize = true, MaximumSize = new Size(560, 0), Margin = new Padding(0, 6, 8, 0) };
 
     private static readonly (CutoutMode Mode, string Text)[] CutoutModes =
     {
@@ -66,8 +66,8 @@ public sealed class MainForm : Form
     private readonly ToolStripStatusLabel _statusBg = new();
     private readonly ToolStripStatusLabel _statusCam = new();
     private readonly ToolStripStatusLabel _statusEngine = new() { Spring = true, TextAlign = ContentAlignment.MiddleRight };
-    private readonly Panel _modelBanner = new() { Dock = DockStyle.Top, Height = 40, Visible = false, BackColor = Color.FromArgb(255, 244, 206), Padding = new Padding(8) };
-    private readonly Label _modelText = new() { AutoSize = true, Text = "Background removal needs a one-time 15 MB AI model download (runs locally — no video leaves this PC).", Margin = new Padding(0, 6, 8, 0) };
+    private readonly Panel _modelBanner = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Visible = false, BackColor = Color.FromArgb(255, 244, 206), Padding = new Padding(8) };
+    private readonly Label _modelText = new() { AutoSize = true, MaximumSize = new Size(560, 0), Text = "Background removal needs a one-time 15 MB AI model download (runs locally — no video leaves this PC).", Margin = new Padding(0, 6, 8, 0) };
     private readonly Button _modelButton = new() { Text = "Download", AutoSize = true };
     private readonly OptionsPanel _options;
 
@@ -78,8 +78,10 @@ public sealed class MainForm : Form
         _app = app;
         Text = "LiveBackdrop";
         Icon = AppIcons.Idle;
-        MinimumSize = new Size(980, 640);
-        Size = new Size(1180, 720);
+        // Fit smaller screens (1024×768 laptops, 150% scaling) instead of hanging off the edge.
+        var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+        MinimumSize = new Size(Math.Min(980, work.Width), Math.Min(640, work.Height));
+        Size = new Size(Math.Min(1180, work.Width), Math.Min(720, work.Height));
         StartPosition = FormStartPosition.CenterScreen;
 
         // ---- Right-hand controls ---------------------------------------
@@ -236,7 +238,13 @@ public sealed class MainForm : Form
             Own(_app.AwaySettingsChanged);
         };
 
-        _app.FrameReady += _preview.Submit;
+        // Only while the window is showing: hidden in the tray, the picture can stay on the GPU.
+        VisibleChanged += (_, _) =>
+        {
+            if (Visible == _previewing) return;
+            _previewing = Visible;
+            if (Visible) _app.FrameReady += _preview.Submit; else _app.FrameReady -= _preview.Submit;
+        };
         _app.StatusChanged += ShowStatus;
         _app.SettingsChanged += OnExternalSettingsChange;
         _app.VirtualCameraChanged += _ => { UpdateStartButton(); OnCameraUsage(); };
@@ -246,6 +254,8 @@ public sealed class MainForm : Form
         UpdateAwayButton();
         OnCameraUsage();
     }
+
+    private bool _previewing;
 
     private void UpdateAwayButton()
     {

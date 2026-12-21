@@ -543,6 +543,10 @@ public sealed class BackdropPipeline : IDisposable
         var bgRaw = new Frame(_w, _h);
         var bgPrepared = new Frame(_w, _h);
         var output = new Frame(_w, _h);
+        // When only NV12 sinks are listening, the GPU converts the blend and the BGRA frame never comes back.
+        var nv12 = new byte[Nv12Converter.BufferSize(_w, _h)];
+        bool nv12Valid = false;   // nv12 holds the current picture
+        bool outputStale = false; // output (BGRA) is behind the GPU's last blend
         var fgFrame = new Frame(_w, _h);
         var fgMask = new AlphaMask(_w, _h);
         bool fgHasMask = false, haveFg = false;
@@ -685,21 +689,43 @@ public sealed class BackdropPipeline : IDisposable
                 else if (newFg && fgHasMask) gains = relighter.Update(fgFrame, fgMask, bgPrepared, fx.RelightStrength);
 
                 var away = _away;
-                if (away == AwayMode.Off && (newFg || bgChanged || !fgAlive || lastShownAway))
+                IFrameSink[] sinks;
+                lock (_sinks) sinks = _sinks.ToArray();
+                bool needBgra = away != AwayMode.Off || FrameReady is not null || sinks.Any(s => s is not INv12Sink);
+                if (away == AwayMode.Off && (newFg || bgChanged || !fgAlive || lastShownAway || (outputStale && gpu is null)))
                 {
+                    nv12Valid = false;
+                    outputStale = false;
                     if (!fgAlive) bgPrepared.CopyTo(output);
                     else if (fx.BackgroundRemoval && fgHasMask)
                     {
                         bool done = false;
                         if (gpu is not null)
                         {
-                            try { gpu.Blend(fgFrame, fgMask, output, gains); done = true; }
-                            catch (Exception ex) { DropGpu(ex); }
+                            try
+                            {
+                                if (!needBgra && gpu.SupportsNv12)
+                                {
+                                    gpu.Blend(fgFrame, fgMask, null, gains);
+                                    gpu.ToNv12(nv12);
+                                    nv12Valid = outputStale = true;
+                                }
+                                else gpu.Blend(fgFrame, fgMask, output, gains);
+                                done = true;
+                            }
+                            catch (Exception ex) { DropGpu(ex); nv12Valid = outputStale = false; }
                         }
                         if (!done) Compositor.Blend(fgFrame, bgPrepared, fgMask, output, gains);
                     }
                     else fgFrame.CopyTo(output);
                 }
+                // Something wants the BGRA frame after a GPU-only blend (the window opened, or "be right back").
+                if (needBgra && outputStale && gpu is not null)
+                {
+                    try { gpu.ReadResult(output); outputStale = false; }
+                    catch (Exception ex) { DropGpu(ex); }
+                }
+                if (away != AwayMode.Off) nv12Valid = false;
                 // Be right back.
                 if (away != lastAway)
                 {
@@ -715,16 +741,19 @@ public sealed class BackdropPipeline : IDisposable
                     if (card is not null) Compositor.Overlay(card, output);
                 }
                 lastShownAway = away != AwayMode.Off;
+                if (lastShownAway) outputStale = false; // the away picture was just drawn into output
                 output.TimestampMs = Environment.TickCount64;
 
-                IFrameSink[] sinks;
-                lock (_sinks) sinks = _sinks.ToArray();
                 foreach (var s in sinks)
                 {
-                    try { s.Write(output); }
+                    try
+                    {
+                        if (nv12Valid && s is INv12Sink n) n.WriteNv12(nv12, _w, _h);
+                        else if (!outputStale) s.Write(output);
+                    }
                     catch (Exception ex) { _log.Error($"Sink '{s.Name}' failed: {ex.Message}"); }
                 }
-                FrameReady?.Invoke(output);
+                if (!outputStale) FrameReady?.Invoke(output);
                 frames++;
             }
             catch (Exception ex)
