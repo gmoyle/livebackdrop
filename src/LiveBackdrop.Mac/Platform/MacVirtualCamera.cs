@@ -57,8 +57,21 @@ public sealed unsafe class MacVirtualCamera : IVirtualCamera
         WaitingForApproval = code == 1;
         if (code == 1) { tcs.TrySetResult(text); return; }
         // 0 done, 2 done after a restart (say so), -1 failed (say why).
-        tcs.TrySetResult(code == 0 ? null : text);
+        tcs.TrySetResult(code == 0 ? null : code == -1 ? Explain(text) : text);
         handle.Free();
+    }
+
+    /// <summary>macOS's reasons, in words a person can act on.</summary>
+    internal static string Explain(string reason)
+    {
+        if (reason.Contains("entitlement", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("signature", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("not signed", StringComparison.OrdinalIgnoreCase))
+            return "This copy of LiveBackdrop is a test build that isn't signed by its developer, so macOS won't add the camera from it. "
+                   + "Everything else works. Download a signed release (one whose name doesn't end in \"-unsigned\") to use LiveBackdrop Camera.";
+        if (reason.Contains("Applications", StringComparison.OrdinalIgnoreCase) || reason.Contains("location", StringComparison.OrdinalIgnoreCase))
+            return "macOS only adds cameras from apps in the Applications folder. Move LiveBackdrop there, open it again, and try once more.";
+        return "macOS didn't add the camera: " + reason;
     }
 }
 

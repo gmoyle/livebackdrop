@@ -57,4 +57,12 @@ public sealed class NativeTests
         Assert.Equal(0, MacNative.lb_hotkey_register(99, 0x6F, 0x1000 | 0x0800 | 0x0200));
         MacNative.lb_hotkey_unregister(99);
     }
+
+    [Fact]
+    public void Explains_why_the_camera_wasnt_added()
+    {
+        Assert.Contains("isn't signed", MacVirtualCamera.Explain("Missing entitlement com.apple.developer.system-extension.install"));
+        Assert.Contains("Applications folder", MacVirtualCamera.Explain("App containing System Extension to be activated must be in /Applications folder"));
+        Assert.StartsWith("macOS didn't add the camera: ", MacVirtualCamera.Explain("Something else"));
+    }
 }
