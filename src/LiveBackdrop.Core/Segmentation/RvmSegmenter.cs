@@ -15,17 +15,18 @@ namespace LiveBackdrop.Core.Segmentation;
 /// compared with per-frame segmenters. Inputs: <c>src</c> [1,3,H,W] RGB 0..1,
 /// <c>r1i..r4i</c>, <c>downsample_ratio</c> [1]. Output used: <c>pha</c> [1,1,H,W].
 /// </remarks>
-public sealed class RvmSegmenter : ISegmenter
+public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
 {
     private readonly InferenceSession _session;
-    private readonly int _width, _height;
-    private readonly DenseTensor<float> _src;
-    private readonly DenseTensor<float> _ratio;
+    private readonly int _baseWidth, _baseHeight;
+    private int _width, _height;
+    private DenseTensor<float> _src;
+    private DenseTensor<float> _ratio;
     private DenseTensor<float>[] _state;
-    private readonly AlphaMask _small;
+    private AlphaMask _small;
+    private double _scale = 1;
+    private readonly string _provider;
     private readonly object _gate = new();
-
-    public string Description { get; }
 
     /// <param name="modelPath">Path to rvm_mobilenetv3_fp32.onnx.</param>
     /// <param name="inputWidth">Width the network runs at; height keeps the frame's aspect ratio.</param>
@@ -33,20 +34,49 @@ public sealed class RvmSegmenter : ISegmenter
     public RvmSegmenter(string modelPath, int inputWidth, double aspect, bool useGpu, ILogger? log = null)
     {
         log ??= NullLogger.Instance;
-        _width = Even(Math.Max(64, inputWidth));
-        _height = Even(Math.Max(64, (int)Math.Round(_width / aspect)));
+        _baseWidth = Even(Math.Max(64, inputWidth));
+        _baseHeight = Even(Math.Max(64, (int)Math.Round(_baseWidth / aspect)));
 
         var (session, provider) = CreateSession(modelPath, useGpu, log);
         _session = session;
-        Description = $"Robust Video Matting ({provider}, {_width}x{_height})";
+        _provider = provider;
+        Allocate(1, out _src, out _ratio, out _small);
+        _state = InitialState();
+        log.Info($"Segmenter: {Description}, downsample_ratio={_ratio.Buffer.Span[0]:0.###}");
+    }
 
-        _src = new DenseTensor<float>(new[] { 1, 3, _height, _width });
+    public string Description => $"Robust Video Matting ({_provider}, {_width}x{_height})";
+
+    /// <summary>
+    /// Runs the network at a fraction of the configured size, e.g. on a crop
+    /// around the person (<see cref="FocusedSegmenter"/>). Resets the recurrent state.
+    /// </summary>
+    public double InputScale
+    {
+        get => _scale;
+        set
+        {
+            value = Math.Clamp(value, 0.25, 1.0);
+            lock (_gate)
+            {
+                if (Math.Abs(value - _scale) < 1e-6) return;
+                Allocate(value, out _src, out _ratio, out _small);
+                _state = InitialState();
+            }
+        }
+    }
+
+    private void Allocate(double scale, out DenseTensor<float> src, out DenseTensor<float> ratioTensor, out AlphaMask small)
+    {
+        _scale = scale;
+        // Smaller sizes stay multiples of 16, which the network's down/upsampling needs.
+        _width = scale >= 1 ? _baseWidth : Math.Max(64, (int)Math.Round(_baseWidth * scale / 16) * 16);
+        _height = scale >= 1 ? _baseHeight : Math.Max(64, (int)Math.Round(_baseHeight * scale / 16) * 16);
+        src = new DenseTensor<float>(new[] { 1, 3, _height, _width });
         // RVM's guidance: pick a ratio so the internal resolution is ~256-512 px.
         float ratio = (float)Math.Clamp(512.0 / Math.Max(_width, _height), 0.1, 1.0);
-        _ratio = new DenseTensor<float>(new[] { ratio }, new[] { 1 });
-        _state = InitialState();
-        _small = new AlphaMask(_width, _height);
-        log.Info($"Segmenter: {Description}, downsample_ratio={ratio:0.###}");
+        ratioTensor = new DenseTensor<float>(new[] { ratio }, new[] { 1 });
+        small = new AlphaMask(_width, _height);
     }
 
     private static (InferenceSession, string) CreateSession(string modelPath, bool useGpu, ILogger log)
@@ -125,8 +155,8 @@ public sealed class RvmSegmenter : ISegmenter
                 map["r3o"].AsTensor<float>().ToDenseTensor(),
                 map["r4o"].AsTensor<float>().ToDenseTensor(),
             };
+            AlphaMask.Resize(_small, mask);
         }
-        AlphaMask.Resize(_small, mask);
     }
 
     // Bilinear-ish resample of the BGRA frame into planar RGB floats.

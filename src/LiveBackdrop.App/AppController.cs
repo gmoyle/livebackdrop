@@ -131,8 +131,12 @@ public sealed class AppController : IDisposable
         var s = Settings;
         double aspect = s.OutputWidth / (double)s.OutputHeight;
         _pipeline = new BackdropPipeline(s.OutputWidth, s.OutputHeight, s.OutputFps, CreateSourceFactory(),
-            () => new RvmSegmenter(ModelStore.Find(s.ModelPath) ?? throw new FileNotFoundException("The background-removal model hasn't been downloaded yet."),
-                s.SegmentationWidth, aspect, s.UseGpu, Log),
+            () =>
+            {
+                ISegmenter rvm = new RvmSegmenter(ModelStore.Find(s.ModelPath) ?? throw new FileNotFoundException("The background-removal model hasn't been downloaded yet."),
+                    s.SegmentationWidth, aspect, s.UseGpu, Log);
+                return s.FocusOnPerson ? new FocusedSegmenter(rvm) : rvm;
+            },
             Policy(), Log);
         _pipeline.StatusChanged += st => _ui.Post(_ => { LastStatus = st; StatusChanged?.Invoke(st); ConsiderSuggestingCleanPlate(st); }, null);
         _pipeline.FrameReady += f => FrameReady?.Invoke(f);

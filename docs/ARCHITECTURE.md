@@ -73,6 +73,21 @@ Because the mask always belongs to the frame it is applied to, a slow model
 lowers how often *you* update, never the output frame rate, and never leaves
 ghost edges. The live background keeps moving at full rate either way.
 
+**Focusing the AI** (`FocusedSegmenter`, on by default). `FocusTracker`
+finds the box around the person in the last mask, adds room to move (a
+quarter of their width each side, a little headroom, down to the bottom of
+the frame), and keeps the frame's aspect ratio. Only that crop goes to the
+network, which runs at a proportionally smaller size (`IScalableSegmenter`,
+in 1/8 steps and multiples of 16 so DirectML can cache the shapes). The
+detail on you stays the same and the work drops with the area. The box
+changes only when needed, because each change resets RVM's recurrent state.
+It goes back to the whole frame when:
+* you reach the edge of the box;
+* something changes outside it on a coarse 48×27 brightness grid (someone
+  walking in). Cells that keep changing, like a TV or leaves, are ignored;
+* nobody is found.
+After a change it waits 15 runs before zooming in again.
+
 Camera switches and effect changes are safe from any thread and take effect on
 the next frame. A segmenter that fails to load degrades to pass-through
 instead of stopping the pipeline.

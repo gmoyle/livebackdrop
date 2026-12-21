@@ -66,6 +66,8 @@ public sealed class AppSettings
     public bool UseGpu { get; set; } = true;
     /// <summary>Width the person-segmentation model runs at (height follows aspect).</summary>
     public int SegmentationWidth { get; set; } = 512;
+    /// <summary>Run the AI only on the area around you (faster; same detail on you).</summary>
+    public bool FocusOnPerson { get; set; } = true;
 
     // ---- App behaviour (used by the Windows host) ------------------------
     public bool StartVirtualCameraOnLaunch { get; set; } = true;
