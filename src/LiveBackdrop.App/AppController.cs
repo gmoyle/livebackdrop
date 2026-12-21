@@ -147,6 +147,8 @@ public sealed class AppController : IDisposable
         _pipeline.SetForeground(s.FindCamera(s.ForegroundCameraId));
         _pipeline.SetBackground(s.FindCamera(s.BackgroundCameraId));
         LoadCleanPlates();
+        _pipeline.SetDaylightLoop(DaylightFor(s.BackgroundCameraId));
+        _pipeline.LiveBackgroundFrame += OnLiveBackgroundFrame;
         if (_vcam is not null) _pipeline.AddSink(_vcam);
         _ = LoadFallbackAsync();
     }
@@ -184,9 +186,72 @@ public sealed class AppController : IDisposable
     {
         Settings.BackgroundCameraId = cameraId;
         _pipeline?.SetBackground(Settings.FindCamera(cameraId));
+        _pipeline?.SetDaylightLoop(DaylightFor(cameraId));
         Log.Info($"Background switched to {Settings.FindCamera(cameraId)?.Name ?? "fallback image"}");
         Changed();
     }
+
+    // ---- Always daylight -------------------------------------------------
+
+    private static readonly string DaylightDir = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiveBackdrop", "daylight");
+    private volatile DaylightRecorder? _recorder;
+    private string? _recordingFor;
+    private DateTime _lastRecordAttempt = DateTime.MinValue;
+
+    private static string DaylightPath(string cameraId) => Path.Combine(DaylightDir, cameraId + ".mp4");
+
+    private static string? DaylightFor(string? cameraId) =>
+        cameraId is not null && File.Exists(DaylightPath(cameraId)) ? DaylightPath(cameraId) : null;
+
+    /// <summary>When the daytime recording of the current background was made, if there is one.</summary>
+    public DateTime? DaylightRecordedAt =>
+        DaylightFor(Settings.BackgroundCameraId) is { } p ? File.GetLastWriteTime(p) : null;
+
+    /// <summary>Forget the recording of the current background (a new one is made around midday).</summary>
+    public void DeleteDaylightRecording()
+    {
+        if (Settings.BackgroundCameraId is not { } id) return;
+        _pipeline?.SetDaylightLoop(null);
+        try { File.Delete(DaylightPath(id)); } catch (Exception ex) { Log.Warn("Couldn't delete the daylight recording: " + ex.Message); }
+    }
+
+    /// <summary>Render thread: records a clip around midday once a week, in good daylight.</summary>
+    private void OnLiveBackgroundFrame(Frame frame, NightDetector night)
+    {
+        var rec = _recorder;
+        string? cam = Settings.BackgroundCameraId;
+        if (rec is not null)
+        {
+            if (cam != _recordingFor || night.IsNight) { rec.Cancel(); _recorder = null; }
+            else rec.Offer(frame, Environment.TickCount64);
+            return;
+        }
+        if (!Settings.AlwaysDaylight || cam is null || FfmpegPath is null) return;
+        var now = DateTime.Now;
+        if (now.Hour < 10 || now.Hour >= 16 || !night.LooksLikeGoodDaylight || night.IsNight) return;
+        if (now - _lastRecordAttempt < TimeSpan.FromHours(1)) return;
+        var path = DaylightPath(cam);
+        if (File.Exists(path) && now - File.GetLastWriteTime(path) < TimeSpan.FromDays(7)) return;
+        _lastRecordAttempt = now;
+        _recordingFor = cam;
+        Log.Info("Recording the background in daylight for night-time");
+        var r = new DaylightRecorder(FfmpegPath, path, frame.Width, frame.Height, Log);
+        r.Finished += (done, ok) =>
+        {
+            _ui.Post(_ =>
+            {
+                if (ReferenceEquals(_recorder, done)) _recorder = null;
+                done.Dispose();
+                if (ok && Settings.BackgroundCameraId == _recordingFor) _pipeline?.SetDaylightLoop(done.OutputPath);
+                DaylightChanged?.Invoke();
+            }, null);
+        };
+        _recorder = r;
+        r.Offer(frame, Environment.TickCount64);
+    }
+
+    public event Action? DaylightChanged;
 
     public void SetAutomaticRecovery(bool on)
     {
@@ -551,6 +616,7 @@ public sealed class AppController : IDisposable
     {
         _saveTimer.Stop();
         SaveNow();
+        _recorder?.Cancel();
         StopVirtualCamera();
         _pipeline?.Dispose();
         _pipeline = null;

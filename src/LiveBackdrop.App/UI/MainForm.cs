@@ -21,6 +21,9 @@ public sealed class MainForm : Form
     private readonly LabeledSlider _blur = new("Background blur", 0, 100, "%");
     private readonly CheckBox _removal = new() { Text = "Background removal", AutoSize = true };
     private readonly CheckBox _recovery = new() { Text = "Automatic stream recovery", AutoSize = true };
+    private readonly CheckBox _alwaysDay = new() { Text = "Always daylight", AutoSize = true };
+    private readonly Label _dayStatus = Ui.Hint("");
+    private readonly LinkLabel _dayForget = new() { Text = "Record a new one", AutoSize = true, Visible = false };
     private readonly CheckBox _mirror = new() { Text = "Mirror my camera", AutoSize = true };
     private readonly LabeledSlider _smoothing = new("Edge smoothing", 0, 95);
     private readonly LabeledSlider _feather = new("Edge softness", 0, 10);
@@ -110,6 +113,10 @@ public sealed class MainForm : Form
         main.Controls.Add(_suggestPlates);
         main.Controls.Add(_mirror);
         main.Controls.Add(_recovery);
+        main.Controls.Add(_alwaysDay);
+        main.Controls.Add(Ui.Hint("When the background camera switches to night vision, show a daytime recording of it instead. LiveBackdrop records one by itself around midday."));
+        main.Controls.Add(_dayStatus);
+        main.Controls.Add(_dayForget);
 
         main.Controls.Add(Ui.Caption("Fallback background"));
         main.Controls.Add(Ui.Hint("Shown if the live background stream drops, until it reconnects."));
@@ -192,6 +199,9 @@ public sealed class MainForm : Form
         _plateTolerance.ValueChanged += (_, _) => Effects(s => s.CleanPlateTolerance = _plateTolerance.Value);
         foreach (var sl in new[] { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth })
             sl.ValueChanged += (_, _) => Effects(s => s.BackgroundColor = new ColorAdjustment(_bgBrightness.Value, _bgContrast.Value, _bgSaturation.Value, _bgWarmth.Value));
+        _alwaysDay.CheckedChanged += (_, _) => { Effects(s => s.AlwaysDaylight = _alwaysDay.Checked); UpdateDaylight(); };
+        _dayForget.LinkClicked += (_, _) => { _app.DeleteDaylightRecording(); UpdateDaylight(); };
+        _app.DaylightChanged += UpdateDaylight;
         _relight.ValueChanged += (_, _) => Effects(s => s.RelightStrength = _relight.Value);
         _parallax.ValueChanged += (_, _) => Effects(s => s.ParallaxStrength = _parallax.Value);
         foreach (var sl in new[] { _fgBrightness, _fgSaturation })
@@ -207,6 +217,16 @@ public sealed class MainForm : Form
         LoadFromSettings();
         UpdateStartButton();
         OnCameraUsage();
+    }
+
+    private void UpdateDaylight()
+    {
+        var at = _app.DaylightRecordedAt;
+        _dayStatus.Visible = _alwaysDay.Checked;
+        _dayStatus.Text = _app.Settings.BackgroundCameraId is null ? "Choose a live background first."
+            : at is { } t ? $"Daytime recording from {t:ddd d MMM, HH:mm}. It's refreshed weekly."
+            : "No daytime recording yet: it's made automatically between 10:00 and 16:00 while LiveBackdrop is running.";
+        _dayForget.Visible = _alwaysDay.Checked && at is not null;
     }
 
     private void OnCameraUsage()
@@ -266,6 +286,7 @@ public sealed class MainForm : Form
             _app.CleanPlateSuggested -= ShowPlateSuggestion;
             _app.VirtualCameraUsageChanged -= OnCameraUsage;
             _app.StandbyChanged -= OnCameraUsage;
+            _app.DaylightChanged -= UpdateDaylight;
         }
         base.Dispose(disposing);
     }
@@ -290,6 +311,8 @@ public sealed class MainForm : Form
             _removal.Checked = s.BackgroundRemoval;
             _mirror.Checked = s.MirrorForeground;
             _recovery.Checked = s.AutomaticRecovery;
+            _alwaysDay.Checked = s.AlwaysDaylight;
+            UpdateDaylight();
             _blur.Value = s.BackgroundBlurPercent;
             _smoothing.Value = s.MaskSmoothing;
             _feather.Value = s.MaskFeather;
@@ -540,6 +563,7 @@ public sealed class MainForm : Form
         _statusFg.Text = $"Camera: {Describe(st.Foreground, st.ForegroundError)}";
         _statusBg.Text = st.BackgroundMode switch
         {
+            BackgroundMode.Live when st.ShowingDaylight => "Background: daytime recording (it's night outside)",
             BackgroundMode.Live => "Background: live",
             BackgroundMode.Fallback => $"Background: fallback ({Describe(st.Background ?? SourceState.Idle, st.BackgroundError)})",
             _ => "Background: fallback image",

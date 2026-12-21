@@ -27,6 +27,41 @@ public class IntegrationTests
     }
 
     [Fact]
+    public async Task Records_a_daylight_clip_that_plays_back_as_a_looping_file()
+    {
+        if (Ffmpeg is null) return;
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(dir.FullName, "cam.mp4");
+            using var rec = new DaylightRecorder(Ffmpeg, path, 320, 180, fps: 15, seconds: 6);
+            var done = new TaskCompletionSource<bool>();
+            rec.Finished += (_, ok) => done.TrySetResult(ok);
+            var frame = new Frame(320, 180);
+            frame.Fill(60, 150, 90); // a green garden
+            for (long t = 0; t < 8000 && !rec.IsFinished; t += 33)
+            {
+                rec.Offer(frame, t);
+                await Task.Delay(2);
+            }
+            Assert.True(await done.Task.WaitAsync(TimeSpan.FromSeconds(60)));
+            Assert.True(File.Exists(path));
+            Assert.False(File.Exists(path + ".part.mp4"));
+
+            // Played the way the pipeline does: a looping file source.
+            var cam = new CameraDefinition { Name = "day", Kind = CameraKind.File, Address = path };
+            var args = FfmpegArguments.ForStream(cam, path, new DecodeTarget(320, 180, 15));
+            using var src = new FfmpegFrameSource(Ffmpeg, args, 320, 180, "daylight");
+            Frame? last = null;
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try { await src.RunAsync(f => last = f.Clone(), cts.Token); } catch (OperationCanceledException) { }
+            Assert.NotNull(last);
+            Assert.InRange((int)last!.Data[(90 * 320 + 160) * 4 + 1], 135, 165); // still green after H.264
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public async Task Ffmpeg_source_reports_a_useful_error_for_a_bad_input()
     {
         if (Ffmpeg is null) return;

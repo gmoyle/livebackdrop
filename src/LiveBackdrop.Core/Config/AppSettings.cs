@@ -50,6 +50,8 @@ public sealed class AppSettings
     public int RelightStrength { get; set; } = 50;
     /// <summary>0..100: how much the background shifts against your head movements, like a window.</summary>
     public int ParallaxStrength { get; set; } = 30;
+    /// <summary>At night, show a daytime recording of the background camera (recorded automatically around midday).</summary>
+    public bool AlwaysDaylight { get; set; } = true;
     /// <summary>Offer to capture another empty-room picture when the room looks different at a new time of day.</summary>
     public bool SuggestCleanPlates { get; set; } = true;
     /// <summary>"Not now" on a suggestion: no more until this local time.</summary>

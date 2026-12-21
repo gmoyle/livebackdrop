@@ -119,6 +119,38 @@ public sealed class BackdropPipeline : IDisposable
         PublishStatus();
     }
 
+    private ResilientFrameSource? _daylight;
+    private string? _daylightPath;
+    private readonly NightDetector _night = new();
+    internal NightDetector Night => _night;
+    internal int NightCheckIntervalMs { get; set; } = 1000;
+    private volatile bool _showingDaylight;
+
+    /// <summary>Raised on the render thread for each new live background frame (copy it if you keep it).</summary>
+    public event Action<Frame, NightDetector>? LiveBackgroundFrame;
+
+    /// <summary>True while a daytime recording is shown because the live background is at night.</summary>
+    public bool ShowingDaylight => _showingDaylight;
+
+    /// <summary>
+    /// A recording of the background camera in daylight, looped instead of the
+    /// live picture while it shows night (see <see cref="NightDetector"/>). Null = none.
+    /// </summary>
+    public void SetDaylightLoop(string? videoPath)
+    {
+        ResilientFrameSource? old;
+        lock (_gate)
+        {
+            if (_daylightPath == videoPath) return;
+            old = _daylight;
+            _daylightPath = videoPath;
+            _daylight = videoPath is null ? null
+                : CreateSource("Daylight", new CameraDefinition { Id = "daylight", Name = "Daylight recording", Kind = CameraKind.File, Address = videoPath });
+            if (_running) _daylight?.Start();
+        }
+        Retire(old);
+    }
+
     /// <summary>Switch the live background. Null = use the fallback image only.</summary>
     public void SetBackground(CameraDefinition? camera, bool force = false)
     {
@@ -130,6 +162,7 @@ public sealed class BackdropPipeline : IDisposable
             BackgroundCamera = camera?.Clone();
             _bg = camera is null ? null : CreateSource("Background", camera);
             if (_running) _bg?.Start();
+            _night.Reset();
         }
         Retire(old);
         PublishStatus();
@@ -210,6 +243,7 @@ public sealed class BackdropPipeline : IDisposable
         {
             _fg?.Start();
             _bg?.Start();
+            _daylight?.Start();
         }
         _thread = new Thread(RenderLoop) { IsBackground = true, Name = "LiveBackdrop render", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
@@ -237,14 +271,16 @@ public sealed class BackdropPipeline : IDisposable
         _segThread?.Join(TimeSpan.FromSeconds(10)); // may be mid-inference
         _thread = _segThread = null;
         lock (_slotGate) _published = null;
-        ResilientFrameSource? fg, bg;
+        ResilientFrameSource? fg, bg, old = null;
         lock (_gate)
         {
             fg = _fg; bg = _bg;
             // Keep the definitions, drop the running sources; Start() recreates them.
             _fg = ForegroundCamera is null ? null : CreateSource("Foreground", ForegroundCamera);
             _bg = BackgroundCamera is null ? null : CreateSource("Background", BackgroundCamera);
+            if (_daylight is not null) { old = _daylight; _daylight = CreateSource("Daylight", new CameraDefinition { Id = "daylight", Name = "Daylight recording", Kind = CameraKind.File, Address = _daylightPath! }); }
         }
+        old?.Dispose();
         fg?.Dispose();
         bg?.Dispose();
         if (keepModel) _segmenter?.Reset();
@@ -270,7 +306,8 @@ public sealed class BackdropPipeline : IDisposable
                 bg?.State, bg?.LastError,
                 _bgMode, _outFps, _segFps, _segmenterDescription, _plateState, _method, _activePlate,
                 double.IsNaN(Volatile.Read(ref _roomMismatch)) ? null : Volatile.Read(ref _roomMismatch),
-                _effectsDevice);
+                _effectsDevice,
+                _showingDaylight);
         }
     }
 
@@ -510,8 +547,10 @@ public sealed class BackdropPipeline : IDisposable
             PublishStatus();
         }
 
-        long bgSeq = 0;
-        ResilientFrameSource? lastFg = null, lastBg = null;
+        long bgSeq = 0, daySeq = 0, lastNightCheck = 0;
+        var dayRaw = new Frame(_w, _h);
+        bool haveDay = false;
+        ResilientFrameSource? lastFg = null, lastBg = null, lastDay = null;
         bool haveBgRaw = false;
         // Prepared-background cache key: only re-blur when the input or settings change.
         (long seq, BackgroundMode mode, int fallbackVer, int blur, ColorAdjustment color, (float, float, float, float) crop)? bgKey = null;
@@ -546,9 +585,35 @@ public sealed class BackdropPipeline : IDisposable
 
                 // ---- Background -----------------------------------------
                 BackgroundMode mode;
-                if (bg is not null && bg.TryCopyLatest(bgRaw, ref bgSeq)) haveBgRaw = true;
+                bool newBgFrame = false;
+                if (bg is not null && bg.TryCopyLatest(bgRaw, ref bgSeq)) { haveBgRaw = true; newBgFrame = true; }
                 if (bg is not null && haveBgRaw && bg.HasFreshFrame) mode = BackgroundMode.Live;
                 else mode = bg is null ? BackgroundMode.Static : BackgroundMode.Fallback;
+
+                // Always daylight: watch the live picture for night, and swap in the recording.
+                if (mode == BackgroundMode.Live && newBgFrame)
+                {
+                    long nowMs = Environment.TickCount64;
+                    if (nowMs - lastNightCheck >= NightCheckIntervalMs)
+                    {
+                        lastNightCheck = nowMs;
+                        if (_night.Observe(bgRaw)) _log.Info(_night.IsNight ? "Background camera shows night" : "Background camera shows day");
+                    }
+                    try { LiveBackgroundFrame?.Invoke(bgRaw, _night); }
+                    catch (Exception ex) { _log.Error("Background frame handler failed: " + ex.Message); }
+                }
+                ResilientFrameSource? day;
+                lock (_gate) day = _daylight;
+                if (!ReferenceEquals(day, lastDay)) { lastDay = day; daySeq = 0; haveDay = false; }
+                bool useDay = mode == BackgroundMode.Live && fx.AlwaysDaylight && _night.IsNight && day is not null;
+                if (useDay && day!.TryCopyLatest(dayRaw, ref daySeq)) haveDay = true;
+                useDay = useDay && haveDay && day!.HasFreshFrame;
+                if (useDay != _showingDaylight)
+                {
+                    _showingDaylight = useDay;
+                    _log.Info(useDay ? "Showing the daylight recording" : "Showing the live background");
+                    PublishStatus();
+                }
 
                 if (mode != _bgMode)
                 {
@@ -561,11 +626,11 @@ public sealed class BackdropPipeline : IDisposable
                 if (fx.ParallaxStrength > 0 && fx.BackgroundRemoval && fgHasMask && haveFg) parallax.Update(fgMask, fx.ParallaxStrength);
                 else if (parallax.Crop != (0f, 0f, 1f, 1f)) parallax.Reset();
 
-                var key = (mode == BackgroundMode.Live ? bgSeq : -1, mode, fallbackVer, fx.BlurPercent, fx.Bg, parallax.Crop);
+                var key = (useDay ? -2 - daySeq : mode == BackgroundMode.Live ? bgSeq : -1, mode, fallbackVer, fx.BlurPercent, fx.Bg, parallax.Crop);
                 bool bgChanged = bgKey != key;
                 if (bgChanged)
                 {
-                    var bgSource = mode == BackgroundMode.Live ? bgRaw : fallback ?? defaultBackdrop;
+                    var bgSource = useDay ? dayRaw : mode == BackgroundMode.Live ? bgRaw : fallback ?? defaultBackdrop;
                     Parallax.Render(bgSource, parallax.Crop, bgPrepared);
                     bool done = false;
                     if (gpu is not null)
@@ -679,7 +744,7 @@ public sealed class BackdropPipeline : IDisposable
         Stop();
         lock (_gate)
         {
-            _fg?.Dispose(); _bg?.Dispose();
+            _fg?.Dispose(); _bg?.Dispose(); _daylight?.Dispose();
             _fg = _bg = null;
         }
         IFrameSink[] sinks;

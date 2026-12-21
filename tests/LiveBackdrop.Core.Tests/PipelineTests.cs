@@ -19,6 +19,7 @@ public class PipelineTests
         {
             "fg" => new FakeSource(int.MaxValue, false, value: 250, width: target.Width, height: target.Height),
             "bg" => new FakeSource(int.MaxValue, false, value: 40, width: target.Width, height: target.Height),
+            var a when a.EndsWith(".mp4") => new FakeSource(int.MaxValue, false, value: 120, width: target.Width, height: target.Height),
             _ => new FakeSource(0, fail: true, width: target.Width, height: target.Height),
         };
     }
@@ -120,6 +121,26 @@ public class PipelineTests
         await WaitUntil(() => p.Status.Foreground == SourceState.Live && sink.Count > 10);
         await Task.Delay(100);
         Assert.Equal(250, G(sink.Last!, W - 3, H / 2));
+    }
+
+    [Fact]
+    public async Task Shows_the_daylight_recording_while_the_background_is_at_night()
+    {
+        using var p = Create(out var sink);
+        p.NightCheckIntervalMs = 10;
+        p.Night.Hold = 3;
+        p.Effects = p.Effects with { BackgroundRemoval = false, AlwaysDaylight = true };
+        p.SetBackground(Cam("bg")); // a colourless (night-vision-like) picture
+        p.SetDaylightLoop("day.mp4");
+        p.Start();
+        // No foreground camera: the output is the background.
+        await WaitUntil(() => p.ShowingDaylight);
+        await WaitUntil(() => sink.Last is { } f && G(f, 5, 5) == 120);
+
+        // Switched off: back to the live picture.
+        p.Effects = p.Effects with { AlwaysDaylight = false };
+        await WaitUntil(() => !p.ShowingDaylight);
+        await WaitUntil(() => sink.Last is { } f && G(f, 5, 5) == 40);
     }
 
     [Fact]

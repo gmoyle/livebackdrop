@@ -98,6 +98,21 @@ by up to 12% to leave room, so no edge ever shows. The crop is part of the
 background cache key and changes only beyond 1/2000 of the frame, so a still
 head doesn't cause a re-blur.
 
+**Always daylight** (on by default). About once a second, `NightDetector`
+samples the live background's brightness and colourfulness (max − min
+channel). It counts as night when the picture is colourless (chroma < 5,
+infrared night vision) or very dark (luma < 22), for 20 samples in a row,
+and as day again after 20 day samples. While the background is live in good
+daylight (luma > 70, chroma > 12), between 10:00 and 16:00, `AppController`
+records a clip with `DaylightRecorder`: 40 s at 15 fps, piped as raw BGRA
+into ffmpeg and encoded as H.264 to
+`%LocalAppData%\LiveBackdrop\daylight\<camera>.mp4`. It does this when there's
+no recording or it's over a week old, at most one attempt an hour. The file
+appears only when complete. At night the pipeline plays the recording
+through a looping file source in place of the live picture. The live camera
+keeps running underneath, so day is noticed and the switch back is
+automatic.
+
 Because the mask always belongs to the frame it is applied to, a slow model
 lowers how often *you* update, never the output frame rate, and never leaves
 ghost edges. The live background keeps moving at full rate either way.

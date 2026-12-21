@@ -74,3 +74,37 @@ public class RelighterTests
         Assert.Equal(50, outp.Data[outside + 2]);
     }
 }
+
+public class NightDetectorTests
+{
+    private static Frame Fill(byte b, byte g, byte r) { var f = new Frame(160, 90); f.Fill(b, g, r); return f; }
+
+    [Fact]
+    public void Night_vision_turns_night_on_after_a_while_and_daylight_turns_it_off()
+    {
+        var d = new NightDetector { Hold = 5 };
+        var ir = Fill(150, 150, 150); // bright but colourless: infrared
+        for (int i = 0; i < 4; i++) d.Observe(ir);
+        Assert.False(d.IsNight); // not on a single moment
+        d.Observe(ir);
+        Assert.True(d.IsNight);
+
+        var garden = Fill(60, 150, 90);
+        d.Observe(garden);
+        Assert.True(d.IsNight); // hysteresis
+        for (int i = 0; i < 5; i++) d.Observe(garden);
+        Assert.False(d.IsNight);
+        Assert.True(d.LooksLikeGoodDaylight);
+    }
+
+    [Fact]
+    public void A_very_dark_picture_counts_as_night_and_dull_light_is_not_worth_recording()
+    {
+        var d = new NightDetector { Hold = 1 };
+        d.Observe(Fill(5, 10, 12));
+        Assert.True(d.IsNight);
+        d.Observe(Fill(50, 60, 55));
+        Assert.False(d.IsNight);
+        Assert.False(d.LooksLikeGoodDaylight);
+    }
+}

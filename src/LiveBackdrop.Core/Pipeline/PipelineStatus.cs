@@ -36,4 +36,5 @@ public sealed record PipelineStatus(
     CutoutMethod Method = CutoutMethod.None,
     string? ActivePlate = null,
     double? RoomMismatch = null,
-    string? EffectsDevice = null);
+    string? EffectsDevice = null,
+    bool ShowingDaylight = false);
