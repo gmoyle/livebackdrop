@@ -1,0 +1,450 @@
+using LiveBackdrop.Core.Diagnostics;
+using LiveBackdrop.App.Platform;
+using LiveBackdrop.Core.Config;
+using LiveBackdrop.Core.Segmentation;
+using LiveBackdrop.Core.Sources;
+
+namespace LiveBackdrop.App.UI;
+
+/// <summary>
+/// First-run setup: get the camera driver and AI model, pick your camera and
+/// your live background, photograph the empty room, then see yourself as a
+/// meeting would. Every step can be skipped and redone later from Options.
+/// </summary>
+public sealed class SetupWizardForm : Form
+{
+    private readonly AppController _app;
+    private readonly Label _title = new() { AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 15f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 4) };
+    private readonly Label _step = new() { AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(0, 0, 0, 12) };
+    private readonly Panel _page = new() { Width = 520, Height = 420 };
+    private readonly MeetingMockControl _mock = new() { Width = 520, Height = 420, Margin = new Padding(16, 0, 0, 0) };
+    private readonly Button _back = new() { Text = "< Back", AutoSize = true };
+    private readonly Button _next = new() { Text = "Next >", AutoSize = true };
+    private readonly Button _skip = new() { Text = "Skip setup", AutoSize = true };
+    private readonly List<(string Title, Func<Control> Build)> _pages;
+    private int _index;
+    private bool _previewing;
+
+    // Step 1 state
+    private Label? _driverState, _modelState;
+    private Button? _driverButton, _modelButton;
+
+    // Step 2/3 state
+    private readonly List<(string Display, CameraKind Kind, string Address, string Name)> _found = new();
+
+    public SetupWizardForm(AppController app)
+    {
+        _app = app;
+        Text = "Set up LiveBackdrop";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(16);
+
+        _pages = new()
+        {
+            ("Get ready", BuildPrerequisites),
+            ("Your camera", BuildForeground),
+            ("Your live background", BuildBackground),
+            ("The empty room", BuildEmptyRoom),
+            ("You're live", BuildDone),
+        };
+
+        var header = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+        header.Controls.Add(_title);
+        header.Controls.Add(_step);
+        var body = Ui.Row(_page, _mock);
+        var buttons = Ui.Row(_skip, new Label { Width = 640, Height = 1 }, _back, _next);
+        var col = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+        col.Controls.AddRange(new Control[] { header, body, buttons });
+        Controls.Add(col);
+
+        _back.Click += (_, _) => Show(_index - 1);
+        _next.Click += (_, _) => { if (_index == _pages.Count - 1) Finish(); else Show(_index + 1); };
+        _skip.Click += (_, _) => Finish();
+        _app.FrameReady += _mock.Submit;
+        _app.SettingsChanged += UpdateMockName;
+        Show(0);
+    }
+
+    private void Show(int index)
+    {
+        _index = Math.Clamp(index, 0, _pages.Count - 1);
+        var (title, build) = _pages[_index];
+        _title.Text = title;
+        _step.Text = $"Step {_index + 1} of {_pages.Count}";
+        _page.Controls.Clear();
+        var content = build();
+        content.Dock = DockStyle.Fill;
+        _page.Controls.Add(content);
+        _back.Enabled = _index > 0;
+        _next.Text = _index == _pages.Count - 1 ? "Finish" : "Next >";
+        _skip.Visible = _index < _pages.Count - 1;
+
+        // The live picture from step 2 on, once there's a camera to show.
+        bool want = _index >= 1 && _app.HasFfmpeg;
+        if (want && !_previewing) { _app.AcquirePreview(); _previewing = true; }
+        _mock.Hint = _app.Settings.ForegroundCameraId is null ? "Your picture appears here once you choose a camera." : null;
+        UpdateMockName();
+    }
+
+    private void UpdateMockName() => _mock.YourName = Environment.UserName;
+
+    private void Finish()
+    {
+        _app.Settings.SetupCompleted = true;
+        _app.ApplyEffects(); // saves
+        DialogResult = DialogResult.OK;
+        Close();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _app.FrameReady -= _mock.Submit;
+        _app.SettingsChanged -= UpdateMockName;
+        if (_previewing) _app.ReleasePreview();
+        // Closing the window counts as done too: don't nag on every launch.
+        if (!_app.Settings.SetupCompleted) { _app.Settings.SetupCompleted = true; _app.SaveNow(); }
+        base.OnFormClosed(e);
+    }
+
+    private static FlowLayoutPanel Column() => new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
+
+    private static Label Para(string text, bool bold = false) => new()
+    {
+        Text = text, AutoSize = true, MaximumSize = new Size(500, 0), Margin = new Padding(0, 0, 0, 10),
+        Font = bold ? new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold) : SystemFonts.MessageBoxFont,
+    };
+
+    // ---- 1. Prerequisites --------------------------------------------------
+
+    private Control BuildPrerequisites()
+    {
+        var col = Column();
+        col.Controls.Add(Para("LiveBackdrop puts a live camera feed, such as your garden, behind you in any meeting app. "
+            + "This takes about a minute. Everything runs on this PC; no video goes to the cloud."));
+        col.Controls.Add(Para("LiveBackdrop Camera", bold: true));
+        col.Controls.Add(Para("Adds a camera called \"LiveBackdrop Camera\" to Windows that Zoom, Teams and browsers can choose. One-time; Windows asks for administrator approval."));
+        _driverState = new Label { AutoSize = true, Margin = new Padding(0, 6, 8, 0) };
+        _driverButton = new Button { Text = "Install", AutoSize = true };
+        _driverButton.Click += async (_, _) => await InstallDriverAsync();
+        col.Controls.Add(Ui.Row(_driverButton, _driverState));
+        col.Controls.Add(new Label { Height = 12 });
+        col.Controls.Add(Para("Background-removal AI", bold: true));
+        col.Controls.Add(Para("A 15 MB model that finds you in the picture. Downloaded once and checked against a pinned fingerprint."));
+        _modelState = new Label { AutoSize = true, Margin = new Padding(0, 6, 8, 0) };
+        _modelButton = new Button { Text = "Download", AutoSize = true };
+        _modelButton.Click += async (_, _) => await DownloadModelAsync();
+        col.Controls.Add(Ui.Row(_modelButton, _modelState));
+        if (!_app.HasFfmpeg)
+            col.Controls.Add(Para("ffmpeg.exe is missing from the LiveBackdrop folder, so cameras can't be opened. Reinstall LiveBackdrop to fix this."));
+        UpdatePrerequisites();
+        return col;
+    }
+
+    private void UpdatePrerequisites()
+    {
+        if (_driverState is null || _modelState is null) return;
+        bool driver = VirtualCameraDriver.IsInstalled();
+        _driverState.Text = driver ? "✓ Installed" : VirtualCameraDriver.IsObsInstalled() ? "Optional: OBS's camera works too" : "Not installed yet";
+        _driverButton!.Visible = !driver && VirtualCameraDriver.IsBundled;
+        bool model = _app.ModelPath is not null;
+        _modelState.Text = model ? "✓ Ready" : "Not downloaded yet";
+        _modelButton!.Visible = !model;
+    }
+
+    private async Task InstallDriverAsync()
+    {
+        _driverButton!.Enabled = false;
+        _driverState!.Text = "Waiting for approval…";
+        try
+        {
+            var err = await _app.InstallCameraDriverAsync();
+            if (err is not null) _driverState.Text = err;
+            else UpdatePrerequisites();
+        }
+        finally { _driverButton.Enabled = true; }
+    }
+
+    private async Task DownloadModelAsync()
+    {
+        _modelButton!.Enabled = false;
+        try
+        {
+            var progress = new Progress<double>(p => _modelState!.Text = $"Downloading… {p:P0}");
+            await ModelStore.DownloadAsync(AppController.Http, progress, _app.Log);
+            _app.ModelInstalled();
+            UpdatePrerequisites();
+        }
+        catch (Exception ex) { _modelState!.Text = "Download failed: " + ex.Message; }
+        finally { _modelButton.Enabled = true; }
+    }
+
+    // ---- 2. Foreground camera ------------------------------------------------
+
+    private Control BuildForeground()
+    {
+        var col = Column();
+        col.Controls.Add(Para("Which camera points at you? Usually your webcam."));
+        var list = new ListBox { Width = 480, Height = 160, IntegralHeight = false };
+        var state = new Label { AutoSize = true, MaximumSize = new Size(480, 0), Margin = new Padding(0, 6, 0, 6), Text = "Looking for cameras…" };
+        var mirror = new CheckBox { Text = "Mirror me (like looking in a mirror)", AutoSize = true, Checked = _app.Settings.MirrorForeground };
+        mirror.CheckedChanged += (_, _) => { _app.Settings.MirrorForeground = mirror.Checked; _app.ApplyEffects(); };
+        col.Controls.AddRange(new Control[] { list, state, mirror });
+
+        var entries = new List<(string Text, Func<CameraDefinition> Get)>();
+        foreach (var c in _app.Settings.Cameras.Where(c => c.Kind is CameraKind.LocalDevice or CameraKind.WindowsCamera))
+        {
+            var cam = c;
+            entries.Add((cam.Name, () => cam));
+        }
+        void Refill()
+        {
+            list.Items.Clear();
+            foreach (var e in entries) list.Items.Add(e.Text);
+            var current = _app.Settings.FindCamera(_app.Settings.ForegroundCameraId);
+            int sel = entries.FindIndex(e => current is not null && e.Text == current.Name);
+            if (sel >= 0) list.SelectedIndex = sel;
+        }
+        Refill();
+        list.SelectedIndexChanged += (_, _) =>
+        {
+            if (list.SelectedIndex < 0) return;
+            var cam = entries[list.SelectedIndex].Get();
+            if (cam.Id == _app.Settings.ForegroundCameraId) return;
+            if (_app.Settings.BackgroundCameraId == cam.Id) _app.SetBackground(null);
+            _app.SetForeground(cam.Id);
+            _mock.Hint = null;
+        };
+
+        _ = FindLocalCamerasAsync().ContinueWith(t =>
+        {
+            if (list.IsDisposed) return;
+            foreach (var f in _found)
+            {
+                if (entries.Any(e => _app.Settings.Cameras.Any(c => c.Address == f.Address && e.Text == c.Name))) continue;
+                var found = f;
+                entries.Add((found.Display, () => AddCamera(found.Name, found.Kind, found.Address, "setup")));
+            }
+            Refill();
+            state.Text = entries.Count == 0 ? "No camera found. Plug in a webcam, or add one later with Cameras… in the main window."
+                : list.SelectedIndex < 0 ? "Click your camera." : "";
+            if (list.SelectedIndex < 0 && entries.Count == 1) list.SelectedIndex = 0;
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+        return col;
+    }
+
+    private async Task FindLocalCamerasAsync()
+    {
+        if (_found.Count > 0) return;
+        var dshow = new List<string>();
+        if (_app.FfmpegPath is not null)
+        {
+            try { dshow.AddRange(await LocalCameraEnumerator.ListAsync(_app.FfmpegPath)); }
+            catch (Exception ex) { _app.Log.Warn("Setup: couldn't list cameras: " + ex.Message); }
+        }
+        foreach (var d in dshow.Where(d => !d.Contains("LiveBackdrop", StringComparison.OrdinalIgnoreCase) && !d.Contains("OBS Virtual", StringComparison.OrdinalIgnoreCase)))
+            _found.Add((d, CameraKind.LocalDevice, d, d));
+        try
+        {
+            foreach (var w in await WindowsCameras.ListAsync())
+                if (!dshow.Contains(w.Name, StringComparer.OrdinalIgnoreCase))
+                    _found.Add(($"{w.Name} (Windows camera)", CameraKind.WindowsCamera, w.Id, w.Name));
+        }
+        catch (Exception ex) { _app.Log.Warn("Setup: couldn't list Windows cameras: " + ex.Message); }
+    }
+
+    private CameraDefinition AddCamera(string name, CameraKind kind, string address, string origin)
+    {
+        var existing = _app.Settings.Cameras.FirstOrDefault(c => c.Kind == kind && c.Address == address);
+        if (existing is not null) return existing;
+        var cam = new CameraDefinition { Name = name, Kind = kind, Address = address, Origin = origin };
+        _app.Settings.Cameras.Add(cam);
+        _app.CamerasChanged();
+        return cam;
+    }
+
+    // ---- 3. Background --------------------------------------------------------
+
+    private Control BuildBackground()
+    {
+        var col = Column();
+        col.Controls.Add(Para("What should appear behind you? A camera in your garden, a window view, any live stream, or a still picture."));
+        var list = new ListBox { Width = 480, Height = 150, IntegralHeight = false };
+        col.Controls.Add(list);
+        var wyze = new Button { Text = "Wyze cameras…", AutoSize = true };
+        var discover = new Button { Text = "Find IP cameras…", AutoSize = true };
+        var other = new Button { Text = "Other stream…", AutoSize = true };
+        var picture = new Button { Text = "A picture…", AutoSize = true };
+        col.Controls.Add(Ui.Row(wyze, discover, other, picture));
+        var note = Para("");
+        col.Controls.Add(note);
+
+        List<CameraDefinition> choices = new();
+        void Refill()
+        {
+            choices = _app.Settings.Cameras.Where(c => c.Id != _app.Settings.ForegroundCameraId).ToList();
+            list.Items.Clear();
+            foreach (var c in choices) list.Items.Add(c.Name);
+            int sel = choices.FindIndex(c => c.Id == _app.Settings.BackgroundCameraId);
+            if (sel >= 0) list.SelectedIndex = sel;
+            note.Text = _app.Settings.FallbackImagePath is { } p ? $"Picture: {Path.GetFileName(p)} (also shown if the live background drops)." : "";
+        }
+        Refill();
+        list.SelectedIndexChanged += (_, _) => { if (list.SelectedIndex >= 0) _app.SetBackground(choices[list.SelectedIndex].Id); };
+
+        void AfterDialog(Form dlg)
+        {
+            var before = _app.Settings.Cameras.Select(c => c.Id).ToHashSet();
+            dlg.ShowDialog(this);
+            _app.CamerasChanged();
+            // Pick what was just added, which is almost always what you meant.
+            var added = _app.Settings.Cameras.FirstOrDefault(c => !before.Contains(c.Id) && c.Id != _app.Settings.ForegroundCameraId);
+            if (added is not null) _app.SetBackground(added.Id);
+            Refill();
+        }
+        wyze.Click += (_, _) => { using var d = new WyzeAccountForm(_app); AfterDialog(d); };
+        discover.Click += (_, _) => { using var d = new DiscoveryForm(_app); AfterDialog(d); };
+        other.Click += (_, _) => { using var d = new CamerasForm(_app); AfterDialog(d); };
+        picture.Click += (_, _) =>
+        {
+            using var dlg = new OpenFileDialog { Filter = "Pictures|*.jpg;*.jpeg;*.png;*.bmp|All files|*.*", Title = "Choose a background picture" };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            _app.SetFallbackImage(dlg.FileName);
+            if (_app.Settings.BackgroundCameraId is null) list.ClearSelected();
+            Refill();
+        };
+        return col;
+    }
+
+    // ---- 4. Empty room ------------------------------------------------------------
+
+    private Control BuildEmptyRoom()
+    {
+        var col = Column();
+        col.Controls.Add(Para("Optional, but worth it: take a picture of the room with nobody in it. LiveBackdrop then knows exactly what to remove, "
+            + "like a green screen, so edges are cleaner and it uses less power."));
+        col.Controls.Add(Para("You'll get a countdown to step out of view. You can add more pictures later, for example one for evening light."));
+        var capture = new Button { Text = "Capture the empty room…", AutoSize = true };
+        var state = Para("");
+        void Update() => state.Text = _app.CleanPlates.Count > 0 ? $"✓ {_app.CleanPlates.Count} picture(s) saved." : "";
+        capture.Enabled = _app.Settings.ForegroundCameraId is not null;
+        if (!capture.Enabled) state.Text = "Choose your camera first (step 2).";
+        else Update();
+        capture.Click += (_, _) =>
+        {
+            using var dlg = new CleanPlateForm(_app);
+            dlg.ShowDialog(this);
+            Update();
+        };
+        col.Controls.Add(capture);
+        col.Controls.Add(state);
+        return col;
+    }
+
+    // ---- 5. Done ----------------------------------------------------------------
+
+    private Control BuildDone()
+    {
+        var col = Column();
+        col.Controls.Add(Para("This is roughly how people in your meeting will see you."));
+        col.Controls.Add(Para("In Zoom, Teams, Meet or any app, choose \"LiveBackdrop Camera\" as your camera. "
+            + "LiveBackdrop starts by itself when an app opens it, and rests when the meeting ends."));
+        var startup = new CheckBox { Text = "Start LiveBackdrop with Windows (recommended)", AutoSize = true, Checked = _app.Settings.RunAtStartup };
+        startup.CheckedChanged += (_, _) =>
+        {
+            try { StartupManager.SetEnabled(startup.Checked); _app.Settings.RunAtStartup = startup.Checked; _app.ApplyEffects(); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Start with Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        };
+        col.Controls.Add(startup);
+        col.Controls.Add(Para(""));
+        col.Controls.Add(Para("Tips", bold: true));
+        col.Controls.Add(Para("• Ctrl+Alt+1…9 switches the background during a meeting.\n• The Look tab adjusts colours and edges.\n• Run this setup again any time from Options."));
+
+        if (!_app.VirtualCameraOn && !_app.VirtualCameraNeedsDriver)
+        {
+            var err = _app.StartVirtualCamera();
+            if (err is not null) col.Controls.Add(Para("The virtual camera couldn't start: " + err));
+        }
+        return col;
+    }
+}
+
+/// <summary>A pretend meeting window: two other people and your live tile.</summary>
+internal sealed class MeetingMockControl : Control
+{
+    private readonly PreviewControl _you = new() { MaxFps = 20 };
+    private string _name = "You";
+
+    public MeetingMockControl()
+    {
+        DoubleBuffered = true;
+        BackColor = Color.FromArgb(32, 33, 36);
+        Controls.Add(_you);
+    }
+
+    public string? Hint { get => _you.BigText; set => _you.BigText = value; }
+    public string YourName { get => _name; set { _name = string.IsNullOrWhiteSpace(value) ? "You" : value; Invalidate(); } }
+
+    public void Submit(LiveBackdrop.Core.Imaging.Frame frame) => _you.Submit(frame);
+
+    private Rectangle Tile(int i)
+    {
+        // Big tile for you on top, two small ones below, like a speaker view.
+        int pad = 12, w = Width - pad * 2;
+        int bigH = Math.Min((Height - pad * 3) * 2 / 3, w * 9 / 16);
+        int bigW = bigH * 16 / 9;
+        if (i == 0) return new Rectangle((Width - bigW) / 2, pad, bigW, bigH);
+        int smallH = Height - bigH - pad * 4 - 28;
+        int smallW = Math.Min(smallH * 16 / 9, (w - pad) / 2);
+        smallH = smallW * 9 / 16;
+        int y = pad * 2 + bigH;
+        int x0 = (Width - smallW * 2 - pad) / 2;
+        return new Rectangle(x0 + (i - 1) * (smallW + pad), y, smallW, smallH);
+    }
+
+    protected override void OnLayout(LayoutEventArgs levent)
+    {
+        base.OnLayout(levent);
+        _you.Bounds = Tile(0);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using var tileBrush = new SolidBrush(Color.FromArgb(60, 64, 67));
+        using var faceBrush = new SolidBrush(Color.FromArgb(95, 99, 104));
+        using var text = new SolidBrush(Color.White);
+        using var small = new Font(Font.FontFamily, 9f);
+        string[] others = { "Alex", "Sam" };
+        for (int i = 1; i <= 2; i++)
+        {
+            var r = Tile(i);
+            g.FillRectangle(tileBrush, r);
+            int d = r.Height / 2;
+            var circle = new Rectangle(r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2 - 6, d, d);
+            g.FillEllipse(faceBrush, circle);
+            var initial = others[i - 1][..1];
+            var size = g.MeasureString(initial, Font);
+            g.DrawString(initial, Font, text, circle.X + (d - size.Width) / 2, circle.Y + (d - size.Height) / 2);
+            g.DrawString(others[i - 1], small, text, r.X + 6, r.Bottom - 18);
+        }
+        var you = Tile(0);
+        using var ring = new Pen(Color.FromArgb(138, 180, 248), 3);
+        g.DrawRectangle(ring, Rectangle.Inflate(you, 2, 2));
+        g.DrawString(_name + " (LiveBackdrop Camera)", small, text, you.X, you.Bottom + 6);
+
+        // A toolbar like every meeting app has.
+        int barY = Height - 30;
+        using var bar = new SolidBrush(Color.FromArgb(45, 46, 49));
+        g.FillRectangle(bar, 0, barY, Width, 30);
+        using var red = new SolidBrush(Color.FromArgb(234, 67, 53));
+        int cx = Width / 2;
+        g.FillEllipse(faceBrush, cx - 60, barY + 5, 20, 20);
+        g.FillEllipse(faceBrush, cx - 30, barY + 5, 20, 20);
+        g.FillRectangle(red, cx + 4, barY + 7, 44, 16);
+    }
+}

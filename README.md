@@ -51,6 +51,9 @@ Getting started
 ---------------
 
 1. Download the latest zip from [Releases](https://github.com/gmoyle/livebackdrop/releases/latest), unzip it, and run `LiveBackdrop.exe`.
+   The first time, a short setup walks you through the steps below and ends
+   with a preview of how you'll look in a meeting. You can run it again from
+   **Options**. To do it by hand instead:
 2. Click **Start Virtual Camera**. The first time, LiveBackdrop offers to add
    **LiveBackdrop Camera** to Windows; approve the administrator prompt once.
 3. The first time you use background removal it offers a one-time 15 MB model

@@ -55,9 +55,14 @@ public sealed class TrayAppContext : ApplicationContext
         if (_app.Settings.StartVirtualCameraOnLaunch)
         {
             var err = _app.StartVirtualCamera();
-            if (err is not null) Balloon("Virtual camera not started", err, ToolTipIcon.Warning);
+            // On first run the setup installs the driver; don't complain about it first.
+            if (err is not null && (_app.Settings.SetupCompleted || !_app.VirtualCameraNeedsDriver))
+                Balloon("Virtual camera not started", err, ToolTipIcon.Warning);
         }
-        if (!startMinimized) ShowWindow();
+        // First run: walk through setup. Settings from before the wizard existed count as set up.
+        if (!_app.Settings.SetupCompleted && _app.Settings.Cameras.Count > 0) { _app.Settings.SetupCompleted = true; _app.SaveNow(); }
+        if (!_app.Settings.SetupCompleted) RunSetup();
+        else if (!startMinimized) ShowWindow();
         else Balloon("LiveBackdrop is running", "It's in the tray. Double-click the icon to open it.", ToolTipIcon.Info);
     }
 
@@ -170,6 +175,12 @@ public sealed class TrayAppContext : ApplicationContext
     {
         _balloonClick = onClick;
         _tray.ShowBalloonTip(onClick is null ? 3000 : 10000, title, string.IsNullOrEmpty(text) ? " " : text, icon);
+    }
+
+    private void RunSetup()
+    {
+        using (var wizard = new SetupWizardForm(_app)) wizard.ShowDialog();
+        ShowWindow();
     }
 
     private void ShowWindow()

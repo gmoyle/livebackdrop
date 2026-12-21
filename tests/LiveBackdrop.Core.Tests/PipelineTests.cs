@@ -153,14 +153,15 @@ public class PipelineTests
         // The AI says the left half is a person, but nothing differs from the empty room,
         // so at full strength the plate overrules it and the background shows through.
         p.Effects = p.Effects with { CleanPlateStrength = 100 };
-        await Task.Delay(150);
+        // Mask smoothing eases into the change over a few frames; slow CI machines need longer.
+        await WaitUntil(() => G(sink.Last!, W / 2 - 2, H / 2) == 40);
         var f = sink.Last!;
         Assert.Equal(40, G(f, W / 2 - 2, H / 2));
         Assert.Equal(40, G(f, 2, H / 2));
 
         p.SetCleanPlates(Array.Empty<CleanPlate>());
         await WaitUntil(() => p.Status.CleanPlate == CleanPlateState.Off && p.Status.Method == CutoutMethod.AiOnly);
-        await Task.Delay(150);
+        await WaitUntil(() => G(sink.Last!, W / 2 - 2, H / 2) == 250);
         Assert.Equal(250, G(sink.Last!, W / 2 - 2, H / 2));
     }
 

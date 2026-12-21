@@ -75,6 +75,8 @@ public sealed class AppSettings
     /// </summary>
     public bool CameraOnDemand { get; set; } = true;
     public bool StartMinimized { get; set; }
+    /// <summary>The first-run setup has been shown (finished, skipped or closed).</summary>
+    public bool SetupCompleted { get; set; }
     public bool RunAtStartup { get; set; }
     public bool EnableHotkeys { get; set; } = true;
     /// <summary>Wyze sign-in, used to list cameras and refresh their addresses. Secrets are DPAPI-protected.</summary>
