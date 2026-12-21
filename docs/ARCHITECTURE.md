@@ -77,6 +77,39 @@ Camera switches and effect changes are safe from any thread and take effect on
 the next frame. A segmenter that fails to load degrades to pass-through
 instead of stopping the pipeline.
 
+Empty-room image (clean plate)
+------------------------------
+
+`CleanPlateBuilder` averages about 1.5 s of the empty room into a `CleanPlate`.
+For each pixel it keeps the mean colour and how much its brightness
+flickered. The plate is stored per foreground camera under
+`%LocalAppData%\LiveBackdrop\plates`, in camera orientation (not mirrored).
+
+On the segmentation thread, `PlateKeyer` works in two steps.
+
+1. **Difference.** It compares the raw camera frame with the plate and gets
+   0 where the room is unchanged, 255 where something differs:
+   * Per-channel gains are measured each frame on last frame's background
+     pixels and applied to the plate first, which absorbs auto-exposure and
+     white-balance drift.
+   * Colour is compared relative to brightness, and darkening counts a third
+     as much as brightening, so shadows stay background.
+   * The threshold widens where the pixel flickered during capture.
+   * A small blur and a re-sharpen remove speckle.
+2. **Fusion with the AI mask.** Quarter-resolution wide blurs give "near the
+   person" (AI), "deep inside the person" (AI) and "lots changed nearby"
+   (difference). Then:
+   * the AI's alpha is reduced where the room is unchanged;
+   * the difference is added near the person;
+   * the AI wins deep inside the outline wherever plenty changed nearby,
+     which protects a wall-coloured shirt but not a lamp the AI took for a
+     person.
+
+   Without a model, the difference alone is the mask.
+
+If much of the area far from the person stops matching for a few seconds,
+the status reports *LooksOutdated* and the UI suggests recapturing.
+
 Virtual camera
 --------------
 

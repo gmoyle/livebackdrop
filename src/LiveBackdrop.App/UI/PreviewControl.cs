@@ -17,6 +17,17 @@ public sealed class PreviewControl : Control
     private Bitmap? _bitmap;
 
     public string? Overlay { get; set; }
+
+    /// <summary>Large centred text over the picture (e.g. a countdown). Null hides it.</summary>
+    public string? BigText
+    {
+        get => _bigText;
+        set { _bigText = value; if (IsHandleCreated) Invalidate(); }
+    }
+    private string? _bigText;
+
+    /// <summary>While set, live frames are ignored and the still from <see cref="ShowStill"/> stays up.</summary>
+    public bool Frozen { get; set; }
     public int MaxFps { get; set; } = 24;
 
     public PreviewControl()
@@ -29,7 +40,7 @@ public sealed class PreviewControl : Control
     public void Submit(Frame frame)
     {
         long now = Environment.TickCount64;
-        if (now - _lastSubmit < 1000 / MaxFps || !IsHandleCreated) return;
+        if (Frozen || now - _lastSubmit < 1000 / MaxFps || !IsHandleCreated) return;
         _lastSubmit = now;
         lock (_gate)
         {
@@ -40,6 +51,18 @@ public sealed class PreviewControl : Control
             _invalidateQueued = true;
         }
         try { BeginInvoke(Invalidate); } catch (InvalidOperationException) { }
+    }
+
+    /// <summary>Shows one picture and freezes the preview on it.</summary>
+    public void ShowStill(Frame frame)
+    {
+        Frozen = true;
+        lock (_gate)
+        {
+            _pending = (byte[])frame.Data.Clone();
+            _pw = frame.Width; _ph = frame.Height;
+        }
+        if (IsHandleCreated) Invalidate();
     }
 
     public void Clear()
@@ -81,6 +104,16 @@ public sealed class PreviewControl : Control
             int w = (int)(_bitmap.Width * scale), h = (int)(_bitmap.Height * scale);
             g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
             g.DrawImage(_bitmap, (Width - w) / 2, (Height - h) / 2, w, h);
+        }
+
+        if (!string.IsNullOrEmpty(_bigText))
+        {
+            using var big = new Font(Font.FontFamily, Math.Max(12f, Height / 5f), FontStyle.Bold, GraphicsUnit.Pixel);
+            var size = g.MeasureString(_bigText, big);
+            float x = (Width - size.Width) / 2, y = (Height - size.Height) / 2;
+            using var shade = new SolidBrush(Color.FromArgb(150, 0, 0, 0));
+            g.FillRectangle(shade, x - 16, y - 8, size.Width + 32, size.Height + 16);
+            g.DrawString(_bigText, big, Brushes.White, x, y);
         }
 
         if (!string.IsNullOrEmpty(Overlay))

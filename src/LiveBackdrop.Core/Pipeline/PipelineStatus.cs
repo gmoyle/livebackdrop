@@ -12,6 +12,16 @@ public enum BackgroundMode
     Static,
 }
 
+public enum CleanPlateState
+{
+    /// <summary>No empty-room image for this camera, or it's switched off.</summary>
+    Off,
+    /// <summary>Helping the AI.</summary>
+    Active,
+    /// <summary>Much of the room no longer matches: the camera moved or the room changed.</summary>
+    LooksOutdated,
+}
+
 public sealed record PipelineStatus(
     bool Running,
     SourceState Foreground,
@@ -21,4 +31,5 @@ public sealed record PipelineStatus(
     BackgroundMode BackgroundMode,
     double OutputFps,
     double SegmentationFps,
-    string Segmenter);
+    string Segmenter,
+    CleanPlateState CleanPlate = CleanPlateState.Off);

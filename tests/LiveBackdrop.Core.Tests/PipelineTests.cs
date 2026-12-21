@@ -132,6 +132,36 @@ public class PipelineTests
     }
 
     [Fact]
+    public async Task Captures_an_empty_room_and_uses_it_to_correct_the_AI()
+    {
+        using var p = Create(out var sink);
+        p.SetForeground(Cam("fg"));
+        p.SetBackground(Cam("bg"));
+        p.Start();
+        await WaitUntil(() => p.Status.Foreground == SourceState.Live && sink.Count > 5);
+
+        // The fake camera never changes, so the "empty room" is exactly what it shows.
+        var plate = await p.CaptureCleanPlateAsync(TimeSpan.FromMilliseconds(400));
+        Assert.True(plate.MovingFraction < 0.01);
+        p.SetCleanPlate(plate);
+        await WaitUntil(() => p.Status.CleanPlate == CleanPlateState.Active);
+        await Task.Delay(150);
+
+        // The AI says the left half is a person, but nothing differs from the empty room,
+        // so at full strength the plate overrules it and the background shows through.
+        p.Effects = p.Effects with { CleanPlateStrength = 100 };
+        await Task.Delay(150);
+        var f = sink.Last!;
+        Assert.Equal(40, G(f, W / 2 - 2, H / 2));
+        Assert.Equal(40, G(f, 2, H / 2));
+
+        p.SetCleanPlate(null);
+        await WaitUntil(() => p.Status.CleanPlate == CleanPlateState.Off);
+        await Task.Delay(150);
+        Assert.Equal(250, G(sink.Last!, W / 2 - 2, H / 2));
+    }
+
+    [Fact]
     public async Task A_failing_segmenter_degrades_to_passthrough_instead_of_crashing()
     {
         using var p = new BackdropPipeline(W, H, 30, new Factory(), () => throw new FileNotFoundException("no model"),

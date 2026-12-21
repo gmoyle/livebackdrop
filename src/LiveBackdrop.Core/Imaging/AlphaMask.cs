@@ -25,6 +25,11 @@ public sealed class AlphaMask
         Buffer.BlockCopy(Data, 0, destination.Data, 0, Data.Length);
     }
 
+    public void MirrorHorizontally()
+    {
+        for (int y = 0; y < Height; y++) Array.Reverse(Data, y * Width, Width);
+    }
+
     /// <summary>Bilinearly resamples <paramref name="source"/> into <paramref name="destination"/>.</summary>
     public static void Resize(AlphaMask source, AlphaMask destination)
     {

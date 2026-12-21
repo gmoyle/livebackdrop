@@ -30,6 +30,13 @@ public sealed class AppSettings
     /// <summary>Edge softness in output pixels at 720p.</summary>
     public int MaskFeather { get; set; } = 2;
 
+    /// <summary>Use the captured empty-room image (if there is one for the foreground camera) to help the AI.</summary>
+    public bool UseCleanPlate { get; set; } = true;
+    /// <summary>0-100: how much the empty-room image may override the AI.</summary>
+    public int CleanPlateStrength { get; set; } = 90;
+    /// <summary>0-100: how different a pixel must be from the empty room to count as you.</summary>
+    public int CleanPlateTolerance { get; set; } = 40;
+
     // ---- Resilience ------------------------------------------------------
     public bool AutomaticRecovery { get; set; } = true;
     /// <summary>Image or video shown when the live background is unavailable.</summary>

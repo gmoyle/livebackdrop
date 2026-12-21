@@ -11,12 +11,16 @@ public sealed record EffectSettings(
     ColorAdjustment? ForegroundColor = null,
     bool Mirror = false,
     int MaskSmoothing = 35,
-    int MaskFeather = 2)
+    int MaskFeather = 2,
+    bool UseCleanPlate = true,
+    int CleanPlateStrength = 90,
+    int CleanPlateTolerance = 40)
 {
     public ColorAdjustment Bg => BackgroundColor ?? ColorAdjustment.Identity;
     public ColorAdjustment Fg => ForegroundColor ?? ColorAdjustment.Identity;
 
     public static EffectSettings From(AppSettings s) => new(
         s.BackgroundRemoval, s.BackgroundBlurPercent, s.BackgroundColor, s.ForegroundColor,
-        s.MirrorForeground, s.MaskSmoothing, s.MaskFeather);
+        s.MirrorForeground, s.MaskSmoothing, s.MaskFeather,
+        s.UseCleanPlate, s.CleanPlateStrength, s.CleanPlateTolerance);
 }

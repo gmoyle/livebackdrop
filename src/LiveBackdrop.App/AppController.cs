@@ -59,6 +59,7 @@ public sealed class AppController : IDisposable
             _go2rtc = new Go2RtcHost(go2rtc, Path.Combine(Path.GetTempPath(), "LiveBackdrop-relay-" + Environment.ProcessId), log);
         else
             log.Warn("go2rtc.exe not found next to LiveBackdrop: Wyze cameras won't stream.");
+        CurrentCleanPlate = _plates.TryLoad(settings.ForegroundCameraId);
     }
 
     public bool HasWyzeSupport => _go2rtc is not null;
@@ -106,6 +107,7 @@ public sealed class AppController : IDisposable
         _pipeline.Effects = EffectSettings.From(s);
         _pipeline.SetForeground(s.FindCamera(s.ForegroundCameraId));
         _pipeline.SetBackground(s.FindCamera(s.BackgroundCameraId));
+        LoadCleanPlate();
         if (_vcam is not null) _pipeline.AddSink(_vcam);
         _ = LoadFallbackAsync();
     }
@@ -135,6 +137,7 @@ public sealed class AppController : IDisposable
     {
         Settings.ForegroundCameraId = cameraId;
         _pipeline?.SetForeground(Settings.FindCamera(cameraId));
+        LoadCleanPlate();
         Changed();
     }
 
@@ -171,6 +174,53 @@ public sealed class AppController : IDisposable
     }
 
     public void ModelInstalled() => _pipeline?.ReloadSegmenter();
+
+    // ---- Empty-room image (clean plate) ---------------------------------
+
+    private readonly CleanPlateStore _plates = new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiveBackdrop", "plates"));
+
+    /// <summary>The saved empty-room image for the current foreground camera, if any.</summary>
+    public CleanPlate? CurrentCleanPlate { get; private set; }
+
+    private void LoadCleanPlate()
+    {
+        CurrentCleanPlate = _plates.TryLoad(Settings.ForegroundCameraId);
+        _pipeline?.SetCleanPlate(CurrentCleanPlate);
+    }
+
+    /// <summary>
+    /// Averages the foreground camera for a moment. The room must already be
+    /// empty; the countdown is the caller's job. Nothing is saved until <see cref="SaveCleanPlate"/>.
+    /// </summary>
+    public async Task<CleanPlate> CaptureCleanPlateAsync(IProgress<double>? progress, CancellationToken ct)
+    {
+        if (Settings.ForegroundCameraId is null) throw new InvalidOperationException("Choose your foreground camera first.");
+        AcquirePreview(); // make sure the camera is running
+        try
+        {
+            if (_pipeline is null) throw new InvalidOperationException("ffmpeg is needed to run the camera.");
+            return await _pipeline.CaptureCleanPlateAsync(TimeSpan.FromSeconds(1.5), progress, ct);
+        }
+        finally { ReleasePreview(); }
+    }
+
+    public void SaveCleanPlate(CleanPlate plate)
+    {
+        var id = Settings.ForegroundCameraId ?? throw new InvalidOperationException("No foreground camera.");
+        _plates.Save(id, plate);
+        Log.Info($"Saved empty-room image for {Settings.FindCamera(id)?.Name}");
+        if (!Settings.UseCleanPlate) { Settings.UseCleanPlate = true; ApplyEffects(); }
+        LoadCleanPlate();
+        Changed();
+    }
+
+    public void ForgetCleanPlate()
+    {
+        if (Settings.ForegroundCameraId is { } id) _plates.Delete(id);
+        LoadCleanPlate();
+        Changed();
+    }
 
     /// <summary>Background choices in hotkey order: index 0 = fallback only, then live cameras.</summary>
     public IReadOnlyList<CameraDefinition> BackgroundCandidates =>

@@ -32,6 +32,7 @@ Features
 | | |
 |---|---|
 | **Live backgrounds** | Wyze cameras, any RTSP or HTTP camera, any camera Windows supports, or a video/image file. |
+| **Empty-room capture** | A countdown gives you time to step out of view, then LiveBackdrop photographs the empty room. Like a green screen, it then knows exactly what to remove. It cleans up what the AI gets wrong (bits of furniture left in, hands or a mug cut out) and copes with your shadow and the camera's auto-exposure. |
 | **Every Windows camera** | Webcams and capture cards, plus cameras that only Windows' newer camera system offers, such as network cameras added in Windows Settings → Cameras. Those are captured directly through Windows' camera API. |
 | **Wyze, built in** | Sign in once and pick cameras. Video streams directly from the camera over your home network through a built-in relay (go2rtc) — no bridge, no Docker. |
 | **Camera discovery** | "Find IP cameras…" scans for ONVIF cameras and resolves their stream addresses after you sign in to the camera. |

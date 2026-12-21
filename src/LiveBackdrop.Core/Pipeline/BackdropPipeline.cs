@@ -42,6 +42,10 @@ public sealed class BackdropPipeline : IDisposable
     private string _segmenterDescription = "Not loaded";
     private bool _segmenterFailed;
 
+    private volatile CleanPlate? _plate;
+    private int _plateVersion;
+    private volatile CleanPlateState _plateState = CleanPlateState.Off;
+
     private double _outFps, _segFps;
     private BackgroundMode _bgMode = BackgroundMode.Static;
 
@@ -129,6 +133,54 @@ public sealed class BackdropPipeline : IDisposable
         }
     }
 
+    /// <summary>
+    /// The empty-room image for the current foreground camera, or null. It's
+    /// rescaled to the output size if needed.
+    /// </summary>
+    public void SetCleanPlate(CleanPlate? plate)
+    {
+        _plate = plate?.ResizedTo(_w, _h);
+        Interlocked.Increment(ref _plateVersion);
+        if (plate is null) _plateState = CleanPlateState.Off;
+        PublishStatus();
+    }
+
+    public bool HasCleanPlate => _plate is not null;
+
+    /// <summary>
+    /// Averages the foreground camera for <paramref name="duration"/> into an
+    /// empty-room image. The pipeline must be running and the room empty.
+    /// </summary>
+    public async Task<CleanPlate> CaptureCleanPlateAsync(TimeSpan duration, IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        if (!_running) throw new InvalidOperationException("Start the preview first.");
+        ResilientFrameSource? fg;
+        lock (_gate) fg = _fg;
+        if (fg is null) throw new InvalidOperationException("Choose a foreground camera first.");
+
+        var builder = new CleanPlateBuilder(_w, _h);
+        var frame = new Frame(_w, _h);
+        long seq = 0;
+        var clock = Stopwatch.StartNew();
+        var giveUp = duration + TimeSpan.FromSeconds(5);
+        while (clock.Elapsed < duration || builder.Count < 8)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (clock.Elapsed > giveUp) throw new TimeoutException("The camera isn't sending pictures. Check that it's connected.");
+            ResilientFrameSource? now;
+            lock (_gate) now = _fg;
+            if (!ReferenceEquals(now, fg)) throw new InvalidOperationException("The foreground camera changed during capture.");
+            if (fg.TryCopyLatest(frame, ref seq))
+            {
+                await Task.Run(() => builder.Add(frame), ct).ConfigureAwait(false);
+                progress?.Report(Math.Min(1, clock.Elapsed / duration));
+            }
+            else await Task.Delay(10, ct).ConfigureAwait(false);
+        }
+        progress?.Report(1);
+        return builder.Build();
+    }
+
     /// <summary>Discard the current segmenter and create a new one on the next frame (e.g. after the model was downloaded).</summary>
     public void ReloadSegmenter() => _reloadSegmenter = true;
 
@@ -187,7 +239,7 @@ public sealed class BackdropPipeline : IDisposable
                 _running,
                 fg?.State ?? SourceState.Idle, fg?.LastError,
                 bg?.State, bg?.LastError,
-                _bgMode, _outFps, _segFps, _segmenterDescription);
+                _bgMode, _outFps, _segFps, _segmenterDescription, _plateState);
         }
     }
 
@@ -247,6 +299,10 @@ public sealed class BackdropPipeline : IDisposable
         var raw = new Frame(_w, _h);
         var work = new ForegroundSlot(_w, _h);
         var refiner = new MaskRefiner();
+        var keyer = new PlateKeyer();
+        var diff = new AlphaMask(_w, _h);
+        int keyerPlateVersion = -1;
+        long outdatedSince = 0;
         ResilientFrameSource? lastFg = null;
         long fgSeq = 0, produced = 0;
 
@@ -258,7 +314,7 @@ public sealed class BackdropPipeline : IDisposable
                 lock (_gate) fg = _fg;
                 if (!ReferenceEquals(fg, lastFg))
                 {
-                    lastFg = fg; fgSeq = 0; refiner.Reset();
+                    lastFg = fg; fgSeq = 0; refiner.Reset(); keyer.Reset();
                     lock (_slotGate) _published = null;
                 }
 
@@ -277,7 +333,21 @@ public sealed class BackdropPipeline : IDisposable
                 work.HasMask = false;
                 if (fx.BackgroundRemoval)
                 {
-                    EnsureSegmenter().Segment(work.Frame, work.Mask);
+                    var segmenter = EnsureSegmenter();
+                    segmenter.Segment(work.Frame, work.Mask);
+
+                    var plate = _plate;
+                    if (plate is not null && fx.UseCleanPlate)
+                    {
+                        int version = Volatile.Read(ref _plateVersion);
+                        if (version != keyerPlateVersion) { keyer.Reset(); keyerPlateVersion = version; outdatedSince = 0; }
+                        keyer.ComputeDifference(raw, plate, diff, fx.CleanPlateTolerance); // camera orientation
+                        if (fx.Mirror) diff.MirrorHorizontally();                         // match the AI mask
+                        bool aiAvailable = segmenter is not PassThroughSegmenter;
+                        keyer.Fuse(work.Mask, diff, fx.CleanPlateStrength, aiAvailable);
+                        SetPlateState(keyer.OutdatedFraction > 0.2, ref outdatedSince);
+                    }
+                    else if (_plateState != CleanPlateState.Off) { _plateState = CleanPlateState.Off; PublishStatus(); }
                     int feather = fx.MaskFeather <= 0 ? 0 : Math.Max(1, fx.MaskFeather * _h / 720);
                     refiner.Refine(work.Mask, fx.MaskSmoothing, feather);
                     work.HasMask = true;
@@ -295,6 +365,16 @@ public sealed class BackdropPipeline : IDisposable
                 Thread.Sleep(100);
             }
         }
+    }
+
+    /// <summary>Reports "looks outdated" only after it has persisted for a few seconds.</summary>
+    private void SetPlateState(bool mismatch, ref long since)
+    {
+        long now = Environment.TickCount64;
+        if (!mismatch) since = 0;
+        else if (since == 0) since = now;
+        var state = mismatch && now - since > 4000 ? CleanPlateState.LooksOutdated : CleanPlateState.Active;
+        if (state != _plateState) { _plateState = state; PublishStatus(); }
     }
 
     private readonly ColorCorrector _fgColor = new();

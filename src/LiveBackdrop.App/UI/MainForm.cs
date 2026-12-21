@@ -24,6 +24,12 @@ public sealed class MainForm : Form
     private readonly CheckBox _mirror = new() { Text = "Mirror my camera", AutoSize = true };
     private readonly LabeledSlider _smoothing = new("Edge smoothing", 0, 95);
     private readonly LabeledSlider _feather = new("Edge softness", 0, 10);
+    private readonly CheckBox _usePlate = new() { Text = "Use it to help background removal", AutoSize = true };
+    private readonly Label _plateStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
+    private readonly Button _forgetPlate = new() { Text = "Forget", AutoSize = true };
+    private readonly LabeledSlider _plateStrength = new("Trust the empty room", 0, 100, "%");
+    private readonly LabeledSlider _plateTolerance = new("Tolerance", 0, 100);
+    private CleanPlateState _plateState;
     private readonly LabeledSlider _bgBrightness = new("Brightness", -100, 100);
     private readonly LabeledSlider _bgContrast = new("Contrast", -100, 100);
     private readonly LabeledSlider _bgSaturation = new("Saturation", -100, 100);
@@ -69,6 +75,14 @@ public sealed class MainForm : Form
         main.Controls.Add(Ui.Caption("Effects"));
         main.Controls.Add(_removal);
         main.Controls.Add(_blur);
+        var capture = new Button { Text = "Capture empty room…", AutoSize = true };
+        capture.Click += (_, _) => ShowCleanPlate();
+        _forgetPlate.Click += (_, _) => { _app.ForgetCleanPlate(); UpdatePlateStatus(); };
+        main.Controls.Add(Ui.Caption("Empty room"));
+        main.Controls.Add(Ui.Hint("Photograph the room with nobody in it and LiveBackdrop knows exactly what to remove, like a green screen. Recapture if you move the camera."));
+        main.Controls.Add(_plateStatus);
+        main.Controls.Add(Ui.Row(capture, _forgetPlate));
+        main.Controls.Add(_usePlate);
         main.Controls.Add(_mirror);
         main.Controls.Add(_recovery);
 
@@ -87,6 +101,9 @@ public sealed class MainForm : Form
         look.Controls.AddRange(new Control[] { _fgBrightness, _fgSaturation });
         look.Controls.Add(Ui.Caption("Cut-out edges"));
         look.Controls.AddRange(new Control[] { _smoothing, _feather });
+        look.Controls.Add(Ui.Caption("Empty-room matching"));
+        look.Controls.Add(Ui.Hint("Trust: how much the empty-room picture may overrule the AI. Tolerance: raise it if bits of the room show through, lower it if parts of you disappear."));
+        look.Controls.AddRange(new Control[] { _plateStrength, _plateTolerance });
         var reset = new Button { Text = "Reset look", AutoSize = true };
         reset.Click += (_, _) => ResetLook();
         look.Controls.Add(reset);
@@ -129,6 +146,9 @@ public sealed class MainForm : Form
         _blur.ValueChanged += (_, _) => Effects(s => s.BackgroundBlurPercent = _blur.Value);
         _smoothing.ValueChanged += (_, _) => Effects(s => s.MaskSmoothing = _smoothing.Value);
         _feather.ValueChanged += (_, _) => Effects(s => s.MaskFeather = _feather.Value);
+        _usePlate.CheckedChanged += (_, _) => Effects(s => s.UseCleanPlate = _usePlate.Checked);
+        _plateStrength.ValueChanged += (_, _) => Effects(s => s.CleanPlateStrength = _plateStrength.Value);
+        _plateTolerance.ValueChanged += (_, _) => Effects(s => s.CleanPlateTolerance = _plateTolerance.Value);
         foreach (var sl in new[] { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth })
             sl.ValueChanged += (_, _) => Effects(s => s.BackgroundColor = new ColorAdjustment(_bgBrightness.Value, _bgContrast.Value, _bgSaturation.Value, _bgWarmth.Value));
         foreach (var sl in new[] { _fgBrightness, _fgSaturation })
@@ -210,6 +230,10 @@ public sealed class MainForm : Form
             _blur.Value = s.BackgroundBlurPercent;
             _smoothing.Value = s.MaskSmoothing;
             _feather.Value = s.MaskFeather;
+            _usePlate.Checked = s.UseCleanPlate;
+            _plateStrength.Value = s.CleanPlateStrength;
+            _plateTolerance.Value = s.CleanPlateTolerance;
+            UpdatePlateStatus();
             _bgBrightness.Value = s.BackgroundColor.Brightness;
             _bgContrast.Value = s.BackgroundColor.Contrast;
             _bgSaturation.Value = s.BackgroundColor.Saturation;
@@ -262,6 +286,8 @@ public sealed class MainForm : Form
         s.ForegroundColor = new();
         s.MaskSmoothing = new AppSettings().MaskSmoothing;
         s.MaskFeather = new AppSettings().MaskFeather;
+        s.CleanPlateStrength = new AppSettings().CleanPlateStrength;
+        s.CleanPlateTolerance = new AppSettings().CleanPlateTolerance;
         _app.ApplyEffects();
         LoadFromSettings();
     }
@@ -286,6 +312,39 @@ public sealed class MainForm : Form
         dlg.ShowDialog(this);
         _app.CamerasChanged();
         LoadFromSettings();
+    }
+
+    private void ShowCleanPlate()
+    {
+        if (_app.Settings.ForegroundCameraId is null)
+        {
+            MessageBox.Show(this, "Choose your foreground camera first.", "Capture empty room", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        using var dlg = new CleanPlateForm(_app);
+        dlg.ShowDialog(this);
+        LoadFromSettings();
+    }
+
+    private void UpdatePlateStatus()
+    {
+        var plate = _app.CurrentCleanPlate;
+        _forgetPlate.Enabled = _usePlate.Enabled = plate is not null;
+        if (plate is null)
+        {
+            _plateStatus.ForeColor = SystemColors.ControlText;
+            _plateStatus.Text = "Not captured for this camera yet.";
+        }
+        else if (_plateState == CleanPlateState.LooksOutdated && _usePlate.Checked)
+        {
+            _plateStatus.ForeColor = Color.Firebrick;
+            _plateStatus.Text = "The room no longer matches the empty-room picture. Did the camera move? Capture it again.";
+        }
+        else
+        {
+            _plateStatus.ForeColor = SystemColors.ControlText;
+            _plateStatus.Text = $"Captured {plate.CapturedUtc.ToLocalTime():d MMM, HH:mm}.";
+        }
     }
 
     private void ShowWyze()
@@ -363,7 +422,8 @@ public sealed class MainForm : Form
             BackgroundMode.Fallback => $"Background: fallback ({Describe(st.Background ?? SourceState.Idle, st.BackgroundError)})",
             _ => "Background: fallback image",
         };
-        _statusEngine.Text = $"{st.OutputFps:0} fps · {st.Segmenter}";
+        _statusEngine.Text = $"{st.OutputFps:0} fps · {st.Segmenter}" + (st.CleanPlate == CleanPlateState.Off ? "" : " + empty room");
+        if (st.CleanPlate != _plateState) { _plateState = st.CleanPlate; UpdatePlateStatus(); }
         _preview.Overlay = st.BackgroundMode == BackgroundMode.Fallback ? "Live background offline — reconnecting…" : null;
     }
 
