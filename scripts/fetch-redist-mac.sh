@@ -15,18 +15,21 @@ auth=()
 
 # --- go2rtc -------------------------------------------------------------------
 release="$(curl -fsSL "${auth[@]}" "https://api.github.com/repos/AlexxIT/go2rtc/releases/tags/$GO2RTC_VERSION")"
-read -r url digest < <(python3 -c '
-import json,sys
+read -r name url digest < <(python3 -c '
+import json,re,sys
 r=json.load(sys.stdin)
-a=[a for a in r["assets"] if a["name"]=="go2rtc_mac_arm64.zip"]
-if not a: sys.exit("go2rtc_mac_arm64.zip not found")
+names=[a["name"] for a in r["assets"]]
+a=[a for a in r["assets"] if re.search(r"(mac|darwin|osx).*arm64", a["name"], re.I)]
+if not a: sys.exit("No Apple Silicon go2rtc in this release; assets: " + ", ".join(names))
 d=a[0].get("digest") or ""
-if not d.startswith("sha256:"): sys.exit("GitHub reports no SHA-256 digest for go2rtc_mac_arm64.zip")
-print(a[0]["browser_download_url"], d[7:])' <<<"$release")
-curl -fsSL -o "$WORK/go2rtc.zip" "$url"
-echo "$digest  $WORK/go2rtc.zip" | shasum -a 256 -c -
-unzip -q -o "$WORK/go2rtc.zip" -d "$WORK/go2rtc"
-find "$WORK/go2rtc" -type f -name 'go2rtc*' ! -name '*.zip' -exec cp {} "$OUT/go2rtc" \; -quit
+if not d.startswith("sha256:"): sys.exit("GitHub reports no SHA-256 digest for " + a[0]["name"])
+print(a[0]["name"], a[0]["browser_download_url"], d[7:])' <<<"$release")
+echo "go2rtc: $name"
+curl -fsSL -o "$WORK/go2rtc.dl" "$url"
+echo "$digest  $WORK/go2rtc.dl" | shasum -a 256 -c -
+mkdir -p "$WORK/go2rtc"
+if [[ "$name" == *.zip ]]; then unzip -q -o "$WORK/go2rtc.dl" -d "$WORK/go2rtc"; else cp "$WORK/go2rtc.dl" "$WORK/go2rtc/go2rtc"; fi
+find "$WORK/go2rtc" -type f -name 'go2rtc*' -exec cp {} "$OUT/go2rtc" \; -quit
 chmod +x "$OUT/go2rtc"
 
 # --- ffmpeg -------------------------------------------------------------------
