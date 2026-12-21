@@ -11,6 +11,21 @@ on:
         default: ""
 
 jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Native code (Swift)
+        run: |
+          swift --version
+          mkdir -p build/native
+          swiftc -O -target arm64-apple-macos13.0 -emit-library -module-name LiveBackdropMac \
+            native/mac/Bridge/*.swift -o build/native/libLiveBackdropMac.dylib
+          swiftc -O -target arm64-apple-macos13.0 -module-name CameraExtension \
+            native/mac/CameraExtension/*.swift -o build/native/camera
+          nm -gU build/native/libLiveBackdropMac.dylib | grep ' _lb_'
+
   windows:
     runs-on: windows-latest
     permissions:

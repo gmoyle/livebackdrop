@@ -294,7 +294,7 @@ public sealed class MainForm : Form
         _dayStatus.Visible = _alwaysDay.Checked;
         _dayStatus.Text = _app.Settings.BackgroundCameraId is null ? "Choose a live background first."
             : at is { } t ? $"Daytime recording from {t:ddd d MMM, HH:mm}. It's refreshed weekly."
-            : "No daytime recording yet: it's made automatically between 10:00 and 16:00 while LiveBackdrop is running.";
+            : "No daytime recording yet: one is made automatically the first time the light is good while LiveBackdrop is running.";
         _dayForget.Visible = _alwaysDay.Checked && at is not null;
     }
 

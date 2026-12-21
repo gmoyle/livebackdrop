@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>__APP_ID__</string>
+	<key>CFBundleName</key>
+	<string>LiveBackdrop</string>
+	<key>CFBundleDisplayName</key>
+	<string>LiveBackdrop</string>
+	<key>CFBundleExecutable</key>
+	<string>LiveBackdrop</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__VERSION__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.video</string>
+	<!-- A menu bar app: no Dock icon until a window is open. -->
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>LiveBackdrop uses your camera to put you in front of your live background. The video stays on this Mac.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>LiveBackdrop finds and streams the network cameras you choose as a background.</string>
+	<key>NSSystemExtensionUsageDescription</key>
+	<string>LiveBackdrop Camera is the virtual camera meeting apps see.</string>
+	<key>LBCameraExtensionIdentifier</key>
+	<string>__EXT_ID__</string>
+</dict>
+</plist>
