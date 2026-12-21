@@ -30,21 +30,12 @@ public sealed class PlateKeyer
     private byte[]? _scratch;
     private AlphaMask? _near, _support, _smallA, _smallB;
     private byte[]? _smallScratch;
-    private double _outdated;
     private readonly byte[] _lutB = new byte[256], _lutG = new byte[256], _lutR = new byte[256];
-
-    /// <summary>
-    /// Smoothed fraction of the "definitely background" area that no longer
-    /// matches the plate. Persistently high means the camera moved or the room
-    /// changed, and the plate should be recaptured.
-    /// </summary>
-    public double OutdatedFraction => _outdated;
 
     public void Reset()
     {
         _gB = _gG = _gR = 1;
         _prevDiff = null;
-        _outdated = 0;
     }
 
     /// <summary>tolerance 0-100 → base distance threshold.</summary>
@@ -82,17 +73,7 @@ public sealed class PlateKeyer
             int i = y * w, k = i * 4;
             for (int x = 0; x < w; x++, i++, k += 4)
             {
-                int b = f[k], g = f[k + 1], r = f[k + 2];
-                int pb = lb[p[k]], pg = lg[p[k + 1]], pr = lr[p[k + 2]];
-                int Y = (29 * b + 150 * g + 77 * r) >> 8;
-                int pY = (29 * pb + 150 * pg + 77 * pr) >> 8;
-                int dY = Y - pY;
-                int luma = dY < 0 ? -dY / 3 : dY;                   // shadows count a third
-                // Colour relative to brightness, so a shadowed wall still matches.
-                int dn = Math.Max(Y, 32), pdn = Math.Max(pY, 32);
-                int chroma = Math.Abs((b - Y) * 128 / dn - (pb - pY) * 128 / pdn)
-                           + Math.Abs((r - Y) * 128 / dn - (pr - pY) * 128 / pdn);
-                int dist = Math.Max(luma, chroma * 3 / 2);
+                int dist = Distance(f[k], f[k + 1], f[k + 2], lb[p[k]], lg[p[k + 1]], lr[p[k + 2]]);
                 int lo = baseThreshold + noise[i] * 5 / 2;
                 int v = (dist - lo) * 255 / ramp;
                 o[i] = (byte)Math.Clamp(v, 0, 255);
@@ -107,6 +88,24 @@ public sealed class PlateKeyer
 
         if (_prevDiff is null || _prevDiff.Length != o.Length) _prevDiff = new byte[o.Length];
         Buffer.BlockCopy(o, 0, _prevDiff, 0, o.Length);
+    }
+
+    /// <summary>
+    /// How different a live pixel is from the (gain-corrected) plate pixel.
+    /// Darkening counts a third as much as brightening, so shadows stay background,
+    /// and colour is compared relative to brightness, so a shadowed wall keeps its hue.
+    /// </summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static int Distance(int b, int g, int r, int pb, int pg, int pr)
+    {
+        int Y = (29 * b + 150 * g + 77 * r) >> 8;
+        int pY = (29 * pb + 150 * pg + 77 * pr) >> 8;
+        int dY = Y - pY;
+        int luma = dY < 0 ? -dY / 3 : dY;
+        int dn = Math.Max(Y, 32), pdn = Math.Max(pY, 32);
+        int chroma = Math.Abs((b - Y) * 128 / dn - (pb - pY) * 128 / pdn)
+                   + Math.Abs((r - Y) * 128 / dn - (pr - pY) * 128 / pdn);
+        return Math.Max(luma, chroma * 3 / 2);
     }
 
     /// <summary>
@@ -153,7 +152,7 @@ public sealed class PlateKeyer
         if (ai.Width != diff.Width || ai.Height != diff.Height) throw new ArgumentException("Mask sizes differ.");
         if (!aiAvailable)
         {
-            diff.CopyTo(ai); // without the AI we can't tell the person from a changed room, so don't judge staleness
+            diff.CopyTo(ai);
             return;
         }
 
@@ -194,7 +193,6 @@ public sealed class PlateKeyer
                 a[i] = (byte)(Math.Max(keep, add) * 255 + 0.5f);
             }
         });
-        UpdateOutdated(diff, _near);
     }
 
     private const int Shrink = 4;
@@ -219,17 +217,4 @@ public sealed class PlateKeyer
         AlphaMask.Resize(small, result);
     }
 
-    private void UpdateOutdated(AlphaMask diff, AlphaMask near)
-    {
-        var d = diff.Data;
-        int bg = 0, changed = 0;
-        for (int i = 0; i < d.Length; i += 7)
-        {
-            if (near.Data[i] > 2) continue; // only judge far from the person
-            bg++;
-            if (d[i] > 128) changed++;
-        }
-        double fraction = bg < 100 ? _outdated : changed / (double)bg;
-        _outdated = _outdated * 0.9 + fraction * 0.1;
-    }
 }

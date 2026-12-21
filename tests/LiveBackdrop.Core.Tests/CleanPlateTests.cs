@@ -93,24 +93,37 @@ public class CleanPlateTests
             Assert.Equal(plate.Image.Data, back.Image.Data);
             Assert.Equal(plate.Noise.Data, back.Noise.Data);
             Assert.Equal(plate.CapturedUtc, back.CapturedUtc);
+            Assert.Equal(plate.Id, back.Id);
+            Assert.Equal(plate.Name, back.Name);
         }
         finally { File.Delete(path); }
     }
 
     [Fact]
-    public void Store_returns_null_for_missing_or_corrupt_files()
+    public void Store_keeps_several_pictures_per_camera_and_skips_damaged_files()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"lb-plates-{Guid.NewGuid():N}");
         var store = new CleanPlateStore(dir);
-        Assert.Null(store.TryLoad("abc"));
-        Directory.CreateDirectory(dir);
-        File.WriteAllText(store.PathFor("abc"), "junk");
-        Assert.Null(store.TryLoad("abc"));
-        store.Save("abc", PlateOf(Room()));
-        Assert.NotNull(store.TryLoad("abc"));
-        store.Delete("abc");
-        Assert.Null(store.TryLoad("abc"));
-        Directory.Delete(dir, true);
+        try
+        {
+            Assert.Empty(store.LoadAll("cam1"));
+            var day = PlateOf(Room()); day.Name = "Afternoon";
+            var night = PlateOf(Room()); night.Name = "Night";
+            store.Save("cam1", day);
+            store.Save("cam1", night);
+            store.Save("cam2", PlateOf(Room()));
+            File.WriteAllText(Path.Combine(store.FolderFor("cam1"), "junk.plate"), "junk");
+
+            var all = store.LoadAll("cam1");
+            Assert.Equal(new[] { "Afternoon", "Night" }, all.Select(p => p.Name).OrderBy(n => n));
+            Assert.Single(store.LoadAll("cam2"));
+
+            store.Rename("cam1", night.Id, "Lamp on");
+            Assert.Contains(store.LoadAll("cam1"), p => p.Name == "Lamp on");
+            store.Delete("cam1", day.Id);
+            Assert.Equal("Lamp on", Assert.Single(store.LoadAll("cam1")).Name);
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }
 
     [Fact]
@@ -183,30 +196,54 @@ public class CleanPlateTests
     }
 
     [Fact]
-    public void Notices_when_the_room_no_longer_matches()
+    public void Matcher_scores_the_room_and_ignores_exposure_and_the_person()
     {
         var plate = PlateOf(Room());
-        var moved = new Frame(W, H);
-        moved.Fill(30, 200, 60); // camera now points at something else entirely
-        var keyer = new PlateKeyer();
-        var diff = new AlphaMask(W, H);
-        var ai = new AlphaMask(W, H);
-        for (int i = 0; i < 30; i++)
-        {
-            ai.Fill(0);
-            keyer.ComputeDifference(moved, plate, diff, 40);
-            keyer.Fuse(ai, diff, 80, aiAvailable: true);
-        }
-        Assert.True(keyer.OutdatedFraction > 0.5);
+        Assert.InRange(PlateMatcher.Score(Room(), plate, null, false, 40), 0, 0.02);
 
-        var fresh = new PlateKeyer();
-        for (int i = 0; i < 30; i++)
-        {
-            ai.Fill(0);
-            fresh.ComputeDifference(Room(), plate, diff, 40);
-            fresh.Fuse(ai, diff, 80, aiAvailable: true);
-        }
-        Assert.True(fresh.OutdatedFraction < 0.05);
+        var brighter = Room();
+        Rect(brighter, 0, 0, W, H, (b, g, r) => ((byte)Math.Min(255, b * 1.25), (byte)Math.Min(255, g * 1.25), (byte)Math.Min(255, r * 1.25)));
+        Assert.InRange(PlateMatcher.Score(brighter, plate, null, false, 40), 0, 0.05);
+
+        var moved = new Frame(W, H);
+        moved.Fill(30, 200, 60);
+        Assert.True(PlateMatcher.Score(moved, plate, null, false, 40) > 0.9);
+
+        // Someone in view: with their cut-out, only the room is judged.
+        var withPerson = Room();
+        Rect(withPerson, 100, 40, 180, 180, (_, _, _) => (60, 70, 160));
+        var cutout = new AlphaMask(W, H);
+        for (int y = 40; y < 180; y++) for (int x = 100; x < 180; x++) cutout.Data[y * W + x] = 255;
+        Assert.True(PlateMatcher.Score(withPerson, plate, null, false, 40) > 0.1);
+        Assert.InRange(PlateMatcher.Score(withPerson, plate, cutout, false, 40), 0, 0.02);
+
+        // Mirrored cut-out: the person is on the other side in mask coordinates.
+        var mirrored = new AlphaMask(W, H);
+        cutout.CopyTo(mirrored);
+        mirrored.MirrorHorizontally();
+        Assert.InRange(PlateMatcher.Score(withPerson, plate, mirrored, true, 40), 0, 0.02);
+    }
+
+    [Fact]
+    public void Matcher_cannot_judge_when_the_person_fills_the_frame()
+    {
+        var plate = PlateOf(Room());
+        var cutout = new AlphaMask(W, H);
+        cutout.Fill(255);
+        Assert.True(double.IsNaN(PlateMatcher.Score(Room(), plate, cutout, false, 40)));
+    }
+
+    [Fact]
+    public void Agreement_is_intersection_over_union()
+    {
+        var a = new AlphaMask(100, 100);
+        var b = new AlphaMask(100, 100);
+        Assert.Equal(1.0, PlateMatcher.Agreement(a, b)); // nobody in either
+        for (int i = 0; i < 5000; i++) a.Data[i] = 255;   // top half
+        for (int i = 2500; i < 7500; i++) b.Data[i] = 255; // middle half
+        Assert.InRange(PlateMatcher.Agreement(a, b), 0.32, 0.35); // 2500 / 7500
+        a.CopyTo(b);
+        Assert.Equal(1.0, PlateMatcher.Agreement(a, b));
     }
 
     [Fact]

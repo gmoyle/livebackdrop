@@ -24,12 +24,27 @@ public sealed class MainForm : Form
     private readonly CheckBox _mirror = new() { Text = "Mirror my camera", AutoSize = true };
     private readonly LabeledSlider _smoothing = new("Edge smoothing", 0, 95);
     private readonly LabeledSlider _feather = new("Edge softness", 0, 10);
-    private readonly CheckBox _usePlate = new() { Text = "Use it to help background removal", AutoSize = true };
+    private readonly ComboBox _cutoutMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly ListBox _plateList = new() { Width = 320, Height = 76, IntegralHeight = false };
+    private readonly Label _coverage = new() { AutoSize = true, MaximumSize = new Size(330, 0), ForeColor = SystemColors.GrayText };
     private readonly Label _plateStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
-    private readonly Button _forgetPlate = new() { Text = "Forget", AutoSize = true };
+    private readonly Button _renamePlate = new() { Text = "Rename…", AutoSize = true };
+    private readonly Button _removePlate = new() { Text = "Remove", AutoSize = true };
+    private readonly CheckBox _suggestPlates = new() { Text = "Suggest new pictures as the light changes", AutoSize = true };
+    private readonly Panel _plateBanner = new() { Dock = DockStyle.Top, Height = 40, Visible = false, BackColor = Color.FromArgb(222, 236, 255), Padding = new Padding(8) };
+    private readonly Label _plateBannerText = new() { AutoSize = true, Margin = new Padding(0, 6, 8, 0) };
+
+    private static readonly (CutoutMode Mode, string Text)[] CutoutModes =
+    {
+        (CutoutMode.Automatic, "Automatic (recommended)"),
+        (CutoutMode.AiAndEmptyRoom, "AI + empty room (most accurate)"),
+        (CutoutMode.EmptyRoomOnly, "Empty room only (fastest)"),
+        (CutoutMode.AiOnly, "AI only"),
+    };
     private readonly LabeledSlider _plateStrength = new("Trust the empty room", 0, 100, "%");
     private readonly LabeledSlider _plateTolerance = new("Tolerance", 0, 100);
     private CleanPlateState _plateState;
+    private string? _shownActivePlate;
     private readonly LabeledSlider _bgBrightness = new("Brightness", -100, 100);
     private readonly LabeledSlider _bgContrast = new("Contrast", -100, 100);
     private readonly LabeledSlider _bgSaturation = new("Saturation", -100, 100);
@@ -75,14 +90,21 @@ public sealed class MainForm : Form
         main.Controls.Add(Ui.Caption("Effects"));
         main.Controls.Add(_removal);
         main.Controls.Add(_blur);
-        var capture = new Button { Text = "Capture empty room…", AutoSize = true };
+        var capture = new Button { Text = "Add…", AutoSize = true };
         capture.Click += (_, _) => ShowCleanPlate();
-        _forgetPlate.Click += (_, _) => { _app.ForgetCleanPlate(); UpdatePlateStatus(); };
+        _renamePlate.Click += (_, _) => RenameSelectedPlate();
+        _removePlate.Click += (_, _) => RemoveSelectedPlate();
+        _plateList.SelectedIndexChanged += (_, _) => _renamePlate.Enabled = _removePlate.Enabled = _plateList.SelectedIndex >= 0;
         main.Controls.Add(Ui.Caption("Empty room"));
-        main.Controls.Add(Ui.Hint("Photograph the room with nobody in it and LiveBackdrop knows exactly what to remove, like a green screen. Recapture if you move the camera."));
+        main.Controls.Add(Ui.Hint("Photograph the room with nobody in it and LiveBackdrop knows exactly what to remove, like a green screen. Add a picture for each time of day or lighting; the best match is used automatically."));
+        main.Controls.Add(_plateList);
+        main.Controls.Add(Ui.Row(capture, _renamePlate, _removePlate));
+        main.Controls.Add(_coverage);
         main.Controls.Add(_plateStatus);
-        main.Controls.Add(Ui.Row(capture, _forgetPlate));
-        main.Controls.Add(_usePlate);
+        main.Controls.Add(Ui.Caption("Cut-out method"));
+        main.Controls.Add(_cutoutMode);
+        main.Controls.Add(Ui.Hint("Automatic uses the empty room alone when it matches the AI closely (much faster), both together when it doesn't, and the AI alone when the room no longer matches any picture."));
+        main.Controls.Add(_suggestPlates);
         main.Controls.Add(_mirror);
         main.Controls.Add(_recovery);
 
@@ -120,6 +142,13 @@ public sealed class MainForm : Form
         right.Controls.Add(_start);
 
         _modelBanner.Controls.Add(Ui.Row(_modelText, _modelButton));
+        var bannerCapture = new Button { Text = "Capture now…", AutoSize = true };
+        var bannerLater = new Button { Text = "Not now", AutoSize = true };
+        var bannerNever = new Button { Text = "Don't ask again", AutoSize = true };
+        bannerCapture.Click += (_, _) => { _plateBanner.Visible = false; ShowCleanPlate(); };
+        bannerLater.Click += (_, _) => { _plateBanner.Visible = false; _app.SnoozeCleanPlateSuggestion(); };
+        bannerNever.Click += (_, _) => { _plateBanner.Visible = false; Effects(s => s.SuggestCleanPlates = false); LoadFromSettings(); };
+        _plateBanner.Controls.Add(Ui.Row(_plateBannerText, bannerCapture, bannerLater, bannerNever));
         _modelButton.Click += async (_, _) => await DownloadModelAsync();
 
         var status = new StatusStrip();
@@ -131,6 +160,7 @@ public sealed class MainForm : Form
         Controls.Add(left);
         Controls.Add(right);
         Controls.Add(_modelBanner);
+        Controls.Add(_plateBanner);
         Controls.Add(status);
 
         // ---- Wiring -----------------------------------------------------
@@ -146,7 +176,10 @@ public sealed class MainForm : Form
         _blur.ValueChanged += (_, _) => Effects(s => s.BackgroundBlurPercent = _blur.Value);
         _smoothing.ValueChanged += (_, _) => Effects(s => s.MaskSmoothing = _smoothing.Value);
         _feather.ValueChanged += (_, _) => Effects(s => s.MaskFeather = _feather.Value);
-        _usePlate.CheckedChanged += (_, _) => Effects(s => s.UseCleanPlate = _usePlate.Checked);
+        foreach (var m in CutoutModes) _cutoutMode.Items.Add(m.Text);
+        _cutoutMode.SelectedIndexChanged += (_, _) => Effects(s => s.CutoutMode = CutoutModes[Math.Max(0, _cutoutMode.SelectedIndex)].Mode);
+        _suggestPlates.CheckedChanged += (_, _) => Effects(s => s.SuggestCleanPlates = _suggestPlates.Checked);
+        _app.CleanPlateSuggested += ShowPlateSuggestion;
         _plateStrength.ValueChanged += (_, _) => Effects(s => s.CleanPlateStrength = _plateStrength.Value);
         _plateTolerance.ValueChanged += (_, _) => Effects(s => s.CleanPlateTolerance = _plateTolerance.Value);
         foreach (var sl in new[] { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth })
@@ -174,12 +207,14 @@ public sealed class MainForm : Form
         base.OnVisibleChanged(e);
         if (Visible && !_previewHeld) { _previewHeld = true; _app.AcquirePreview(); CheckPrerequisites(); }
         else if (!Visible && _previewHeld) { _previewHeld = false; _app.ReleasePreview(); _preview.Clear(); }
+        _app.CanSuggestCleanPlate = Visible && WindowState != FormWindowState.Minimized;
     }
 
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
         // Minimising stops the preview work (the virtual camera keeps running).
+        _app.CanSuggestCleanPlate = Visible && WindowState != FormWindowState.Minimized;
         if (WindowState == FormWindowState.Minimized && _previewHeld) { _previewHeld = false; _app.ReleasePreview(); }
         else if (WindowState != FormWindowState.Minimized && Visible && !_previewHeld) { _previewHeld = true; _app.AcquirePreview(); }
     }
@@ -203,6 +238,7 @@ public sealed class MainForm : Form
             _app.FrameReady -= _preview.Submit;
             _app.StatusChanged -= ShowStatus;
             _app.SettingsChanged -= OnExternalSettingsChange;
+            _app.CleanPlateSuggested -= ShowPlateSuggestion;
         }
         base.Dispose(disposing);
     }
@@ -230,7 +266,8 @@ public sealed class MainForm : Form
             _blur.Value = s.BackgroundBlurPercent;
             _smoothing.Value = s.MaskSmoothing;
             _feather.Value = s.MaskFeather;
-            _usePlate.Checked = s.UseCleanPlate;
+            _cutoutMode.SelectedIndex = Math.Max(0, Array.FindIndex(CutoutModes, m => m.Mode == s.CutoutMode));
+            _suggestPlates.Checked = s.SuggestCleanPlates;
             _plateStrength.Value = s.CleanPlateStrength;
             _plateTolerance.Value = s.CleanPlateTolerance;
             UpdatePlateStatus();
@@ -328,23 +365,68 @@ public sealed class MainForm : Form
 
     private void UpdatePlateStatus()
     {
-        var plate = _app.CurrentCleanPlate;
-        _forgetPlate.Enabled = _usePlate.Enabled = plate is not null;
-        if (plate is null)
+        var plates = _app.CleanPlates;
+        var active = _app.LastStatus?.ActivePlate;
+        int keep = _plateList.SelectedIndex;
+        _plateList.BeginUpdate();
+        _plateList.Items.Clear();
+        foreach (var p in plates)
+        {
+            bool inUse = p.Name == active && _plateState != CleanPlateState.Off;
+            _plateList.Items.Add($"{p.Name}  ·  {p.CapturedUtc.ToLocalTime():d MMM, HH:mm}{(inUse ? "  (in use)" : "")}");
+        }
+        _plateList.SelectedIndex = Math.Min(keep, _plateList.Items.Count - 1);
+        _plateList.EndUpdate();
+        _renamePlate.Enabled = _removePlate.Enabled = _plateList.SelectedIndex >= 0;
+
+        var covered = PlateLibrary.Covered(plates);
+        _coverage.Text = plates.Count == 0 ? "" :
+            "Times of day: " + string.Join("  ", PlateLibrary.All.Select(t => (covered.Contains(t) ? "✓ " : "· ") + PlateLibrary.Name(t)));
+
+        if (plates.Count == 0)
         {
             _plateStatus.ForeColor = SystemColors.ControlText;
-            _plateStatus.Text = "Not captured for this camera yet.";
+            _plateStatus.Text = "No pictures for this camera yet. Click Add….";
         }
-        else if (_plateState == CleanPlateState.LooksOutdated && _usePlate.Checked)
+        else if (_plateState == CleanPlateState.LooksOutdated)
         {
             _plateStatus.ForeColor = Color.Firebrick;
-            _plateStatus.Text = "The room no longer matches the empty-room picture. Did the camera move? Capture it again.";
+            _plateStatus.Text = "The room doesn't match any picture now (did the camera move, or the light change?). Using the AI alone. Add a picture for how it looks now.";
         }
-        else
+        else _plateStatus.Text = "";
+    }
+
+    private CleanPlate? SelectedPlate =>
+        _plateList.SelectedIndex >= 0 && _plateList.SelectedIndex < _app.CleanPlates.Count ? _app.CleanPlates[_plateList.SelectedIndex] : null;
+
+    private void RenameSelectedPlate()
+    {
+        if (SelectedPlate is not { } p) return;
+        var name = Ui.Prompt(this, "Rename picture", "Name", p.Name);
+        if (name is null) return;
+        try { _app.RenameCleanPlate(p.Id, name); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Rename picture", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        UpdatePlateStatus();
+    }
+
+    private void RemoveSelectedPlate()
+    {
+        if (SelectedPlate is not { } p) return;
+        if (MessageBox.Show(this, $"Remove the empty-room picture \"{p.Name}\"?", "Remove picture", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        _app.DeleteCleanPlate(p.Id);
+        UpdatePlateStatus();
+    }
+
+    private void ShowPlateSuggestion(PlateLibrary.Reason reason)
+    {
+        var when = PlateLibrary.Name(PlateLibrary.Of(DateTime.Now)).ToLowerInvariant();
+        _plateBannerText.Text = reason switch
         {
-            _plateStatus.ForeColor = SystemColors.ControlText;
-            _plateStatus.Text = $"Captured {plate.CapturedUtc.ToLocalTime():d MMM, HH:mm}.";
-        }
+            PlateLibrary.Reason.FirstPicture => "Tip: a picture of the empty room makes background removal cleaner and faster.",
+            PlateLibrary.Reason.NewTimeOfDay => $"The room looks different this {when}. Add an empty-room picture for the {when}?",
+            _ => "The room doesn't match your empty-room pictures any more. Add one for how it looks now?",
+        };
+        _plateBanner.Visible = true;
     }
 
     private void ShowWyze()
@@ -422,8 +504,19 @@ public sealed class MainForm : Form
             BackgroundMode.Fallback => $"Background: fallback ({Describe(st.Background ?? SourceState.Idle, st.BackgroundError)})",
             _ => "Background: fallback image",
         };
-        _statusEngine.Text = $"{st.OutputFps:0} fps · {st.Segmenter}" + (st.CleanPlate == CleanPlateState.Off ? "" : " + empty room");
-        if (st.CleanPlate != _plateState) { _plateState = st.CleanPlate; UpdatePlateStatus(); }
+        _statusEngine.Text = $"{st.OutputFps:0} fps · " + st.Method switch
+        {
+            CutoutMethod.EmptyRoomOnly => $"empty room only ({st.ActivePlate})",
+            CutoutMethod.AiAndEmptyRoom => $"{st.Segmenter} + empty room ({st.ActivePlate})",
+            CutoutMethod.None => "background removal off",
+            _ => st.Segmenter,
+        };
+        if (st.CleanPlate != _plateState || st.ActivePlate != _shownActivePlate)
+        {
+            _plateState = st.CleanPlate;
+            _shownActivePlate = st.ActivePlate;
+            UpdatePlateStatus();
+        }
         _preview.Overlay = st.BackgroundMode == BackgroundMode.Fallback ? "Live background offline — reconnecting…" : null;
     }
 

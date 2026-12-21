@@ -143,8 +143,11 @@ public class PipelineTests
         // The fake camera never changes, so the "empty room" is exactly what it shows.
         var plate = await p.CaptureCleanPlateAsync(TimeSpan.FromMilliseconds(400));
         Assert.True(plate.MovingFraction < 0.01);
-        p.SetCleanPlate(plate);
-        await WaitUntil(() => p.Status.CleanPlate == CleanPlateState.Active);
+        plate.Name = "Test room";
+        p.Effects = p.Effects with { CutoutMode = CutoutMode.AiAndEmptyRoom };
+        p.SetCleanPlates(new[] { plate });
+        await WaitUntil(() => p.Status.CleanPlate == CleanPlateState.Active && p.Status.Method == CutoutMethod.AiAndEmptyRoom);
+        Assert.Equal("Test room", p.Status.ActivePlate);
         await Task.Delay(150);
 
         // The AI says the left half is a person, but nothing differs from the empty room,
@@ -155,10 +158,44 @@ public class PipelineTests
         Assert.Equal(40, G(f, W / 2 - 2, H / 2));
         Assert.Equal(40, G(f, 2, H / 2));
 
-        p.SetCleanPlate(null);
-        await WaitUntil(() => p.Status.CleanPlate == CleanPlateState.Off);
+        p.SetCleanPlates(Array.Empty<CleanPlate>());
+        await WaitUntil(() => p.Status.CleanPlate == CleanPlateState.Off && p.Status.Method == CutoutMethod.AiOnly);
         await Task.Delay(150);
         Assert.Equal(250, G(sink.Last!, W / 2 - 2, H / 2));
+    }
+
+    /// <summary>An AI that sees nobody (the fake camera shows an empty room), and counts its runs.</summary>
+    private sealed class Nobody : ISegmenter
+    {
+        public int Runs;
+        public string Description => "nobody";
+        public void Segment(Frame frame, AlphaMask mask) { Interlocked.Increment(ref Runs); mask.Fill(0); }
+        public void Reset() { }
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task Automatic_mode_drops_the_AI_once_the_empty_room_agrees_with_it()
+    {
+        var ai = new Nobody();
+        using var p = new BackdropPipeline(W, H, 30, new Factory(), () => ai,
+            new ReconnectPolicy(InitialDelay: TimeSpan.FromMilliseconds(20), StallTimeout: TimeSpan.FromSeconds(1)));
+        var sink = new CaptureSink();
+        p.AddSink(sink);
+        p.Effects = new EffectSettings(BackgroundRemoval: true, BlurPercent: 0, MaskSmoothing: 0, MaskFeather: 0, CutoutMode: CutoutMode.Automatic);
+        p.SetForeground(Cam("fg"));
+        p.Start();
+        await WaitUntil(() => p.Status.Foreground == SourceState.Live && sink.Count > 5);
+        Assert.Equal(CutoutMethod.AiOnly, p.Status.Method); // no empty-room picture yet
+
+        p.SetCleanPlates(new[] { await p.CaptureCleanPlateAsync(TimeSpan.FromMilliseconds(300)) });
+        await WaitUntil(() => p.Status.Method == CutoutMethod.EmptyRoomOnly, TimeSpan.FromSeconds(10));
+
+        // Now the AI only spot-checks: a burst of 3 frames every 2 seconds, nowhere near the frame rate.
+        int before = Volatile.Read(ref ai.Runs);
+        await Task.Delay(1500);
+        Assert.InRange(Volatile.Read(ref ai.Runs) - before, 0, CutoutController.CheckFrames);
+        Assert.Equal(CleanPlateState.Active, p.Status.CleanPlate);
     }
 
     [Fact]

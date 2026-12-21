@@ -77,38 +77,62 @@ Camera switches and effect changes are safe from any thread and take effect on
 the next frame. A segmenter that fails to load degrades to pass-through
 instead of stopping the pipeline.
 
-Empty-room image (clean plate)
-------------------------------
+Empty-room pictures (clean plates)
+----------------------------------
 
 `CleanPlateBuilder` averages about 1.5 s of the empty room into a `CleanPlate`.
 For each pixel it keeps the mean colour and how much its brightness
-flickered. The plate is stored per foreground camera under
-`%LocalAppData%\LiveBackdrop\plates`, in camera orientation (not mirrored).
+flickered. A camera can have up to 8 plates, each with a name and capture
+time. They're stored under `%LocalAppData%\LiveBackdrop\plates\<camera>\`,
+in camera orientation (not mirrored).
 
-On the segmentation thread, `PlateKeyer` works in two steps.
+**Choosing a plate.** `PlateMatcher.Score` checks every plate against the
+live frame about once a second. It uses a sparse grid, skips the area around
+the last cut-out, and corrects for exposure. The best plate is used; the
+current one is kept unless another is clearly better, to avoid flip-flopping.
+The best score is published as `PipelineStatus.RoomMismatch`.
 
-1. **Difference.** It compares the raw camera frame with the plate and gets
-   0 where the room is unchanged, 255 where something differs:
-   * Per-channel gains are measured each frame on last frame's background
-     pixels and applied to the plate first, which absorbs auto-exposure and
-     white-balance drift.
-   * Colour is compared relative to brightness, and darkening counts a third
-     as much as brightening, so shadows stay background.
+**Keying** (`PlateKeyer`) happens in two steps.
+
+1. **Difference.** It compares the frame with the plate and gets 0 where the
+   room is unchanged, 255 where something differs:
+   * Per-channel gains, measured on last frame's background, absorb
+     auto-exposure and white-balance drift.
+   * Colour is compared relative to brightness, and darkening counts a third,
+     so shadows stay background.
    * The threshold widens where the pixel flickered during capture.
-   * A small blur and a re-sharpen remove speckle.
 2. **Fusion with the AI mask.** Quarter-resolution wide blurs give "near the
-   person" (AI), "deep inside the person" (AI) and "lots changed nearby"
-   (difference). Then:
-   * the AI's alpha is reduced where the room is unchanged;
-   * the difference is added near the person;
-   * the AI wins deep inside the outline wherever plenty changed nearby,
-     which protects a wall-coloured shirt but not a lamp the AI took for a
-     person.
+   person", "deep inside" and "lots changed nearby". The keyer then:
+   * removes AI alpha where the room is unchanged;
+   * adds the difference near the person;
+   * lets the AI win deep inside the outline where plenty changed around it.
 
-   Without a model, the difference alone is the mask.
+**Choosing the method** (`CutoutController`, pure logic with an injected
+clock). In *Automatic*:
 
-If much of the area far from the person stops matching for a few seconds,
-the status reports *LooksOutdated* and the UI suggests recapturing.
+* If no plate matches (mismatch above 15% for 2 s), it uses the AI only,
+  until a plate matches again (below 8% for 2 s).
+* Otherwise it uses AI + empty room. It measures agreement (IoU) between the
+  AI and the difference, and once that averages 94% or more over 12 frames,
+  it switches to the empty room only.
+* In empty-room-only mode, the AI spot-checks with a 3-frame burst every 2 s.
+  It's reset first, because its recurrent state is stale. A check below 88%
+  agreement, or the room drifting above 8% mismatch, brings the AI straight
+  back.
+
+The other modes force a method.
+
+**Building the library** (`PlateLibrary`). Plates are tagged with the time of
+day (morning, afternoon, evening, night). A capture is suggested in three
+cases:
+
+* there's no plate yet;
+* nothing matches;
+* the room is somewhat off (above 8%) at a time of day with no plate.
+
+The condition must hold for a while first, and only while the main window is
+visible, never from the tray mid-meeting. "Not now" lasts until the time of
+day changes.
 
 Virtual camera
 --------------

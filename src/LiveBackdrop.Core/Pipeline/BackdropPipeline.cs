@@ -42,9 +42,12 @@ public sealed class BackdropPipeline : IDisposable
     private string _segmenterDescription = "Not loaded";
     private bool _segmenterFailed;
 
-    private volatile CleanPlate? _plate;
-    private int _plateVersion;
+    private volatile CleanPlate[] _plates = Array.Empty<CleanPlate>();
+    private int _platesVersion;
     private volatile CleanPlateState _plateState = CleanPlateState.Off;
+    private volatile CutoutMethod _method = CutoutMethod.None;
+    private volatile string? _activePlate;
+    private double _roomMismatch = double.NaN; // written by the segmentation thread only
 
     private double _outFps, _segFps;
     private BackgroundMode _bgMode = BackgroundMode.Static;
@@ -134,18 +137,19 @@ public sealed class BackdropPipeline : IDisposable
     }
 
     /// <summary>
-    /// The empty-room image for the current foreground camera, or null. It's
+    /// The saved empty-room pictures for the current foreground camera (any
+    /// number; empty for none). The best match is picked automatically. They're
     /// rescaled to the output size if needed.
     /// </summary>
-    public void SetCleanPlate(CleanPlate? plate)
+    public void SetCleanPlates(IEnumerable<CleanPlate> plates)
     {
-        _plate = plate?.ResizedTo(_w, _h);
-        Interlocked.Increment(ref _plateVersion);
-        if (plate is null) _plateState = CleanPlateState.Off;
+        _plates = plates.Select(p => p.ResizedTo(_w, _h)).ToArray();
+        Interlocked.Increment(ref _platesVersion);
+        if (_plates.Length == 0) { _plateState = CleanPlateState.Off; _activePlate = null; }
         PublishStatus();
     }
 
-    public bool HasCleanPlate => _plate is not null;
+    public bool HasCleanPlate => _plates.Length > 0;
 
     /// <summary>
     /// Averages the foreground camera for <paramref name="duration"/> into an
@@ -239,7 +243,8 @@ public sealed class BackdropPipeline : IDisposable
                 _running,
                 fg?.State ?? SourceState.Idle, fg?.LastError,
                 bg?.State, bg?.LastError,
-                _bgMode, _outFps, _segFps, _segmenterDescription, _plateState);
+                _bgMode, _outFps, _segFps, _segmenterDescription, _plateState, _method, _activePlate,
+                double.IsNaN(Volatile.Read(ref _roomMismatch)) ? null : Volatile.Read(ref _roomMismatch));
         }
     }
 
@@ -301,8 +306,12 @@ public sealed class BackdropPipeline : IDisposable
         var refiner = new MaskRefiner();
         var keyer = new PlateKeyer();
         var diff = new AlphaMask(_w, _h);
-        int keyerPlateVersion = -1;
-        long outdatedSince = 0;
+        var lastCutout = new AlphaMask(_w, _h);
+        bool haveLastCutout = false;
+        var controller = new CutoutController();
+        int platesVersion = -1;
+        CleanPlate? plate = null;
+        long lastMatchCheck = long.MinValue / 2, lastAiRun = long.MinValue / 2;
         ResilientFrameSource? lastFg = null;
         long fgSeq = 0, produced = 0;
 
@@ -314,7 +323,7 @@ public sealed class BackdropPipeline : IDisposable
                 lock (_gate) fg = _fg;
                 if (!ReferenceEquals(fg, lastFg))
                 {
-                    lastFg = fg; fgSeq = 0; refiner.Reset(); keyer.Reset();
+                    lastFg = fg; fgSeq = 0; refiner.Reset(); keyer.Reset(); controller.Reset(); haveLastCutout = false;
                     lock (_slotGate) _published = null;
                 }
 
@@ -334,25 +343,65 @@ public sealed class BackdropPipeline : IDisposable
                 if (fx.BackgroundRemoval)
                 {
                     var segmenter = EnsureSegmenter();
-                    segmenter.Segment(work.Frame, work.Mask);
+                    bool aiAvailable = segmenter is not PassThroughSegmenter;
+                    long now = Environment.TickCount64;
 
-                    var plate = _plate;
-                    if (plate is not null && fx.UseCleanPlate)
+                    // Which saved empty-room picture fits best, and how well? About once a second.
+                    var plates = _plates;
+                    int version = Volatile.Read(ref _platesVersion);
+                    if (version != platesVersion)
                     {
-                        int version = Volatile.Read(ref _plateVersion);
-                        if (version != keyerPlateVersion) { keyer.Reset(); keyerPlateVersion = version; outdatedSince = 0; }
+                        platesVersion = version; plate = null; controller.Reset(); keyer.Reset();
+                        lastMatchCheck = long.MinValue / 2;
+                    }
+                    bool platesInUse = plates.Length > 0 && fx.CutoutMode != CutoutMode.AiOnly;
+                    if (platesInUse && now - lastMatchCheck >= 1000)
+                    {
+                        lastMatchCheck = now;
+                        var best = PickPlate(raw, plates, plate, haveLastCutout ? lastCutout : null, fx, out double mismatch);
+                        if (!ReferenceEquals(best, plate))
+                        {
+                            plate = best; keyer.Reset(); _activePlate = best.Name;
+                            _log.Info($"Empty room: using \"{best.Name}\"");
+                            PublishStatus();
+                        }
+                        if (!double.IsNaN(mismatch))
+                        {
+                            double prev = _roomMismatch;
+                            Volatile.Write(ref _roomMismatch, double.IsNaN(prev) ? mismatch : prev * 0.6 + mismatch * 0.4);
+                        }
+                        controller.ReportMatch(now, mismatch);
+                    }
+                    if (plates.Length == 0) { plate = null; Volatile.Write(ref _roomMismatch, double.NaN); }
+
+                    var plan = controller.Next(now, fx.CutoutMode, plate is not null, aiAvailable);
+                    if (plan.RunAi)
+                    {
+                        if (now - lastAiRun > 1000) segmenter.Reset(); // its frame-to-frame memory is stale
+                        segmenter.Segment(work.Frame, work.Mask);
+                        lastAiRun = now;
+                    }
+                    if (plan.UsePlate && plate is not null)
+                    {
                         keyer.ComputeDifference(raw, plate, diff, fx.CleanPlateTolerance); // camera orientation
                         if (fx.Mirror) diff.MirrorHorizontally();                         // match the AI mask
-                        bool aiAvailable = segmenter is not PassThroughSegmenter;
-                        keyer.Fuse(work.Mask, diff, fx.CleanPlateStrength, aiAvailable);
-                        SetPlateState(keyer.OutdatedFraction > 0.2, ref outdatedSince);
+                        if (plan.RunAi && aiAvailable)
+                        {
+                            if (plan.Measure) controller.ReportAgreement(PlateMatcher.Agreement(work.Mask, diff));
+                            keyer.Fuse(work.Mask, diff, fx.CleanPlateStrength, aiAvailable: true);
+                        }
+                        else diff.CopyTo(work.Mask);
                     }
-                    else if (_plateState != CleanPlateState.Off) { _plateState = CleanPlateState.Off; PublishStatus(); }
+                    UpdateCutoutStatus(controller, platesInUse);
+
                     int feather = fx.MaskFeather <= 0 ? 0 : Math.Max(1, fx.MaskFeather * _h / 720);
                     refiner.Refine(work.Mask, fx.MaskSmoothing, feather);
+                    work.Mask.CopyTo(lastCutout);
+                    haveLastCutout = true;
                     work.HasMask = true;
                     Interlocked.Increment(ref _segCount);
                 }
+                else if (_method != CutoutMethod.None) { _method = CutoutMethod.None; PublishStatus(); }
                 _fgColor.Apply(work.Frame, fx.Fg);
                 work.Sequence = ++produced;
 
@@ -367,14 +416,42 @@ public sealed class BackdropPipeline : IDisposable
         }
     }
 
-    /// <summary>Reports "looks outdated" only after it has persisted for a few seconds.</summary>
-    private void SetPlateState(bool mismatch, ref long since)
+    /// <summary>
+    /// The best-matching saved picture. Sticks with the current one unless
+    /// another is clearly better, so it doesn't flip-flop.
+    /// </summary>
+    private static CleanPlate PickPlate(Frame raw, CleanPlate[] plates, CleanPlate? current, AlphaMask? cutout, EffectSettings fx, out double bestMismatch)
     {
-        long now = Environment.TickCount64;
-        if (!mismatch) since = 0;
-        else if (since == 0) since = now;
-        var state = mismatch && now - since > 4000 ? CleanPlateState.LooksOutdated : CleanPlateState.Active;
-        if (state != _plateState) { _plateState = state; PublishStatus(); }
+        CleanPlate best = current is not null && plates.Contains(current) ? current : plates[0];
+        double bestScore = double.MaxValue, currentScore = double.NaN;
+        foreach (var p in plates)
+        {
+            double score = PlateMatcher.Score(raw, p, cutout, fx.Mirror, fx.CleanPlateTolerance);
+            if (double.IsNaN(score)) continue;
+            if (ReferenceEquals(p, current)) currentScore = score;
+            if (score < bestScore) { bestScore = score; best = p; }
+        }
+        if (bestScore == double.MaxValue) { bestMismatch = double.NaN; return current ?? plates[0]; }
+        if (current is not null && !double.IsNaN(currentScore) && currentScore - bestScore < 0.03)
+        {
+            bestMismatch = currentScore;
+            return current;
+        }
+        bestMismatch = bestScore;
+        return best;
+    }
+
+    private void UpdateCutoutStatus(CutoutController controller, bool platesInUse)
+    {
+        var state = !platesInUse ? CleanPlateState.Off
+            : controller.RoomMatches ? CleanPlateState.Active : CleanPlateState.LooksOutdated;
+        var method = controller.Method;
+        if (state != _plateState || method != _method)
+        {
+            _plateState = state;
+            _method = method;
+            PublishStatus();
+        }
     }
 
     private readonly ColorCorrector _fgColor = new();

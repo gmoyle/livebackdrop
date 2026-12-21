@@ -32,4 +32,7 @@ public sealed record PipelineStatus(
     double OutputFps,
     double SegmentationFps,
     string Segmenter,
-    CleanPlateState CleanPlate = CleanPlateState.Off);
+    CleanPlateState CleanPlate = CleanPlateState.Off,
+    CutoutMethod Method = CutoutMethod.None,
+    string? ActivePlate = null,
+    double? RoomMismatch = null);

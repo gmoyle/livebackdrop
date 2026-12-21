@@ -12,6 +12,7 @@ public sealed class CleanPlateForm : Form
     private readonly AppController _app;
     private readonly PreviewControl _preview = new() { Width = 640, Height = 360 };
     private readonly Label _message = new() { AutoSize = true, MaximumSize = new Size(640, 0), Margin = new Padding(0, 8, 0, 8) };
+    private readonly TextBox _name = new() { Width = 200 };
     private readonly ComboBox _delay = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
     private readonly CheckBox _sound = new() { Text = "Beep each second", AutoSize = true, Checked = true, Margin = new Padding(12, 6, 0, 0) };
     private readonly Button _start = new() { Text = "Start countdown", AutoSize = true };
@@ -40,11 +41,13 @@ public sealed class CleanPlateForm : Form
         foreach (var s in new[] { 3, 5, 10, 15 }) _delay.Items.Add($"{s} seconds");
         _delay.SelectedIndex = 2;
         _message.Text = Intro;
+        _name.Text = app.SuggestCleanPlateName();
 
         var col = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
         col.Controls.Add(_preview);
         col.Controls.Add(_message);
-        col.Controls.Add(Ui.Row(new Label { Text = "Countdown", AutoSize = true, Margin = new Padding(0, 6, 6, 0) }, _delay, _sound));
+        col.Controls.Add(Ui.Row(new Label { Text = "Name", AutoSize = true, Margin = new Padding(0, 6, 6, 0) }, _name,
+            new Label { Text = "Countdown", AutoSize = true, Margin = new Padding(16, 6, 6, 0) }, _delay, _sound));
         col.Controls.Add(Ui.Row(_start, _use, _cancel));
         Controls.Add(col);
         CancelButton = _cancel;
@@ -53,6 +56,7 @@ public sealed class CleanPlateForm : Form
         _use.Click += (_, _) =>
         {
             if (_result is null) return;
+            _result.Name = string.IsNullOrWhiteSpace(_name.Text) ? _app.SuggestCleanPlateName() : _name.Text.Trim();
             try { _app.SaveCleanPlate(_result); }
             catch (Exception ex) { MessageBox.Show(this, "Couldn't save it: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             DialogResult = DialogResult.OK;

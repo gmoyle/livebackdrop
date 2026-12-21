@@ -59,7 +59,7 @@ public sealed class AppController : IDisposable
             _go2rtc = new Go2RtcHost(go2rtc, Path.Combine(Path.GetTempPath(), "LiveBackdrop-relay-" + Environment.ProcessId), log);
         else
             log.Warn("go2rtc.exe not found next to LiveBackdrop: Wyze cameras won't stream.");
-        CurrentCleanPlate = _plates.TryLoad(settings.ForegroundCameraId);
+        CleanPlates = _plates.LoadAll(settings.ForegroundCameraId);
     }
 
     public bool HasWyzeSupport => _go2rtc is not null;
@@ -102,12 +102,12 @@ public sealed class AppController : IDisposable
             () => new RvmSegmenter(ModelStore.Find(s.ModelPath) ?? throw new FileNotFoundException("The background-removal model hasn't been downloaded yet."),
                 s.SegmentationWidth, aspect, s.UseGpu, Log),
             Policy(), Log);
-        _pipeline.StatusChanged += st => _ui.Post(_ => { LastStatus = st; StatusChanged?.Invoke(st); }, null);
+        _pipeline.StatusChanged += st => _ui.Post(_ => { LastStatus = st; StatusChanged?.Invoke(st); ConsiderSuggestingCleanPlate(st); }, null);
         _pipeline.FrameReady += f => FrameReady?.Invoke(f);
         _pipeline.Effects = EffectSettings.From(s);
         _pipeline.SetForeground(s.FindCamera(s.ForegroundCameraId));
         _pipeline.SetBackground(s.FindCamera(s.BackgroundCameraId));
-        LoadCleanPlate();
+        LoadCleanPlates();
         if (_vcam is not null) _pipeline.AddSink(_vcam);
         _ = LoadFallbackAsync();
     }
@@ -137,7 +137,7 @@ public sealed class AppController : IDisposable
     {
         Settings.ForegroundCameraId = cameraId;
         _pipeline?.SetForeground(Settings.FindCamera(cameraId));
-        LoadCleanPlate();
+        LoadCleanPlates();
         Changed();
     }
 
@@ -180,13 +180,20 @@ public sealed class AppController : IDisposable
     private readonly CleanPlateStore _plates = new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiveBackdrop", "plates"));
 
-    /// <summary>The saved empty-room image for the current foreground camera, if any.</summary>
-    public CleanPlate? CurrentCleanPlate { get; private set; }
+    /// <summary>The saved empty-room pictures for the current foreground camera, oldest first.</summary>
+    public IReadOnlyList<CleanPlate> CleanPlates { get; private set; } = Array.Empty<CleanPlate>();
 
-    private void LoadCleanPlate()
+    /// <summary>Raised (on the UI thread) when it's a good moment to capture another empty-room picture.</summary>
+    public event Action<PlateLibrary.Reason>? CleanPlateSuggested;
+
+    /// <summary>Set by the main window: suggestions are only made while you can see it (never mid-meeting).</summary>
+    public bool CanSuggestCleanPlate { get; set; }
+
+    private void LoadCleanPlates()
     {
-        CurrentCleanPlate = _plates.TryLoad(Settings.ForegroundCameraId);
-        _pipeline?.SetCleanPlate(CurrentCleanPlate);
+        CleanPlates = _plates.LoadAll(Settings.ForegroundCameraId);
+        _pipeline?.SetCleanPlates(CleanPlates);
+        _suggestSince = -1;
     }
 
     /// <summary>
@@ -196,6 +203,8 @@ public sealed class AppController : IDisposable
     public async Task<CleanPlate> CaptureCleanPlateAsync(IProgress<double>? progress, CancellationToken ct)
     {
         if (Settings.ForegroundCameraId is null) throw new InvalidOperationException("Choose your foreground camera first.");
+        if (CleanPlates.Count >= CleanPlateStore.MaxPerCamera)
+            throw new InvalidOperationException($"This camera already has {CleanPlateStore.MaxPerCamera} empty-room pictures. Remove one first.");
         AcquirePreview(); // make sure the camera is running
         try
         {
@@ -205,21 +214,64 @@ public sealed class AppController : IDisposable
         finally { ReleasePreview(); }
     }
 
+    public string SuggestCleanPlateName() => PlateLibrary.SuggestName(CleanPlates, DateTime.Now);
+
     public void SaveCleanPlate(CleanPlate plate)
     {
         var id = Settings.ForegroundCameraId ?? throw new InvalidOperationException("No foreground camera.");
         _plates.Save(id, plate);
-        Log.Info($"Saved empty-room image for {Settings.FindCamera(id)?.Name}");
-        if (!Settings.UseCleanPlate) { Settings.UseCleanPlate = true; ApplyEffects(); }
-        LoadCleanPlate();
+        Log.Info($"Saved empty-room picture \"{plate.Name}\" for {Settings.FindCamera(id)?.Name}");
+        if (Settings.CutoutMode == CutoutMode.AiOnly) { Settings.CutoutMode = CutoutMode.Automatic; ApplyEffects(); }
+        Settings.CleanPlateSnoozeUntil = null;
+        LoadCleanPlates();
         Changed();
     }
 
-    public void ForgetCleanPlate()
+    public void DeleteCleanPlate(string plateId)
     {
-        if (Settings.ForegroundCameraId is { } id) _plates.Delete(id);
-        LoadCleanPlate();
+        if (Settings.ForegroundCameraId is { } id) _plates.Delete(id, plateId);
+        LoadCleanPlates();
         Changed();
+    }
+
+    public void RenameCleanPlate(string plateId, string name)
+    {
+        if (Settings.ForegroundCameraId is not { } id || string.IsNullOrWhiteSpace(name)) return;
+        _plates.Rename(id, plateId, name.Trim());
+        LoadCleanPlates();
+        Changed();
+    }
+
+    /// <summary>"Not now": quiet until the time of day changes.</summary>
+    public void SnoozeCleanPlateSuggestion()
+    {
+        Settings.CleanPlateSnoozeUntil = PlateLibrary.SnoozeEnd(DateTime.Now);
+        Changed();
+    }
+
+    private long _suggestSince = -1;
+    private PlateLibrary.Reason? _lastSuggestion;
+
+    /// <summary>
+    /// Called with each status update (about once a second). Suggests a capture
+    /// only after the reason has held for a while, with the camera live, the
+    /// window in view, and nothing suggested yet this time of day.
+    /// </summary>
+    private void ConsiderSuggestingCleanPlate(PipelineStatus st)
+    {
+        var s = Settings;
+        bool eligible = s.SuggestCleanPlates && s.BackgroundRemoval && CanSuggestCleanPlate
+            && s.CutoutMode != CutoutMode.AiOnly && st.Foreground == SourceState.Live;
+        var reason = eligible ? PlateLibrary.ShouldOffer(CleanPlates, DateTime.Now, st.RoomMismatch, s.CleanPlateSnoozeUntil) : null;
+        if (reason is null || reason == _lastSuggestion) { if (reason is null) { _suggestSince = -1; _lastSuggestion = null; } return; }
+
+        long now = Environment.TickCount64;
+        if (_suggestSince < 0) { _suggestSince = now; return; }
+        int holdMs = reason == PlateLibrary.Reason.FirstPicture ? 5_000 : 20_000;
+        if (now - _suggestSince < holdMs) return;
+
+        _lastSuggestion = reason;
+        CleanPlateSuggested?.Invoke(reason.Value);
     }
 
     /// <summary>Background choices in hotkey order: index 0 = fallback only, then live cameras.</summary>

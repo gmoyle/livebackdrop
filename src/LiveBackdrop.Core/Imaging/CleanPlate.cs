@@ -19,6 +19,12 @@ public sealed class CleanPlate
 
     public DateTime CapturedUtc { get; init; } = DateTime.UtcNow;
 
+    /// <summary>Stable id, also the file name.</summary>
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+
+    /// <summary>What the user called it ("Daytime", "Lamp on"…).</summary>
+    public string Name { get; set; } = "Empty room";
+
     /// <summary>Fraction of the picture that changed a lot during capture (someone still in shot, a door opening…).</summary>
     public double MovingFraction { get; init; }
 
@@ -40,12 +46,12 @@ public sealed class CleanPlate
         FrameScaler.CoverInto(Image.Data, Width, Height, Image.Stride, img);
         var noise = new AlphaMask(width, height);
         AlphaMask.Resize(Noise, noise);
-        return new CleanPlate(img, noise) { CapturedUtc = CapturedUtc, MovingFraction = MovingFraction };
+        return new CleanPlate(img, noise) { CapturedUtc = CapturedUtc, MovingFraction = MovingFraction, Id = Id, Name = Name };
     }
 
     // ---- Persistence ----------------------------------------------------
 
-    private const uint Magic = 0x31504C42; // "BLP1"
+    private const uint Magic = 0x32504C42; // "BLP2"
 
     public void Save(string path)
     {
@@ -54,6 +60,8 @@ public sealed class CleanPlate
         using (var w = new BinaryWriter(File.Create(tmp)))
         {
             w.Write(Magic);
+            w.Write(Id);
+            w.Write(Name);
             w.Write(Width);
             w.Write(Height);
             w.Write(CapturedUtc.ToBinary());
@@ -68,6 +76,7 @@ public sealed class CleanPlate
     {
         using var r = new BinaryReader(File.OpenRead(path));
         if (r.ReadUInt32() != Magic) throw new InvalidDataException("Not a LiveBackdrop clean plate.");
+        string id = r.ReadString(), name = r.ReadString();
         int w = r.ReadInt32(), h = r.ReadInt32();
         if (w <= 0 || h <= 0 || w > 8192 || h > 8192) throw new InvalidDataException("Bad clean plate size.");
         var captured = DateTime.FromBinary(r.ReadInt64());
@@ -76,7 +85,7 @@ public sealed class CleanPlate
         var noise = new AlphaMask(w, h);
         if (r.Read(img.Data, 0, img.Data.Length) != img.Data.Length || r.Read(noise.Data, 0, noise.Data.Length) != noise.Data.Length)
             throw new InvalidDataException("Clean plate file is truncated.");
-        return new CleanPlate(img, noise) { CapturedUtc = captured, MovingFraction = moving };
+        return new CleanPlate(img, noise) { CapturedUtc = captured, MovingFraction = moving, Id = id, Name = name };
     }
 }
 
@@ -141,29 +150,44 @@ public sealed class CleanPlateBuilder
     }
 }
 
-/// <summary>Clean plates on disk, one per foreground camera.</summary>
+/// <summary>Clean plates on disk: any number per foreground camera, one folder each.</summary>
 public sealed class CleanPlateStore
 {
+    public const int MaxPerCamera = 8;
     private readonly string _dir;
     public CleanPlateStore(string directory) => _dir = directory;
 
-    public string PathFor(string cameraId) =>
-        Path.Combine(_dir, new string(cameraId.Where(char.IsLetterOrDigit).ToArray()) + ".plate");
+    private static string Safe(string id) => new(id.Where(char.IsLetterOrDigit).ToArray());
 
-    public CleanPlate? TryLoad(string? cameraId)
+    public string FolderFor(string cameraId) => Path.Combine(_dir, Safe(cameraId));
+
+    /// <summary>All readable plates for a camera, oldest first. Damaged files are skipped.</summary>
+    public IReadOnlyList<CleanPlate> LoadAll(string? cameraId)
     {
-        if (string.IsNullOrEmpty(cameraId)) return null;
-        var path = PathFor(cameraId);
-        if (!File.Exists(path)) return null;
-        try { return CleanPlate.Load(path); }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or EndOfStreamException) { return null; }
+        if (string.IsNullOrEmpty(cameraId)) return Array.Empty<CleanPlate>();
+        var folder = FolderFor(cameraId);
+        if (!Directory.Exists(folder)) return Array.Empty<CleanPlate>();
+        var result = new List<CleanPlate>();
+        foreach (var file in Directory.GetFiles(folder, "*.plate"))
+        {
+            try { result.Add(CleanPlate.Load(file)); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or EndOfStreamException or UnauthorizedAccessException) { }
+        }
+        return result.OrderBy(p => p.CapturedUtc).ToList();
     }
 
-    public void Save(string cameraId, CleanPlate plate) => plate.Save(PathFor(cameraId));
+    public void Save(string cameraId, CleanPlate plate) => plate.Save(Path.Combine(FolderFor(cameraId), Safe(plate.Id) + ".plate"));
 
-    public void Delete(string cameraId)
+    public void Delete(string cameraId, string plateId)
     {
-        var path = PathFor(cameraId);
+        var path = Path.Combine(FolderFor(cameraId), Safe(plateId) + ".plate");
         if (File.Exists(path)) File.Delete(path);
+    }
+
+    public void Rename(string cameraId, string plateId, string name)
+    {
+        var plate = LoadAll(cameraId).FirstOrDefault(p => p.Id == plateId) ?? throw new FileNotFoundException("That empty-room picture no longer exists.");
+        plate.Name = name;
+        Save(cameraId, plate);
     }
 }

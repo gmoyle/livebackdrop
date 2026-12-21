@@ -12,7 +12,7 @@ public sealed record EffectSettings(
     bool Mirror = false,
     int MaskSmoothing = 35,
     int MaskFeather = 2,
-    bool UseCleanPlate = true,
+    CutoutMode CutoutMode = CutoutMode.Automatic,
     int CleanPlateStrength = 90,
     int CleanPlateTolerance = 40)
 {
@@ -22,5 +22,5 @@ public sealed record EffectSettings(
     public static EffectSettings From(AppSettings s) => new(
         s.BackgroundRemoval, s.BackgroundBlurPercent, s.BackgroundColor, s.ForegroundColor,
         s.MirrorForeground, s.MaskSmoothing, s.MaskFeather,
-        s.UseCleanPlate, s.CleanPlateStrength, s.CleanPlateTolerance);
+        s.CutoutMode, s.CleanPlateStrength, s.CleanPlateTolerance);
 }

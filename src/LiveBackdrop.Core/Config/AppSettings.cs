@@ -2,6 +2,16 @@ using LiveBackdrop.Core.Imaging;
 
 namespace LiveBackdrop.Core.Config;
 
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))]
+public enum CutoutMode
+{
+    /// <summary>Choose for me, based on how well the room matches the saved empty-room pictures.</summary>
+    Automatic,
+    AiAndEmptyRoom,
+    EmptyRoomOnly,
+    AiOnly,
+}
+
 /// <summary>Everything the user can configure. Serialised to settings.json.</summary>
 public sealed class AppSettings
 {
@@ -30,12 +40,16 @@ public sealed class AppSettings
     /// <summary>Edge softness in output pixels at 720p.</summary>
     public int MaskFeather { get; set; } = 2;
 
-    /// <summary>Use the captured empty-room image (if there is one for the foreground camera) to help the AI.</summary>
-    public bool UseCleanPlate { get; set; } = true;
+    /// <summary>How the cut-out is made. Automatic picks the fastest method that's accurate right now.</summary>
+    public CutoutMode CutoutMode { get; set; } = CutoutMode.Automatic;
     /// <summary>0-100: how much the empty-room image may override the AI.</summary>
     public int CleanPlateStrength { get; set; } = 90;
     /// <summary>0-100: how different a pixel must be from the empty room to count as you.</summary>
     public int CleanPlateTolerance { get; set; } = 40;
+    /// <summary>Offer to capture another empty-room picture when the room looks different at a new time of day.</summary>
+    public bool SuggestCleanPlates { get; set; } = true;
+    /// <summary>"Not now" on a suggestion: no more until this local time.</summary>
+    public DateTime? CleanPlateSnoozeUntil { get; set; }
 
     // ---- Resilience ------------------------------------------------------
     public bool AutomaticRecovery { get; set; } = true;
