@@ -14,7 +14,7 @@ namespace LiveBackdrop.Core.Output;
 /// meeting app that opens the camera and reads the newest frame from here.
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed unsafe class SharedMemoryCameraSink : INv12Sink
+public sealed unsafe class SharedMemoryCameraSink : INv12Sink, IVirtualCameraOutput
 {
     private readonly FrameQueueLayout _layout;
     private readonly MemoryMappedFile _map;
@@ -26,6 +26,9 @@ public sealed unsafe class SharedMemoryCameraSink : INv12Sink
     private bool _disposed;
 
     public string Name { get; }
+
+    /// <summary>Our own driver reports who reads frames; OBS's doesn't.</summary>
+    public bool ReportsUsage => Name == "LiveBackdrop Camera";
 
     public SharedMemoryCameraSink(string mappingName, string displayName, int width, int height, int fps)
     {

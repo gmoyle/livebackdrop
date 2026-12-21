@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The app's controller, shared by the Windows and Mac apps: settings, the
+       pipeline's lifetime, the virtual camera, daylight, empty-room pictures and
+       Wyze. Everything the OS does differently comes in through IAppPlatform. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>LiveBackdrop.Host</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LiveBackdrop.Core\LiveBackdrop.Core.csproj" />
+  </ItemGroup>
+
+</Project>

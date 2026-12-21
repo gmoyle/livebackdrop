@@ -1,4 +1,3 @@
-using LiveBackdrop.App.Platform;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Imaging;
@@ -8,7 +7,7 @@ using LiveBackdrop.Core.Output;
 using LiveBackdrop.Core.Sources;
 using LiveBackdrop.Core.Wyze;
 
-namespace LiveBackdrop.App;
+namespace LiveBackdrop.Host;
 
 /// <summary>
 /// The application's brain, shared by the main window and the tray menu:
@@ -18,17 +17,18 @@ namespace LiveBackdrop.App;
 public sealed class AppController : IDisposable
 {
     private readonly SettingsStore _store;
-    private readonly System.Windows.Forms.Timer _saveTimer;
-    private readonly System.Windows.Forms.Timer _usageTimer;
+    private readonly UiTimer _saveTimer;
+    private readonly UiTimer _usageTimer;
     private BackdropPipeline? _pipeline;
-    private SharedMemoryCameraSink? _vcam;
+    private IVirtualCameraOutput? _vcam;
     private Go2RtcHost? _go2rtc;
     private int _previewUsers;
     private CancellationTokenSource? _fallbackLoad;
 
     public AppSettings Settings { get; }
     public FileLogger Log { get; }
-    public ISecretProtector Secrets { get; } = new DpapiSecretProtector();
+    public ISecretProtector Secrets => Platform.Secrets;
+    public IAppPlatform Platform { get; }
     public string? FfmpegPath { get; private set; }
     public static HttpClient Http { get; } = new() { Timeout = TimeSpan.FromSeconds(30) };
 
@@ -70,27 +70,25 @@ public sealed class AppController : IDisposable
 
     private readonly SynchronizationContext _ui;
 
-    /// <summary>New versions from GitHub Releases.</summary>
-    public Updater Updates { get; }
-
-    public AppController(SettingsStore store, AppSettings settings, FileLogger log)
+    /// <summary>Must be made on the UI thread, after the UI toolkit has installed its <see cref="SynchronizationContext"/>.</summary>
+    public AppController(IAppPlatform platform, SettingsStore store, AppSettings settings, FileLogger log)
     {
+        Platform = platform;
         _store = store;
         Settings = settings;
         Log = log;
-        Updates = new Updater(this);
-        _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        _saveTimer = new System.Windows.Forms.Timer { Interval = 600 };
+        _ui = SynchronizationContext.Current ?? throw new InvalidOperationException("Create the AppController on the UI thread.");
+        _saveTimer = new UiTimer(_ui, 600);
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };
-        _usageTimer = new System.Windows.Forms.Timer { Interval = 400 }; // also how quickly an app opening the camera wakes us
+        _usageTimer = new UiTimer(_ui, 400); // also how quickly an app opening the camera wakes us
         _usageTimer.Tick += (_, _) => UpdateVirtualCameraUsage();
         _usageTimer.Start();
         FfmpegPath = FfmpegLocator.Find(settings.FfmpegPath);
-        var go2rtc = Go2RtcHost.Find();
+        var go2rtc = platform.FindGo2Rtc();
         if (go2rtc is not null)
             _go2rtc = new Go2RtcHost(go2rtc, Path.Combine(Path.GetTempPath(), "LiveBackdrop-relay-" + Environment.ProcessId), log);
         else
-            log.Warn("go2rtc.exe not found next to LiveBackdrop: Wyze cameras won't stream.");
+            log.Warn("go2rtc not found next to LiveBackdrop: Wyze cameras won't stream.");
         CleanPlates = _plates.LoadAll(settings.ForegroundCameraId);
     }
 
@@ -99,8 +97,11 @@ public sealed class AppController : IDisposable
     public bool HasFfmpeg => FfmpegPath is not null;
     public string? ModelPath => ModelStore.Find(Settings.ModelPath);
 
+    /// <summary>Background removal can't run until the model is downloaded.</summary>
+    public bool NeedsModel => Platform.SegmenterNeedsModel(Settings) && ModelPath is null;
+
     public IFrameSourceFactory CreateSourceFactory() =>
-        new AppFrameSourceFactory(FfmpegPath is null ? null : new FfmpegFrameSourceFactory(FfmpegPath, Secrets, _go2rtc));
+        Platform.Sources(FfmpegPath is null ? null : new FfmpegFrameSourceFactory(FfmpegPath, Secrets, _go2rtc));
 
     public void RefreshFfmpeg()
     {
@@ -124,8 +125,8 @@ public sealed class AppController : IDisposable
     /// </summary>
     public bool VirtualCameraOnStandby => _vcam is not null && OnDemand && _pipeline?.IsRunning != true;
 
-    /// <summary>On-demand needs our driver's heartbeat; OBS's driver can't tell us it's being watched.</summary>
-    private bool OnDemand => Settings.CameraOnDemand && _vcam?.Name == "LiveBackdrop Camera";
+    /// <summary>On-demand needs to know when it's watched; OBS's Windows driver can't tell us.</summary>
+    private bool OnDemand => Settings.CameraOnDemand && _vcam?.ReportsUsage == true;
 
     private void UpdateRunning()
     {
@@ -161,14 +162,12 @@ public sealed class AppController : IDisposable
         _pipeline = new BackdropPipeline(s.OutputWidth, s.OutputHeight, s.OutputFps, CreateSourceFactory(),
             () =>
             {
-                var model = ModelStore.Find(s.ModelPath) ?? throw new FileNotFoundException("The background-removal model hasn't been downloaded yet.");
-                if (s.PreferNpu) NpuProviders.RegisterInstalled(Log);
-                ISegmenter rvm = new RvmSegmenter(model, s.SegmentationWidth, aspect, s.UseGpu, Log, preferNpu: s.PreferNpu);
+                ISegmenter rvm = Platform.CreateSegmenter(s, aspect, Log);
                 if (s.FocusOnPerson) rvm = new FocusedSegmenter(rvm);
                 return s.SkipStillFrames ? new StillnessGate(rvm) : rvm;
             },
             Policy(), Log);
-        if (s.UseGpu) _pipeline.GpuEffectsFactory = () => GpuCompositor.TryCreate(s.OutputWidth & ~1, s.OutputHeight & ~1, Log);
+        if (s.UseGpu) _pipeline.GpuEffectsFactory = () => Platform.CreateGpuEffects(s.OutputWidth & ~1, s.OutputHeight & ~1, Log);
         _pipeline.StatusChanged += st => _ui.Post(_ => { LastStatus = st; StatusChanged?.Invoke(st); ConsiderSuggestingCleanPlate(st); }, null);
         AttachFrames();
         _pipeline.Effects = EffectSettings.From(s);
@@ -226,7 +225,7 @@ public sealed class AppController : IDisposable
         if (!Away) { _pipeline.SetAway(AwayMode.Off); return; }
         if (Settings.AwayStyle == AwayMode.Frozen) { _pipeline.SetAway(AwayMode.Frozen); return; }
         Frame? card = null;
-        try { card = UI.AwayCard.Render(_pipeline.Width, _pipeline.Height, Settings.AwayMessage); }
+        try { card = Platform.RenderAwayCard(_pipeline.Width, _pipeline.Height, Settings.AwayMessage); }
         catch (Exception ex) { Log.Warn($"Couldn't draw the 'Be right back' card: {ex.Message}"); }
         _pipeline.SetAway(AwayMode.Card, card);
     }
@@ -530,7 +529,7 @@ public sealed class AppController : IDisposable
         bool? inUse;
         string? user = null;
         if (_vcam is null) inUse = false;
-        else if (_vcam.Name != "LiveBackdrop Camera") inUse = null;
+        else if (!_vcam.ReportsUsage) inUse = null;
         else
         {
             var c = _vcam.LastConsumer;
@@ -540,7 +539,7 @@ public sealed class AppController : IDisposable
                 if (c!.Value.ProcessId != _userPid || VirtualCameraUser is null)
                 {
                     _userPid = c.Value.ProcessId;
-                    user = DescribeProcess(_userPid);
+                    user = _userPid > 0 ? Platform.DescribeProcess(_userPid) : null;
                 }
                 else user = VirtualCameraUser;
             }
@@ -568,46 +567,22 @@ public sealed class AppController : IDisposable
 
     private bool _updating;
 
-    private static string? DescribeProcess(int pid)
-    {
-        if (pid <= 0) return null;
-        try
-        {
-            using var p = System.Diagnostics.Process.GetProcessById(pid);
-            try
-            {
-                var desc = p.MainModule?.FileVersionInfo.FileDescription;
-                if (!string.IsNullOrWhiteSpace(desc)) return desc.Trim();
-            }
-            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
-            return p.ProcessName;
-        }
-        catch (ArgumentException) { return null; } // already exited
-    }
+    /// <summary>Which camera the virtual camera will feed.</summary>
+    public string VirtualCameraName => Platform.Camera.Name;
 
-    /// <summary>Which driver the virtual camera will feed.</summary>
-    public string VirtualCameraName =>
-        VirtualCameraDriver.IsInstalled() || !VirtualCameraDriver.IsObsInstalled() ? "LiveBackdrop Camera" : "OBS Virtual Camera";
-
-    /// <summary>The camera can't start until the driver is installed (one admin prompt).</summary>
-    public bool VirtualCameraNeedsDriver => !VirtualCameraDriver.IsInstalled() && !VirtualCameraDriver.IsObsInstalled();
+    /// <summary>The camera can't start until it's installed (one approval).</summary>
+    public bool VirtualCameraNeedsDriver => Platform.Camera.NeedsInstall;
 
     /// <summary>Returns null on success, or a message explaining what is wrong.</summary>
     public string? StartVirtualCamera()
     {
         if (_vcam is not null) return null;
         if (!HasFfmpeg) return "ffmpeg was not found. Reinstall LiveBackdrop, or set ffmpeg's path under Options.";
-        if (VirtualCameraNeedsDriver)
-            return "The LiveBackdrop Camera driver isn't installed yet. Click \"Install camera\" (one-time, needs administrator approval).";
+        if (VirtualCameraNeedsDriver) return Platform.Camera.InstallHint;
 
-        // Our own driver when installed; OBS's driver works too (same protocol) for people who already have it.
-        bool ours = VirtualCameraDriver.IsInstalled();
         try
         {
-            _vcam = new SharedMemoryCameraSink(
-                ours ? FrameQueueLayout.LiveBackdropMappingName : FrameQueueLayout.ObsMappingName,
-                ours ? "LiveBackdrop Camera" : "OBS Virtual Camera",
-                Settings.OutputWidth, Settings.OutputHeight, Settings.OutputFps);
+            _vcam = Platform.Camera.Open(Settings.OutputWidth, Settings.OutputHeight, Settings.OutputFps);
         }
         catch (Exception ex)
         {
@@ -625,7 +600,7 @@ public sealed class AppController : IDisposable
 
     public async Task<string?> InstallCameraDriverAsync()
     {
-        var error = await VirtualCameraDriver.RunElevatedAsync(install: true);
+        var error = await Platform.Camera.InstallAsync();
         Log.Info(error is null ? "Camera driver installed" : "Camera driver install: " + error);
         return error;
     }
@@ -633,7 +608,7 @@ public sealed class AppController : IDisposable
     public async Task<string?> UninstallCameraDriverAsync()
     {
         StopVirtualCamera();
-        var error = await VirtualCameraDriver.RunElevatedAsync(install: false);
+        var error = await Platform.Camera.UninstallAsync();
         Log.Info(error is null ? "Camera driver removed" : "Camera driver removal: " + error);
         return error;
     }

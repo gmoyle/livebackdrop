@@ -2,6 +2,7 @@ using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.App.Platform;
 using LiveBackdrop.Core.Pipeline;
 using LiveBackdrop.Core.Sources;
+using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 
@@ -44,12 +45,12 @@ public sealed class TrayAppContext : ApplicationContext
         _cameraItem.Click += (_, _) => ToggleCamera();
         _removalItem.Click += (_, _) => ToggleRemoval();
         _awayItem.Click += (_, _) => _app.ToggleAway();
-        _updateItem.Click += async (_, _) => await _app.Updates.InstallAsync(null);
-        _app.Updates.Exit = Exit;
-        _app.Updates.Changed += OnUpdateChanged;
+        _updateItem.Click += async (_, _) => await Updater.Shared.InstallAsync(null);
+        Updater.Shared.Exit = Exit;
+        Updater.Shared.Changed += OnUpdateChanged;
         _app.VirtualCameraUsageChanged += () => { if (_updateOfferPending) OnUpdateChanged(); };
         // First check shortly after start, then every few hours (it only asks GitHub once a day).
-        _updateTimer.Tick += async (_, _) => { _updateTimer.Interval = 6 * 3600_000; await _app.Updates.CheckAsync(); };
+        _updateTimer.Tick += async (_, _) => { _updateTimer.Interval = 6 * 3600_000; await Updater.Shared.CheckAsync(); };
         _updateTimer.Start();
         _app.AwayChanged += UpdateTrayText;
 
@@ -201,16 +202,16 @@ public sealed class TrayAppContext : ApplicationContext
 
     private void OnUpdateChanged()
     {
-        var u = _app.Updates.Available;
+        var u = Updater.Shared.Available;
         _updateItem.Visible = u is not null;
         if (u is not null) _updateItem.Text = $"&Update to {u.Version.ToString(3)}…";
-        if (!_app.Updates.ShouldOffer) { _updateOfferPending = false; return; }
+        if (!Updater.Shared.ShouldOffer) { _updateOfferPending = false; return; }
         // Not in the middle of a meeting: wait until the camera's free.
         if (_app.VirtualCameraInUse == true) { _updateOfferPending = true; return; }
         _updateOfferPending = false;
         Balloon($"LiveBackdrop {u!.Version.ToString(3)} is available", "Click to update. It takes a few seconds and keeps your settings.", ToolTipIcon.Info,
-            async () => await _app.Updates.InstallAsync(null));
-        _app.Updates.MarkOffered(); // once unasked; it stays in the tray menu and Options
+            async () => await Updater.Shared.InstallAsync(null));
+        Updater.Shared.MarkOffered(); // once unasked; it stays in the tray menu and Options
     }
 
     private void RunSetup()

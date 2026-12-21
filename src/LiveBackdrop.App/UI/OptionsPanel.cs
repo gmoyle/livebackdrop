@@ -2,6 +2,7 @@ using System.Diagnostics;
 using LiveBackdrop.App.Platform;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Segmentation;
+using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 
@@ -98,15 +99,15 @@ public sealed class OptionsPanel : UserControl
         _checkUpdates.CheckedChanged += (_, _) => Save(s => s.CheckForUpdates = _checkUpdates.Checked);
         _updateButton.Click += async (_, _) =>
         {
-            if (_app.Updates.Available is not null) { await _app.Updates.InstallAsync(FindForm()); return; }
+            if (Updater.Shared.Available is not null) { await Updater.Shared.InstallAsync(FindForm()); return; }
             _updateButton.Enabled = false;
             _updateStatus.Text = "Checking…";
-            await _app.Updates.CheckAsync(force: true);
+            await Updater.Shared.CheckAsync(force: true);
             _updateButton.Enabled = true;
             UpdateUpdateStatus();
         };
-        _app.Updates.Changed += UpdateUpdateStatus;
-        Disposed += (_, _) => _app.Updates.Changed -= UpdateUpdateStatus;
+        Updater.Shared.Changed += UpdateUpdateStatus;
+        Disposed += (_, _) => Updater.Shared.Changed -= UpdateUpdateStatus;
         UpdateUpdateStatus();
 
         var setup = new LinkLabel { Text = "Run the setup again", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
@@ -151,7 +152,7 @@ public sealed class OptionsPanel : UserControl
 
     private void UpdateUpdateStatus()
     {
-        var u = _app.Updates;
+        var u = Updater.Shared;
         var last = _app.Settings.LastUpdateCheckUtc;
         _updateStatus.Text = u.Available is { } a ? $"Version {a.Version.ToString(3)} is available (you have {Platform.Updater.Current.ToString(3)})."
             : u.LastError is { } e ? "Couldn't check: " + e

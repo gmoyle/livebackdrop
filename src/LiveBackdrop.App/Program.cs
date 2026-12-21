@@ -1,6 +1,7 @@
 using LiveBackdrop.App.UI;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Diagnostics;
+using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App;
 
@@ -44,7 +45,8 @@ internal static class Program
         // WinForms installs its SynchronizationContext with the first control;
         // create it now so AppController captures the UI context.
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-        var app = new AppController(store, settings, log);
+        var app = new AppController(new LiveBackdrop.App.Platform.WindowsPlatform(), store, settings, log);
+        LiveBackdrop.App.Platform.Updater.Shared = new LiveBackdrop.App.Platform.Updater(app);
         Application.Run(new TrayAppContext(app, minimized, args.Contains("--updated", StringComparer.OrdinalIgnoreCase)));
         log.Info("LiveBackdrop exited");
     }

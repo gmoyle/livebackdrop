@@ -1,6 +1,7 @@
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Discovery;
 using LiveBackdrop.Core.Sources;
+using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 

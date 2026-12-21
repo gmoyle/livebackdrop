@@ -3,6 +3,7 @@ using System.Text;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Diagnostics;
 using Microsoft.ML.OnnxRuntime;
+using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.Platform;
 
@@ -72,7 +73,7 @@ public static class DiagnosticsReport
         Section("Pipeline");
         Line("ffmpeg", app.FfmpegPath is { } f ? Redactor.Text(f) : "not found");
         Line("Status", app.LastStatus is { } st ? Redactor.Text(st.ToString()) : "not running");
-        Line("Update", app.Updates.Available is { } u ? $"{u.Tag} available" : app.Updates.LastError ?? "none found");
+        Line("Update", Updater.Shared.Available is { } u ? $"{u.Tag} available" : Updater.Shared.LastError ?? "none found");
 
         Section("Settings (passwords, keys and sign-in names removed)");
         Try("Settings", () => sb.AppendLine(Redactor.Json(SettingsStore.ToJson(app.Settings))));

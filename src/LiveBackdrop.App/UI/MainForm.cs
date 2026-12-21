@@ -5,6 +5,7 @@ using LiveBackdrop.Core.Imaging;
 using LiveBackdrop.Core.Pipeline;
 using LiveBackdrop.Core.Segmentation;
 using LiveBackdrop.Core.Sources;
+using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 

@@ -2,6 +2,8 @@ using System.Diagnostics;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Updates;
+using LiveBackdrop.Host;
+using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.Platform;
 
@@ -17,6 +19,9 @@ public sealed class Updater
     private bool _checking;
 
     public Updater(AppController app) => _app = app;
+
+    /// <summary>The app's one updater (made at start-up).</summary>
+    public static Updater Shared { get; set; } = null!;
 
     public static Version Current => typeof(Updater).Assembly.GetName().Version is { } v ? new Version(v.Major, v.Minor, Math.Max(0, v.Build)) : new Version(0, 0, 0);
     public static string StagingRoot => AppPaths.LocalSub("updates");

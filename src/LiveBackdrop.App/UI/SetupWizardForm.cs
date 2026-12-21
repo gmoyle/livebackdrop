@@ -3,6 +3,7 @@ using LiveBackdrop.App.Platform;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Segmentation;
 using LiveBackdrop.Core.Sources;
+using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Wyze;
+using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 

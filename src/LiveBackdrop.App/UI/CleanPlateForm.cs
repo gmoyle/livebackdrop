@@ -1,5 +1,6 @@
 using System.Media;
 using LiveBackdrop.Core.Imaging;
+using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 
