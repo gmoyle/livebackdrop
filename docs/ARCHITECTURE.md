@@ -147,6 +147,17 @@ for an `OrtEpDevice` whose hardware type is NPU. It runs the model twice
 it, because NPUs support fewer operations. If anything fails, it falls back
 to DirectML and then the CPU. Nothing is downloaded.
 
+**Hiding people behind you** (`SubjectGuard`, on by default; runs on the
+final cut-out before edge refinement). The mask is reduced to a 96-column
+grid of on/off cells and split into connected shapes. "You" is the shape
+that best overlaps last frame's you, or the largest at the start, so a
+bigger shape walking close past the camera doesn't take over. Kept: you,
+shapes within about 4% of the width of you (a hand or a mug), and shapes at
+least 35% of your size whose cells have been occupied for 4 s on average
+(someone sitting down to join you). Everything else is cleared, plus a
+one-cell margin for soft edges. Someone touching or overlapping your
+silhouette is one shape with you, so this can't separate them.
+
 **Skipping still frames** (`StillnessGate`, on by default, wrapped around the
 focused segmenter). Before each run it builds a 64×36 brightness grid, each
 cell the average of a 4×4 block to flatten camera noise. It compares the grid

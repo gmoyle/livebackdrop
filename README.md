@@ -47,6 +47,7 @@ Features
 | **Lit like you're there** | Your brightness and colour follow the scene behind you a little (warmer in front of a sunset, dimmer at dusk), eased in so passing clouds don't flicker. |
 | **Window depth** | The scene shifts a little when you move your head, so it reads as a real view behind you rather than a flat picture. |
 | **Always daylight** | When your garden camera switches to night vision, LiveBackdrop plays a daytime recording of it instead, made by itself around midday and refreshed weekly. It switches back to live in the morning. |
+| **Privacy guard** | Someone walking past behind you is kept out of the picture. Someone who sits down next to you on purpose appears after a few seconds. |
 | **Camera on demand** | The virtual camera waits on standby and starts working the moment Zoom, Teams or a browser opens it, then idles again a few seconds after they let go. No button to remember, and no CPU, GPU or network used while nobody is watching. |
 | **Tray app** | Runs in the system tray; can start with Windows and start minimised. |
 | **Private** | No cloud video processing. Camera passwords are encrypted with Windows DPAPI. |

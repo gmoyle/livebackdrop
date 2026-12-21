@@ -22,6 +22,7 @@ public sealed class MainForm : Form
     private readonly CheckBox _removal = new() { Text = "Background removal", AutoSize = true };
     private readonly CheckBox _recovery = new() { Text = "Automatic stream recovery", AutoSize = true };
     private readonly CheckBox _alwaysDay = new() { Text = "Always daylight", AutoSize = true };
+    private readonly CheckBox _hideOthers = new() { Text = "Hide people walking behind me", AutoSize = true };
     private readonly Label _dayStatus = Ui.Hint("");
     private readonly LinkLabel _dayForget = new() { Text = "Record a new one", AutoSize = true, Visible = false };
     private readonly CheckBox _mirror = new() { Text = "Mirror my camera", AutoSize = true };
@@ -111,6 +112,8 @@ public sealed class MainForm : Form
         main.Controls.Add(_cutoutMode);
         main.Controls.Add(Ui.Hint("Automatic uses the empty room alone when it matches the AI closely (much faster), both together when it doesn't, and the AI alone when the room no longer matches any picture."));
         main.Controls.Add(_suggestPlates);
+        main.Controls.Add(_hideOthers);
+        main.Controls.Add(Ui.Hint("Someone who sits down next to you on purpose appears after a few seconds."));
         main.Controls.Add(_mirror);
         main.Controls.Add(_recovery);
         main.Controls.Add(_alwaysDay);
@@ -199,6 +202,7 @@ public sealed class MainForm : Form
         _plateTolerance.ValueChanged += (_, _) => Effects(s => s.CleanPlateTolerance = _plateTolerance.Value);
         foreach (var sl in new[] { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth })
             sl.ValueChanged += (_, _) => Effects(s => s.BackgroundColor = new ColorAdjustment(_bgBrightness.Value, _bgContrast.Value, _bgSaturation.Value, _bgWarmth.Value));
+        _hideOthers.CheckedChanged += (_, _) => Effects(s => s.HideOthers = _hideOthers.Checked);
         _alwaysDay.CheckedChanged += (_, _) => { Effects(s => s.AlwaysDaylight = _alwaysDay.Checked); UpdateDaylight(); };
         _dayForget.LinkClicked += (_, _) => { _app.DeleteDaylightRecording(); UpdateDaylight(); };
         _app.DaylightChanged += UpdateDaylight;
@@ -312,6 +316,7 @@ public sealed class MainForm : Form
             _mirror.Checked = s.MirrorForeground;
             _recovery.Checked = s.AutomaticRecovery;
             _alwaysDay.Checked = s.AlwaysDaylight;
+            _hideOthers.Checked = s.HideOthers;
             UpdateDaylight();
             _blur.Value = s.BackgroundBlurPercent;
             _smoothing.Value = s.MaskSmoothing;

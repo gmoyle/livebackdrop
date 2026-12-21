@@ -367,6 +367,7 @@ public sealed class BackdropPipeline : IDisposable
         var raw = new Frame(_w, _h);
         var work = new ForegroundSlot(_w, _h);
         var refiner = new MaskRefiner();
+        var guard = new SubjectGuard();
         var keyer = new PlateKeyer();
         var diff = new AlphaMask(_w, _h);
         var lastCutout = new AlphaMask(_w, _h);
@@ -457,6 +458,7 @@ public sealed class BackdropPipeline : IDisposable
                     }
                     UpdateCutoutStatus(controller, platesInUse);
 
+                    if (fx.HideOthers) guard.Apply(work.Mask, now);
                     int feather = fx.MaskFeather <= 0 ? 0 : Math.Max(1, fx.MaskFeather * _h / 720);
                     refiner.Refine(work.Mask, fx.MaskSmoothing, feather);
                     work.Mask.CopyTo(lastCutout);

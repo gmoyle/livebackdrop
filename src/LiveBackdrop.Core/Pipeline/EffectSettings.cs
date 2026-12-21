@@ -17,7 +17,8 @@ public sealed record EffectSettings(
     int CleanPlateTolerance = 40,
     int RelightStrength = 0,
     int ParallaxStrength = 0,
-    bool AlwaysDaylight = false)
+    bool AlwaysDaylight = false,
+    bool HideOthers = false)
 {
     public ColorAdjustment Bg => BackgroundColor ?? ColorAdjustment.Identity;
     public ColorAdjustment Fg => ForegroundColor ?? ColorAdjustment.Identity;
@@ -25,5 +26,5 @@ public sealed record EffectSettings(
     public static EffectSettings From(AppSettings s) => new(
         s.BackgroundRemoval, s.BackgroundBlurPercent, s.BackgroundColor, s.ForegroundColor,
         s.MirrorForeground, s.MaskSmoothing, s.MaskFeather,
-        s.CutoutMode, s.CleanPlateStrength, s.CleanPlateTolerance, s.RelightStrength, s.ParallaxStrength, s.AlwaysDaylight);
+        s.CutoutMode, s.CleanPlateStrength, s.CleanPlateTolerance, s.RelightStrength, s.ParallaxStrength, s.AlwaysDaylight, s.HideOthers);
 }
