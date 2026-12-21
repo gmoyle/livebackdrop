@@ -53,6 +53,7 @@ public sealed class WindowTests : IDisposable
     [AvaloniaFact]
     public void Main_window_opens_and_every_tab_shows()
     {
+        _app.Settings.SetupCompleted = true; // the install banner waits until setup is done
         var w = new MainWindow(_app);
         w.Show();
         var tabs = w.GetLogicalDescendants().OfType<TabControl>().First();
