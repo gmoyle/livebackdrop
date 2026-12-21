@@ -67,7 +67,7 @@ public sealed class AppController : IDisposable
     public string? ModelPath => ModelStore.Find(Settings.ModelPath);
 
     public IFrameSourceFactory CreateSourceFactory() =>
-        new FfmpegFrameSourceFactory(FfmpegPath ?? throw new InvalidOperationException("ffmpeg was not found."), Secrets, _go2rtc);
+        new AppFrameSourceFactory(FfmpegPath is null ? null : new FfmpegFrameSourceFactory(FfmpegPath, Secrets, _go2rtc));
 
     public void RefreshFfmpeg()
     {

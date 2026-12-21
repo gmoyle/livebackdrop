@@ -75,6 +75,7 @@ public sealed class CamerasForm : Form
         CameraKind.Http => "HTTP",
         CameraKind.File => "File",
         CameraKind.Wyze => "Wyze",
+        CameraKind.WindowsCamera => "This PC",
         _ => k.ToString(),
     };
 
@@ -86,7 +87,7 @@ public sealed class CamerasForm : Form
         using var dlg = new CameraEditForm(_app, cam, isNew: true);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         _app.Settings.Cameras.Add(cam);
-        _app.Settings.ForegroundCameraId ??= cam.Kind == CameraKind.LocalDevice ? cam.Id : null;
+        _app.Settings.ForegroundCameraId ??= cam.Kind is CameraKind.LocalDevice or CameraKind.WindowsCamera ? cam.Id : null;
         _app.CamerasChanged();
         Reload(cam.Id);
     }

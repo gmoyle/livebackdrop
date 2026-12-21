@@ -1,3 +1,4 @@
+using LiveBackdrop.App.Platform;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Sources;
 
@@ -19,11 +20,12 @@ public sealed class CameraEditForm : Form
     private readonly Label _testResult = new() { AutoSize = true, MaximumSize = new Size(360, 0) };
     private readonly Button _test = new() { Text = "Test", AutoSize = true };
     private CancellationTokenSource? _testCts;
+    private readonly List<(string Display, CameraKind Kind, string Address, string Name)> _local = new();
 
     private static readonly (CameraKind Kind, string Text, string Hint)[] Kinds =
     {
-        (CameraKind.LocalDevice, "Camera on this PC", "Pick a webcam or capture device."),
-        (CameraKind.Rtsp, "RTSP stream (Wyze, IP camera, NVR)", "e.g. rtsp://192.168.1.10:8554/garden-cam (wyze-bridge) or rtsp://192.168.1.50:554/stream1"),
+        (CameraKind.LocalDevice, "Camera on this PC", "Any camera Windows supports: webcams, capture cards and network cameras added in Windows Settings."),
+        (CameraKind.Rtsp, "RTSP stream (IP camera, NVR)", "e.g. rtsp://192.168.1.50:554/stream1 (for Wyze, use the Wyze… button instead)"),
         (CameraKind.Http, "HTTP stream (MJPEG, HLS)", "e.g. http://192.168.1.60/video.mjpg"),
         (CameraKind.File, "Video or image file (looped)", "A local .mp4, .mov, .png, .jpg …"),
     };
@@ -74,7 +76,8 @@ public sealed class CameraEditForm : Form
         _user.Text = camera.Username ?? "";
         _pass.Text = string.IsNullOrEmpty(camera.ProtectedPassword) ? "" : app.Secrets.Unprotect(camera.ProtectedPassword);
         _tcp.Checked = camera.RtspOverTcp;
-        _kind.SelectedIndex = Math.Max(0, Array.FindIndex(Kinds, k => k.Kind == camera.Kind));
+        var uiKind = camera.Kind == CameraKind.WindowsCamera ? CameraKind.LocalDevice : camera.Kind;
+        _kind.SelectedIndex = Math.Max(0, Array.FindIndex(Kinds, k => k.Kind == uiKind));
     }
 
     private CameraKind SelectedKind => Kinds[Math.Max(0, _kind.SelectedIndex)].Kind;
@@ -89,19 +92,38 @@ public sealed class CameraEditForm : Form
         _address.DropDownStyle = kind == CameraKind.LocalDevice ? ComboBoxStyle.DropDownList : ComboBoxStyle.DropDown;
         _address.Items.Clear();
 
-        if (kind == CameraKind.LocalDevice && _app.FfmpegPath is not null)
+        _local.Clear();
+        if (kind != CameraKind.LocalDevice) return;
+
+        _addressHint.Text = "Looking for cameras…";
+        var problems = new List<string>();
+        var dshow = new List<string>();
+        if (_app.FfmpegPath is not null)
         {
-            try
-            {
-                var devices = await LocalCameraEnumerator.ListAsync(_app.FfmpegPath);
-                foreach (var d in devices) _address.Items.Add(d);
-                if (devices.Contains(_camera.Address)) _address.SelectedItem = _camera.Address;
-                else if (_address.Items.Count > 0) _address.SelectedIndex = 0;
-                if (devices.Count == 0) _addressHint.Text = "No cameras found on this PC.";
-            }
-            catch (Exception ex) { _addressHint.Text = "Couldn't list cameras: " + ex.Message; }
+            try { dshow.AddRange(await LocalCameraEnumerator.ListAsync(_app.FfmpegPath)); }
+            catch (Exception ex) { problems.Add(ex.Message); }
         }
-        else if (kind == CameraKind.LocalDevice) _addressHint.Text = "ffmpeg is needed to list cameras.";
+        foreach (var d in dshow) _local.Add((d, CameraKind.LocalDevice, d, d));
+
+        // Cameras only Windows' newer camera system offers (e.g. network cameras added in Settings).
+        try
+        {
+            foreach (var w in await WindowsCameras.ListAsync())
+                if (!dshow.Contains(w.Name, StringComparer.OrdinalIgnoreCase) && !_local.Any(l => l.Address == w.Id))
+                    _local.Add(($"{w.Name} (Windows camera)", CameraKind.WindowsCamera, w.Id, w.Name));
+        }
+        catch (Exception ex) { problems.Add(ex.Message); }
+
+        if (SelectedKind != CameraKind.LocalDevice) return; // the user moved on while we looked
+        _address.Items.Clear();
+        foreach (var l in _local) _address.Items.Add(l.Display);
+        int current = _local.FindIndex(l => l.Kind == _camera.Kind && l.Address == _camera.Address);
+        if (current >= 0) _address.SelectedIndex = current;
+        else if (_address.Items.Count > 0) _address.SelectedIndex = 0;
+
+        _addressHint.Text = _local.Count > 0 ? Kinds[_kind.SelectedIndex].Hint
+            : problems.Count > 0 ? "Couldn't list cameras: " + string.Join("; ", problems)
+            : "No cameras found on this PC.";
     }
 
     private void Browse()
@@ -116,7 +138,13 @@ public sealed class CameraEditForm : Form
         var c = _camera.Clone();
         c.Kind = SelectedKind;
         c.Address = (_address.Text ?? "").Trim();
-        c.Name = string.IsNullOrWhiteSpace(_name.Text) ? DefaultName(c) : _name.Text.Trim();
+        string? localName = null;
+        if (c.Kind == CameraKind.LocalDevice && _address.SelectedIndex >= 0 && _address.SelectedIndex < _local.Count)
+        {
+            var l = _local[_address.SelectedIndex];
+            (c.Kind, c.Address, localName) = (l.Kind, l.Address, l.Name);
+        }
+        c.Name = !string.IsNullOrWhiteSpace(_name.Text) ? _name.Text.Trim() : localName ?? DefaultName(c);
         c.Username = string.IsNullOrWhiteSpace(_user.Text) ? null : _user.Text.Trim();
         c.ProtectedPassword = string.IsNullOrEmpty(_pass.Text) ? null : _app.Secrets.Protect(_pass.Text);
         c.RtspOverTcp = _tcp.Checked;
@@ -132,7 +160,7 @@ public sealed class CameraEditForm : Form
 
     private string? Validate(CameraDefinition c)
     {
-        if (string.IsNullOrEmpty(c.Address)) return "Enter an address.";
+        if (string.IsNullOrEmpty(c.Address)) return c.Kind == CameraKind.LocalDevice ? "Pick a camera." : "Enter an address.";
         if (c.Kind == CameraKind.Rtsp && !c.Address.StartsWith("rtsp", StringComparison.OrdinalIgnoreCase)) return "RTSP addresses start with rtsp:// (or rtsps://).";
         if (c.Kind == CameraKind.Http && !c.Address.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return "HTTP addresses start with http:// or https://.";
         if (c.Kind == CameraKind.File && !File.Exists(c.Address)) return "That file doesn't exist.";
@@ -160,7 +188,7 @@ public sealed class CameraEditForm : Form
         var c = Draft();
         var error = Validate(c);
         if (error is not null) { _testResult.Text = error; return; }
-        if (!_app.HasFfmpeg) { _testResult.Text = "ffmpeg wasn't found."; return; }
+        if (!_app.HasFfmpeg && c.Kind != CameraKind.WindowsCamera) { _testResult.Text = "ffmpeg wasn't found."; return; }
 
         _testCts = new CancellationTokenSource();
         _test.Text = "Cancel";

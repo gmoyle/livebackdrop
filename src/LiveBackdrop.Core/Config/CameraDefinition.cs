@@ -19,6 +19,12 @@ public enum CameraKind
     /// <see cref="CameraDefinition.ProtectedPassword"/>.
     /// </summary>
     Wyze,
+    /// <summary>
+    /// A camera that Windows' own camera system (Media Foundation) offers but
+    /// DirectShow doesn't, such as network cameras added under Settings → Cameras.
+    /// Address is the Windows device id; the app captures it itself, not through ffmpeg.
+    /// </summary>
+    WindowsCamera,
 }
 
 /// <summary>A camera the user has saved. Used for both foreground and background roles.</summary>
