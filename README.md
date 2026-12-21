@@ -47,7 +47,7 @@ Features
 | **Lit like you're there** | Your brightness and colour follow the scene behind you a little (warmer in front of a sunset, dimmer at dusk), eased in so passing clouds don't flicker. |
 | **Window depth** | The scene shifts a little when you move your head, so it reads as a real view behind you rather than a flat picture. |
 | **Always daylight** | When your background camera switches to night vision, LiveBackdrop plays a daytime recording of it instead, looped seamlessly. It records one the first time the camera shows good daylight, re-records when the light is clearly better, and refreshes weekly. It works from how the picture looks, not the clock, so any camera and time zone works. It switches back to live in the morning. |
-| **Privacy guard** | Someone walking past behind you is kept out of the picture. Someone who sits down next to you on purpose appears after a few seconds. |
+| **Privacy guard** | Someone walking past behind you, or brushing past you, is kept out of the picture. Someone who sits down next to you on purpose appears after a few seconds. |
 | **Be right back** | **Ctrl+Alt+B** (or the tray menu) hides you behind a "Be right back" card over the live background, with your own message if you like, or freezes the picture instead (Look tab). Press it again when you're back. |
 | **Camera on demand** | The virtual camera waits on standby and starts working the moment Zoom, Teams or a browser opens it, then idles again a few seconds after they let go. No button to remember, and no CPU, GPU or network used while nobody is watching. |
 | **Tray app** | Runs in the system tray; can start with Windows and start minimised. |

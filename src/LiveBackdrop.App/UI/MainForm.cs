@@ -24,6 +24,7 @@ public sealed class MainForm : Form
     private readonly CheckBox _alwaysDay = new() { Text = "Always daylight", AutoSize = true };
     private readonly Button _awayButton = new() { Text = "Be right back", Height = 32, Dock = DockStyle.Bottom };
     private readonly ComboBox _awayStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, Items = { "A \"Be right back\" card over the background", "Freeze the picture" } };
+    private readonly System.Windows.Forms.Timer _awayTyping = new() { Interval = 400 };
     private readonly TextBox _awayMessage = new() { Width = 300, PlaceholderText = "Optional message, e.g. Back in 5 minutes" };
     private readonly CheckBox _hideOthers = new() { Text = "Hide people walking behind me", AutoSize = true };
     private readonly Label _dayStatus = Ui.Hint("");
@@ -235,6 +236,13 @@ public sealed class MainForm : Form
         {
             if (_loading) return;
             _app.Settings.AwayMessage = string.IsNullOrWhiteSpace(_awayMessage.Text) ? null : _awayMessage.Text;
+            // Redraw the card once typing pauses, not on every key.
+            _awayTyping.Stop();
+            _awayTyping.Start();
+        };
+        _awayTyping.Tick += (_, _) =>
+        {
+            _awayTyping.Stop();
             Own(_app.AwaySettingsChanged);
         };
 
@@ -340,6 +348,7 @@ public sealed class MainForm : Form
     {
         if (disposing)
         {
+            _awayTyping.Dispose();
             _app.FrameReady -= _preview.Submit;
             _app.StatusChanged -= ShowStatus;
             _app.SettingsChanged -= OnExternalSettingsChange;

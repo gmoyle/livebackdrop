@@ -179,8 +179,18 @@ bigger shape walking close past the camera doesn't take over. Kept: you,
 shapes within about 4% of the width of you (a hand or a mug), and shapes at
 least 35% of your size whose cells have been occupied for 4 s on average
 (someone sitting down to join you). Everything else is cleared, plus a
-one-cell margin for soft edges. Someone touching or overlapping your
-silhouette is one shape with you, so this can't separate them.
+one-cell margin for soft edges.
+
+Someone touching or overlapping you is one shape with you, so the guard
+also keeps a slowly updated "home" map of where your cells usually are
+(1.5 s time constant). When your shape suddenly grows by more than 15%
+while you still hold at least 85% of your home, the new cells far from home
+are taken as a newcomer: the largest connected piece of them, if it's at
+least 20% of your usual size, is cleared. It counts towards the same 4 s
+stay as a separate shape, so someone who leans in to join you appears.
+Leaning or moving keeps you whole because you leave your home as you go;
+a raised arm is too small to count. A newcomer who arrives before the guard
+has learned you (the first 1.5 s), or who covers most of you, isn't separated.
 
 **Be right back** (`BackdropPipeline.SetAway`). The render thread checks
 the mode last, just before the frame goes to the sinks. *Card* skips the
