@@ -1,0 +1,52 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install ffmpeg (for integration tests)
+        run: choco install ffmpeg --no-progress -y
+
+      - name: Restore model cache
+        id: model
+        uses: actions/cache@v4
+        with:
+          path: models/rvm_mobilenetv3_fp32.onnx
+          key: rvm-mobilenetv3-fp32-v1
+
+      - name: Download segmentation model
+        if: steps.model.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force models | Out-Null
+          Invoke-WebRequest https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx -OutFile models/rvm_mobilenetv3_fp32.onnx
+          $h = (Get-FileHash models/rvm_mobilenetv3_fp32.onnx -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne '88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828') { throw "Model hash mismatch: $h" }
+
+      - name: Build
+        run: dotnet build LiveBackdrop.sln -c Release
+
+      - name: Test
+        shell: pwsh
+        run: |
+          $env:LIVEBACKDROP_MODEL = (Resolve-Path models/rvm_mobilenetv3_fp32.onnx).Path
+          dotnet test LiveBackdrop.sln -c Release --no-build
+
+      - name: Publish app
+        run: dotnet publish src/LiveBackdrop.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o dist/LiveBackdrop
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiveBackdrop-win-x64
+          path: dist/LiveBackdrop

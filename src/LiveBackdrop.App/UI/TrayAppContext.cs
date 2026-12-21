@@ -1,0 +1,162 @@
+using LiveBackdrop.Core.Diagnostics;
+using LiveBackdrop.App.Platform;
+using LiveBackdrop.Core.Pipeline;
+using LiveBackdrop.Core.Sources;
+
+namespace LiveBackdrop.App.UI;
+
+/// <summary>
+/// The app lives in the system tray. The menu (and global hotkeys) cover
+/// everything needed mid-meeting: switch background, toggle removal, and
+/// start/stop the virtual camera, without opening the window.
+/// </summary>
+public sealed class TrayAppContext : ApplicationContext
+{
+    private readonly AppController _app;
+    private readonly NotifyIcon _tray;
+    private readonly ToolStripMenuItem _backgroundMenu = new("&Background");
+    private readonly ToolStripMenuItem _removalItem = new("Background &removal");
+    private readonly ToolStripMenuItem _cameraItem = new();
+    private readonly HotkeyWindow _hotkeys = new();
+    private MainForm? _form;
+    private BackgroundMode? _lastMode;
+
+    public TrayAppContext(AppController app, bool startMinimized)
+    {
+        _app = app;
+
+        var menu = new ContextMenuStrip();
+        menu.Items.Add(new ToolStripMenuItem("&Open LiveBackdrop", null, (_, _) => ShowWindow()) { Font = new Font(menu.Font, FontStyle.Bold) });
+        menu.Items.Add(_cameraItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(_backgroundMenu);
+        menu.Items.Add(_removalItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("E&xit", null, (_, _) => Exit()));
+        menu.Opening += (_, _) => RefreshMenu();
+        _cameraItem.Click += (_, _) => ToggleCamera();
+        _removalItem.Click += (_, _) => ToggleRemoval();
+
+        _tray = new NotifyIcon { Icon = AppIcons.Idle, Text = "LiveBackdrop", ContextMenuStrip = menu, Visible = true };
+        _tray.DoubleClick += (_, _) => ShowWindow();
+
+        _app.VirtualCameraChanged += on => { _tray.Icon = on ? AppIcons.Live : AppIcons.Idle; _tray.Text = on ? "LiveBackdrop — camera on" : "LiveBackdrop"; };
+        _app.StatusChanged += OnStatus;
+        OptionsPanel.HotkeysToggled += RegisterHotkeys;
+        RegisterHotkeys();
+
+        if (_app.Settings.StartVirtualCameraOnLaunch)
+        {
+            var err = _app.StartVirtualCamera();
+            if (err is not null) Balloon("Virtual camera not started", err, ToolTipIcon.Warning);
+        }
+        if (!startMinimized) ShowWindow();
+        else Balloon("LiveBackdrop is running", "It's in the tray. Double-click the icon to open it.", ToolTipIcon.Info);
+    }
+
+    private void RefreshMenu()
+    {
+        _cameraItem.Text = _app.VirtualCameraOn ? "&Stop virtual camera" : "&Start virtual camera";
+        _removalItem.Checked = _app.Settings.BackgroundRemoval;
+
+        _backgroundMenu.DropDownItems.Clear();
+        var fallback = new ToolStripMenuItem("Fallback image only", null, (_, _) => _app.SetBackground(null))
+        {
+            Checked = _app.Settings.BackgroundCameraId is null,
+            ShortcutKeyDisplayString = _app.Settings.EnableHotkeys ? "Ctrl+Alt+0" : null,
+        };
+        _backgroundMenu.DropDownItems.Add(fallback);
+        int n = 1;
+        foreach (var cam in _app.BackgroundCandidates)
+        {
+            var id = cam.Id;
+            _backgroundMenu.DropDownItems.Add(new ToolStripMenuItem(cam.Name, null, (_, _) => _app.SetBackground(id))
+            {
+                Checked = id == _app.Settings.BackgroundCameraId,
+                ShortcutKeyDisplayString = _app.Settings.EnableHotkeys && n <= 9 ? $"Ctrl+Alt+{n}" : null,
+            });
+            n++;
+        }
+    }
+
+    private void RegisterHotkeys()
+    {
+        _hotkeys.UnregisterAll();
+        if (!_app.Settings.EnableHotkeys) return;
+        _hotkeys.RegisterCtrlAlt(Keys.D0, () => _app.SetBackground(null));
+        for (int i = 1; i <= 9; i++)
+        {
+            int index = i - 1;
+            _hotkeys.RegisterCtrlAlt(Keys.D0 + i, () =>
+            {
+                var list = _app.BackgroundCandidates;
+                if (index < list.Count)
+                {
+                    _app.SetBackground(list[index].Id);
+                    Balloon("Background", list[index].Name, ToolTipIcon.None);
+                }
+            });
+        }
+        if (!_hotkeys.RegisterCtrlAlt(Keys.R, ToggleRemoval))
+            _app.Log.Warn("Ctrl+Alt+R is used by another app; background-removal hotkey not available.");
+    }
+
+    private void ToggleRemoval()
+    {
+        _app.Settings.BackgroundRemoval = !_app.Settings.BackgroundRemoval;
+        _app.ApplyEffects();
+    }
+
+    private void ToggleCamera()
+    {
+        if (_app.VirtualCameraOn) { _app.StopVirtualCamera(); return; }
+        var err = _app.StartVirtualCamera();
+        if (err is not null) Balloon("Virtual camera not started", err, ToolTipIcon.Warning);
+    }
+
+    private void OnStatus(PipelineStatus st)
+    {
+        // Tell the user when the live background drops or comes back, but only while the camera is in use.
+        if (_app.VirtualCameraOn && _lastMode is not null && st.BackgroundMode != _lastMode)
+        {
+            if (st.BackgroundMode == BackgroundMode.Fallback)
+            {
+                Balloon("Live background offline", "Showing the fallback image" + (_app.Settings.AutomaticRecovery ? " while it reconnects." : "."), ToolTipIcon.Warning);
+                _tray.Icon = AppIcons.Warning;
+            }
+            else if (st.BackgroundMode == BackgroundMode.Live && _lastMode == BackgroundMode.Fallback)
+            {
+                Balloon("Live background restored", _app.Pipeline?.BackgroundCamera?.Name ?? "", ToolTipIcon.Info);
+                _tray.Icon = AppIcons.Live;
+            }
+        }
+        if (_app.VirtualCameraOn && st.Foreground is SourceState.Failed && _lastMode is not null && _lastFgFailed is false)
+            Balloon("Camera offline", st.ForegroundError ?? "Your camera stopped delivering video.", ToolTipIcon.Error);
+        _lastFgFailed = st.Foreground is SourceState.Failed;
+        _lastMode = st.BackgroundMode;
+    }
+
+    private bool _lastFgFailed;
+
+    private void Balloon(string title, string text, ToolTipIcon icon) =>
+        _tray.ShowBalloonTip(3000, title, string.IsNullOrEmpty(text) ? " " : text, icon);
+
+    private void ShowWindow()
+    {
+        if (_form is null || _form.IsDisposed) _form = new MainForm(_app);
+        _form.Show();
+        if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
+        _form.Activate();
+    }
+
+    private void Exit()
+    {
+        OptionsPanel.HotkeysToggled -= RegisterHotkeys;
+        _hotkeys.Dispose();
+        _tray.Visible = false;
+        _form?.Dispose();
+        _app.Dispose();
+        _tray.Dispose();
+        ExitThread();
+    }
+}

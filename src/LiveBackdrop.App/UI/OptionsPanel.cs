@@ -1,0 +1,150 @@
+using System.Diagnostics;
+using LiveBackdrop.App.Platform;
+using LiveBackdrop.Core.Config;
+using LiveBackdrop.Core.Segmentation;
+
+namespace LiveBackdrop.App.UI;
+
+/// <summary>Less frequently changed settings. Engine changes apply with "Apply" (they restart the pipeline).</summary>
+public sealed class OptionsPanel : UserControl
+{
+    private static readonly (string Text, int W, int H)[] Resolutions = { ("640 × 360", 640, 360), ("1280 × 720 (HD)", 1280, 720), ("1920 × 1080 (Full HD)", 1920, 1080) };
+    private static readonly int[] FrameRates = { 15, 24, 30 };
+    private static readonly (string Text, int Width)[] Qualities = { ("Fast", 256), ("Balanced", 384), ("High", 512), ("Best (needs a GPU)", 768) };
+
+    private readonly AppController _app;
+    private readonly ComboBox _resolution = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
+    private readonly ComboBox _fps = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80 };
+    private readonly ComboBox _quality = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
+    private readonly CheckBox _gpu = new() { Text = "Use the GPU for background removal", AutoSize = true };
+    private readonly TextBox _ffmpeg = new() { Width = 230, PlaceholderText = "Auto-detect" };
+    private readonly TextBox _bridge = new() { Width = 300, PlaceholderText = "http://192.168.1.10:5000" };
+    private readonly TextBox _bridgeKey = new() { Width = 300, PlaceholderText = "API key (only if WB_AUTH is on)", UseSystemPasswordChar = true };
+    private readonly CheckBox _startup = new() { Text = "Start with Windows", AutoSize = true };
+    private readonly CheckBox _minimized = new() { Text = "Start minimised to the tray", AutoSize = true };
+    private readonly CheckBox _autoCam = new() { Text = "Start the virtual camera on launch", AutoSize = true };
+    private readonly CheckBox _hotkeys = new() { Text = "Global hotkeys (Ctrl+Alt+0…9, Ctrl+Alt+R)", AutoSize = true };
+    private readonly NumericUpDown _stall = new() { Minimum = 2, Maximum = 120, Width = 60 };
+    private bool _loading;
+
+    /// <summary>Raised when hotkey enablement changes, so the tray can re-register.</summary>
+    public static event Action? HotkeysToggled;
+
+    public OptionsPanel(AppController app)
+    {
+        _app = app;
+        var col = Ui.Column();
+
+        col.Controls.Add(Ui.Caption("Virtual camera output"));
+        col.Controls.Add(Ui.Row(_resolution, _fps));
+        col.Controls.Add(Ui.Caption("Background removal quality"));
+        col.Controls.Add(_quality);
+        col.Controls.Add(_gpu);
+        col.Controls.Add(Ui.Caption("Stream recovery"));
+        col.Controls.Add(Ui.Row(new Label { Text = "Treat a stream as dead after", AutoSize = true, Margin = new Padding(0, 6, 4, 0) }, _stall,
+            new Label { Text = "s without a frame", AutoSize = true, Margin = new Padding(4, 6, 0, 0) }));
+        col.Controls.Add(Ui.Caption("ffmpeg"));
+        var browse = new Button { Text = "…", Width = 30 };
+        browse.Click += (_, _) =>
+        {
+            using var dlg = new OpenFileDialog { Filter = "ffmpeg.exe|ffmpeg.exe|Programs|*.exe" };
+            if (dlg.ShowDialog(this) == DialogResult.OK) _ffmpeg.Text = dlg.FileName;
+        };
+        col.Controls.Add(Ui.Row(_ffmpeg, browse));
+        col.Controls.Add(Ui.Hint(app.FfmpegPath is null ? "Not found." : "Using " + app.FfmpegPath));
+
+        var apply = new Button { Text = "Apply engine settings", AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
+        apply.Click += (_, _) => ApplyEngine();
+        col.Controls.Add(apply);
+
+        col.Controls.Add(Ui.Caption("Wyze cameras (via docker-wyze-bridge)"));
+        col.Controls.Add(_bridge);
+        col.Controls.Add(_bridgeKey);
+        col.Controls.Add(Ui.Hint("Used by \"Find cameras…\". The bridge republishes your Wyze cameras as local RTSP streams."));
+
+        col.Controls.Add(Ui.Caption("Behaviour"));
+        col.Controls.AddRange(new Control[] { _startup, _minimized, _autoCam, _hotkeys });
+
+        var logs = new LinkLabel { Text = "Open log folder", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
+        logs.LinkClicked += (_, _) => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_app.Log.CurrentFile}\"") { UseShellExecute = true });
+        col.Controls.Add(logs);
+        col.Controls.Add(Ui.Hint($"LiveBackdrop {Application.ProductVersion}. All video processing happens on this PC; nothing is sent to the cloud."));
+        Controls.Add(col);
+
+        foreach (var (t, _, _) in Resolutions) _resolution.Items.Add(t);
+        foreach (var f in FrameRates) _fps.Items.Add($"{f} fps");
+        foreach (var (t, _) in Qualities) _quality.Items.Add(t);
+
+        _bridge.Leave += (_, _) => Save(s => s.WyzeBridgeUrl = NullIfEmpty(_bridge.Text));
+        _bridgeKey.Leave += (_, _) => Save(s => s.WyzeBridgeApiKey = NullIfEmpty(_bridgeKey.Text));
+        _minimized.CheckedChanged += (_, _) => Save(s => s.StartMinimized = _minimized.Checked);
+        _autoCam.CheckedChanged += (_, _) => Save(s => s.StartVirtualCameraOnLaunch = _autoCam.Checked);
+        _hotkeys.CheckedChanged += (_, _) => { Save(s => s.EnableHotkeys = _hotkeys.Checked); if (!_loading) HotkeysToggled?.Invoke(); };
+        _stall.ValueChanged += (_, _) => Save(s => s.StallTimeoutSeconds = (int)_stall.Value);
+        _startup.CheckedChanged += (_, _) =>
+        {
+            if (_loading) return;
+            try { StartupManager.SetEnabled(_startup.Checked); Save(s => s.RunAtStartup = _startup.Checked); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Start with Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        };
+    }
+
+    public void LoadFromSettings()
+    {
+        _loading = true;
+        try
+        {
+            var s = _app.Settings;
+            _resolution.SelectedIndex = Math.Max(0, Array.FindIndex(Resolutions, r => r.W == s.OutputWidth && r.H == s.OutputHeight));
+            if (Array.FindIndex(Resolutions, r => r.W == s.OutputWidth) < 0) _resolution.SelectedIndex = 1;
+            _fps.SelectedIndex = Math.Max(0, Array.IndexOf(FrameRates, s.OutputFps));
+            int q = Array.FindIndex(Qualities, x => x.Width == s.SegmentationWidth);
+            _quality.SelectedIndex = q < 0 ? 2 : q;
+            _gpu.Checked = s.UseGpu;
+            _ffmpeg.Text = s.FfmpegPath ?? "";
+            _bridge.Text = s.WyzeBridgeUrl ?? "";
+            _bridgeKey.Text = s.WyzeBridgeApiKey ?? "";
+            _startup.Checked = SafeIsStartupEnabled(s.RunAtStartup);
+            _minimized.Checked = s.StartMinimized;
+            _autoCam.Checked = s.StartVirtualCameraOnLaunch;
+            _hotkeys.Checked = s.EnableHotkeys;
+            _stall.Value = Math.Clamp(s.StallTimeoutSeconds, 2, 120);
+        }
+        finally { _loading = false; }
+    }
+
+    private static bool SafeIsStartupEnabled(bool fallback)
+    {
+        try { return StartupManager.IsEnabled(); } catch { return fallback; }
+    }
+
+    private void ApplyEngine()
+    {
+        var s = _app.Settings;
+        var r = Resolutions[Math.Max(0, _resolution.SelectedIndex)];
+        s.OutputWidth = r.W;
+        s.OutputHeight = r.H;
+        s.OutputFps = FrameRates[Math.Max(0, _fps.SelectedIndex)];
+        s.SegmentationWidth = Qualities[Math.Max(0, _quality.SelectedIndex)].Width;
+        s.UseGpu = _gpu.Checked;
+        s.FfmpegPath = NullIfEmpty(_ffmpeg.Text);
+        if (s.FfmpegPath is not null && !File.Exists(s.FfmpegPath))
+        {
+            MessageBox.Show(this, "That ffmpeg path doesn't exist.", "LiveBackdrop", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        s.Normalize();
+        _app.SaveNow();
+        _app.RefreshFfmpeg();
+        _app.RebuildPipeline();
+    }
+
+    private void Save(Action<AppSettings> change)
+    {
+        if (_loading) return;
+        change(_app.Settings);
+        _app.SaveNow();
+    }
+
+    private static string? NullIfEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+}

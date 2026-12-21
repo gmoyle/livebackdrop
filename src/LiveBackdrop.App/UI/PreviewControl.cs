@@ -1,0 +1,101 @@
+using System.Drawing.Imaging;
+using LiveBackdrop.Core.Imaging;
+
+namespace LiveBackdrop.App.UI;
+
+/// <summary>
+/// Shows the composited output. The render thread hands frames over via
+/// <see cref="Submit"/> (cheap copy, throttled); painting happens on the UI thread.
+/// </summary>
+public sealed class PreviewControl : Control
+{
+    private readonly object _gate = new();
+    private byte[]? _pending;
+    private int _pw, _ph;
+    private bool _invalidateQueued;
+    private long _lastSubmit;
+    private Bitmap? _bitmap;
+
+    public string? Overlay { get; set; }
+    public int MaxFps { get; set; } = 24;
+
+    public PreviewControl()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = Color.Black;
+    }
+
+    /// <summary>Called from the render thread.</summary>
+    public void Submit(Frame frame)
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastSubmit < 1000 / MaxFps || !IsHandleCreated) return;
+        _lastSubmit = now;
+        lock (_gate)
+        {
+            if (_pending is null || _pending.Length != frame.ByteLength) _pending = new byte[frame.ByteLength];
+            Buffer.BlockCopy(frame.Data, 0, _pending, 0, frame.ByteLength);
+            _pw = frame.Width; _ph = frame.Height;
+            if (_invalidateQueued) return;
+            _invalidateQueued = true;
+        }
+        try { BeginInvoke(Invalidate); } catch (InvalidOperationException) { }
+    }
+
+    public void Clear()
+    {
+        lock (_gate) _pending = null;
+        _bitmap?.Dispose();
+        _bitmap = null;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        lock (_gate)
+        {
+            _invalidateQueued = false;
+            if (_pending is not null)
+            {
+                if (_bitmap is null || _bitmap.Width != _pw || _bitmap.Height != _ph)
+                {
+                    _bitmap?.Dispose();
+                    _bitmap = new Bitmap(_pw, _ph, PixelFormat.Format32bppRgb);
+                }
+                var data = _bitmap.LockBits(new Rectangle(0, 0, _pw, _ph), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+                try
+                {
+                    for (int y = 0; y < _ph; y++)
+                        System.Runtime.InteropServices.Marshal.Copy(_pending, y * _pw * 4, data.Scan0 + y * data.Stride, _pw * 4);
+                }
+                finally { _bitmap.UnlockBits(data); }
+            }
+        }
+
+        var g = e.Graphics;
+        g.Clear(BackColor);
+        if (_bitmap is not null)
+        {
+            // Letterbox to keep the aspect ratio.
+            float scale = Math.Min(Width / (float)_bitmap.Width, Height / (float)_bitmap.Height);
+            int w = (int)(_bitmap.Width * scale), h = (int)(_bitmap.Height * scale);
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+            g.DrawImage(_bitmap, (Width - w) / 2, (Height - h) / 2, w, h);
+        }
+
+        if (!string.IsNullOrEmpty(Overlay))
+        {
+            using var f = new Font(Font.FontFamily, 10f);
+            var size = g.MeasureString(Overlay, f);
+            using var bg = new SolidBrush(Color.FromArgb(160, 0, 0, 0));
+            g.FillRectangle(bg, 8, Height - size.Height - 16, size.Width + 12, size.Height + 8);
+            g.DrawString(Overlay, f, Brushes.White, 14, Height - size.Height - 12);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _bitmap?.Dispose();
+        base.Dispose(disposing);
+    }
+}

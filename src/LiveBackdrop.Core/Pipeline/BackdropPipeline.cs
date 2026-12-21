@@ -34,6 +34,7 @@ public sealed class BackdropPipeline : IDisposable
     private int _fallbackVersion;
     private volatile EffectSettings _effects = new();
     private volatile bool _resetSegmenter;
+    private volatile bool _reloadSegmenter;
 
     private Thread? _thread;
     private volatile bool _running;
@@ -128,6 +129,9 @@ public sealed class BackdropPipeline : IDisposable
         }
     }
 
+    /// <summary>Discard the current segmenter and create a new one on the next frame (e.g. after the model was downloaded).</summary>
+    public void ReloadSegmenter() => _reloadSegmenter = true;
+
     public void AddSink(IFrameSink sink) { lock (_sinks) _sinks.Add(sink); }
     public bool RemoveSink(IFrameSink sink) { lock (_sinks) return _sinks.Remove(sink); }
 
@@ -142,6 +146,8 @@ public sealed class BackdropPipeline : IDisposable
         }
         _thread = new Thread(RenderLoop) { IsBackground = true, Name = "LiveBackdrop render", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
+        _segThread = new Thread(SegmentationLoop) { IsBackground = true, Name = "LiveBackdrop segmentation" };
+        _segThread.Start();
         _log.Info($"Pipeline started at {_w}x{_h}@{_fps}");
     }
 
@@ -149,8 +155,11 @@ public sealed class BackdropPipeline : IDisposable
     {
         if (!_running) return;
         _running = false;
+        _segWake.Set();
         _thread?.Join(TimeSpan.FromSeconds(5));
-        _thread = null;
+        _segThread?.Join(TimeSpan.FromSeconds(10)); // may be mid-inference
+        _thread = _segThread = null;
+        lock (_slotGate) _published = null;
         ResilientFrameSource? fg, bg;
         lock (_gate)
         {
@@ -207,28 +216,112 @@ public sealed class BackdropPipeline : IDisposable
         catch (Exception ex) { _log.Error("Status handler failed: " + ex.Message); }
     }
 
+    /// <summary>
+    /// The latest processed foreground: the (mirrored, colour-corrected) camera
+    /// frame and the person mask computed from that same frame. Produced by the
+    /// segmentation thread, consumed by the render thread.
+    /// </summary>
+    private sealed class ForegroundSlot
+    {
+        public readonly Frame Frame;
+        public readonly AlphaMask Mask;
+        public bool HasMask;
+        public long Sequence;
+        public ForegroundSlot(int w, int h) { Frame = new Frame(w, h); Mask = new AlphaMask(w, h); }
+    }
+
+    private ForegroundSlot? _published;          // guarded by _slotGate
+    private readonly object _slotGate = new();
+    private Thread? _segThread;
+    private readonly AutoResetEvent _segWake = new(false);
+
+    /// <summary>
+    /// Segmentation thread: takes each new camera frame, finds the person and
+    /// publishes frame + mask as a matched pair. It runs as fast as the model
+    /// allows; when that is slower than the output rate, the render thread
+    /// keeps the virtual camera at full frame rate (and the live background
+    /// moving) by re-blending the latest pair.
+    /// </summary>
+    private void SegmentationLoop()
+    {
+        var raw = new Frame(_w, _h);
+        var work = new ForegroundSlot(_w, _h);
+        var refiner = new MaskRefiner();
+        ResilientFrameSource? lastFg = null;
+        long fgSeq = 0, produced = 0;
+
+        while (_running)
+        {
+            try
+            {
+                ResilientFrameSource? fg;
+                lock (_gate) fg = _fg;
+                if (!ReferenceEquals(fg, lastFg))
+                {
+                    lastFg = fg; fgSeq = 0; refiner.Reset();
+                    lock (_slotGate) _published = null;
+                }
+
+                if (fg is null || !fg.TryCopyLatest(raw, ref fgSeq))
+                {
+                    _segWake.WaitOne(5);
+                    continue;
+                }
+
+                var fx = _effects;
+                raw.CopyTo(work.Frame);
+                if (fx.Mirror) Compositor.MirrorHorizontally(work.Frame);
+
+                if (_resetSegmenter) { _resetSegmenter = false; _segmenter?.Reset(); refiner.Reset(); }
+
+                work.HasMask = false;
+                if (fx.BackgroundRemoval)
+                {
+                    EnsureSegmenter().Segment(work.Frame, work.Mask);
+                    int feather = fx.MaskFeather <= 0 ? 0 : Math.Max(1, fx.MaskFeather * _h / 720);
+                    refiner.Refine(work.Mask, fx.MaskSmoothing, feather);
+                    work.HasMask = true;
+                    Interlocked.Increment(ref _segCount);
+                }
+                _fgColor.Apply(work.Frame, fx.Fg);
+                work.Sequence = ++produced;
+
+                // Swap the finished pair in; reuse the previous one as our next work buffer.
+                lock (_slotGate) (work, _published) = (_published ?? new ForegroundSlot(_w, _h), work);
+            }
+            catch (Exception ex)
+            {
+                _log.Error("Segmentation error: " + ex);
+                Thread.Sleep(100);
+            }
+        }
+    }
+
+    private readonly ColorCorrector _fgColor = new();
+    private int _segCount;
+
     private void RenderLoop()
     {
-        var fgRaw = new Frame(_w, _h);
-        var fgWork = new Frame(_w, _h);
         var bgRaw = new Frame(_w, _h);
         var bgPrepared = new Frame(_w, _h);
         var output = new Frame(_w, _h);
-        var mask = new AlphaMask(_w, _h);
+        var fgFrame = new Frame(_w, _h);
+        var fgMask = new AlphaMask(_w, _h);
+        bool fgHasMask = false, haveFg = false;
+        long fgSlotSeq = 0;
         var compositor = new Compositor();
-        var refiner = new MaskRefiner();
         var defaultBackdrop = Frame.CreateDefaultBackdrop(_w, _h);
 
-        long fgSeq = 0, bgSeq = 0;
+        long bgSeq = 0;
         ResilientFrameSource? lastFg = null, lastBg = null;
-        bool haveFg = false, haveBgRaw = false, haveMask = false;
+        bool haveBgRaw = false;
         // Prepared-background cache key: only re-blur when the input or settings change.
         (long seq, BackgroundMode mode, int fallbackVer, int blur, ColorAdjustment color)? bgKey = null;
 
         var clock = Stopwatch.StartNew();
         double interval = 1000.0 / _fps;
         double next = 0;
-        int frames = 0, segs = 0;
+        int frames = 0;
         long statsStart = clock.ElapsedMilliseconds;
 
         while (_running)
@@ -250,7 +343,7 @@ public sealed class BackdropPipeline : IDisposable
                 int fallbackVer;
                 lock (_gate) { fg = _fg; bg = _bg; fallback = _fallback; fallbackVer = _fallbackVersion; }
 
-                if (!ReferenceEquals(fg, lastFg)) { lastFg = fg; fgSeq = 0; haveFg = false; haveMask = false; refiner.Reset(); }
+                if (!ReferenceEquals(fg, lastFg)) { lastFg = fg; haveFg = false; fgSlotSeq = 0; }
                 if (!ReferenceEquals(bg, lastBg)) { lastBg = bg; bgSeq = 0; haveBgRaw = false; }
 
                 // ---- Background -----------------------------------------
@@ -275,26 +368,19 @@ public sealed class BackdropPipeline : IDisposable
                     bgKey = key;
                 }
 
-                // ---- Foreground -----------------------------------------
-                bool newFg = fg is not null && fg.TryCopyLatest(fgRaw, ref fgSeq);
-                if (newFg)
+                // ---- Foreground (from the segmentation thread) -----------
+                bool newFg = false;
+                lock (_slotGate)
                 {
-                    haveFg = true;
-                    fgRaw.CopyTo(fgWork);
-                    if (fx.Mirror) Compositor.MirrorHorizontally(fgWork);
-
-                    if (_resetSegmenter) { _resetSegmenter = false; _segmenter?.Reset(); refiner.Reset(); }
-
-                    if (fx.BackgroundRemoval)
+                    var slot = _published;
+                    if (slot is not null && slot.Sequence != fgSlotSeq)
                     {
-                        var seg = EnsureSegmenter();
-                        seg.Segment(fgWork, mask);
-                        int feather = fx.MaskFeather <= 0 ? 0 : Math.Max(1, fx.MaskFeather * _h / 720);
-                        refiner.Refine(mask, fx.MaskSmoothing, feather);
-                        haveMask = true;
-                        segs++;
+                        slot.Frame.CopyTo(fgFrame);
+                        if (slot.HasMask) slot.Mask.CopyTo(fgMask);
+                        fgHasMask = slot.HasMask;
+                        fgSlotSeq = slot.Sequence;
+                        haveFg = newFg = true;
                     }
-                    compositor.PrepareForeground(fgWork, fx.Fg);
                 }
 
                 bool fgAlive = haveFg && fg is not null && fg.HasFreshFrame;
@@ -302,8 +388,8 @@ public sealed class BackdropPipeline : IDisposable
                 if (newFg || bgChanged || !fgAlive)
                 {
                     if (!fgAlive) bgPrepared.CopyTo(output);
-                    else if (fx.BackgroundRemoval && haveMask) Compositor.Blend(fgWork, bgPrepared, mask, output);
-                    else fgWork.CopyTo(output);
+                    else if (fx.BackgroundRemoval && fgHasMask) Compositor.Blend(fgFrame, bgPrepared, fgMask, output);
+                    else fgFrame.CopyTo(output);
                 }
                 output.TimestampMs = Environment.TickCount64;
 
@@ -328,8 +414,8 @@ public sealed class BackdropPipeline : IDisposable
             if (elapsed >= 1000)
             {
                 _outFps = frames * 1000.0 / elapsed;
-                _segFps = segs * 1000.0 / elapsed;
-                frames = segs = 0;
+                _segFps = Interlocked.Exchange(ref _segCount, 0) * 1000.0 / elapsed;
+                frames = 0;
                 statsStart = clock.ElapsedMilliseconds;
                 PublishStatus();
             }
@@ -338,6 +424,13 @@ public sealed class BackdropPipeline : IDisposable
 
     private ISegmenter EnsureSegmenter()
     {
+        if (_reloadSegmenter)
+        {
+            _reloadSegmenter = false;
+            _segmenter?.Dispose();
+            _segmenter = null;
+            _segmenterFailed = false;
+        }
         if (_segmenter is not null) return _segmenter;
         if (_segmenterFailed || _segmenterFactory is null)
             return _segmenter = new PassThroughSegmenter();
