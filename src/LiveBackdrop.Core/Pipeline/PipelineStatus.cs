@@ -12,6 +12,16 @@ public enum BackgroundMode
     Static,
 }
 
+/// <summary>"Be right back".</summary>
+public enum AwayMode
+{
+    Off,
+    /// <summary>A card over the live background; you're hidden.</summary>
+    Card,
+    /// <summary>The picture freezes on the last frame.</summary>
+    Frozen,
+}
+
 public enum CleanPlateState
 {
     /// <summary>No empty-room image for this camera, or it's switched off.</summary>
@@ -37,4 +47,5 @@ public sealed record PipelineStatus(
     string? ActivePlate = null,
     double? RoomMismatch = null,
     string? EffectsDevice = null,
-    bool ShowingDaylight = false);
+    bool ShowingDaylight = false,
+    AwayMode Away = AwayMode.Off);

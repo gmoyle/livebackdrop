@@ -150,6 +150,7 @@ public sealed class AppController : IDisposable
         _pipeline.SetDaylightLoop(DaylightFor(s.BackgroundCameraId));
         _pipeline.LiveBackgroundFrame += OnLiveBackgroundFrame;
         if (_vcam is not null) _pipeline.AddSink(_vcam);
+        ApplyAway();
         _ = LoadFallbackAsync();
     }
 
@@ -165,6 +166,41 @@ public sealed class AppController : IDisposable
     }
 
     private ReconnectPolicy Policy() => new(Settings.AutomaticRecovery, StallTimeout: TimeSpan.FromSeconds(Settings.StallTimeoutSeconds));
+
+    // ---- Be right back ---------------------------------------------------
+
+    /// <summary>You're away: the meeting sees a card over the background, or a frozen picture.</summary>
+    public bool Away { get; private set; }
+
+    public event Action? AwayChanged;
+
+    public void ToggleAway() => SetAway(!Away);
+
+    public void SetAway(bool on)
+    {
+        if (Away == on) return;
+        Away = on;
+        ApplyAway();
+        AwayChanged?.Invoke();
+    }
+
+    /// <summary>The style or message changed: redraw if away.</summary>
+    public void AwaySettingsChanged()
+    {
+        if (Away) ApplyAway();
+        Changed();
+    }
+
+    private void ApplyAway()
+    {
+        if (_pipeline is null) return;
+        if (!Away) { _pipeline.SetAway(AwayMode.Off); return; }
+        if (Settings.AwayStyle == AwayMode.Frozen) { _pipeline.SetAway(AwayMode.Frozen); return; }
+        Frame? card = null;
+        try { card = UI.AwayCard.Render(_pipeline.Width, _pipeline.Height, Settings.AwayMessage); }
+        catch (Exception ex) { Log.Warn($"Couldn't draw the 'Be right back' card: {ex.Message}"); }
+        _pipeline.SetAway(AwayMode.Card, card);
+    }
 
     // ---- Live changes ---------------------------------------------------
 

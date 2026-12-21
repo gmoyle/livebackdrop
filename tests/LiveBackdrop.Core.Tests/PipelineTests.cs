@@ -144,6 +144,40 @@ public class PipelineTests
     }
 
     [Fact]
+    public async Task Be_right_back_hides_you_and_comes_back()
+    {
+        using var p = Create(out var sink);
+        p.SetForeground(Cam("fg"));
+        p.SetBackground(Cam("bg"));
+        p.Start();
+        await WaitUntil(() => sink.Last is { } f0 && G(f0, 2, H / 2) == 250 && G(f0, W - 2, H / 2) == 40);
+
+        // Card: you're gone, the background shows, and the card is drawn over it.
+        var card = new Frame(W, H); // fully transparent...
+        int i = (2 * W + 2) * 4;   // ...except one opaque pixel at (2, 2)
+        card.Data[i] = 0; card.Data[i + 1] = 200; card.Data[i + 2] = 0; card.Data[i + 3] = 255;
+        p.SetAway(AwayMode.Card, card);
+        Assert.Equal(AwayMode.Card, p.Away);
+        await WaitUntil(() => sink.Last is { } f && G(f, 2, H / 2) == 40);
+        Assert.Equal(200, G(sink.Last!, 2, 2));
+
+        // Back: you reappear.
+        p.SetAway(AwayMode.Off);
+        await WaitUntil(() => sink.Last is { } f && G(f, 2, H / 2) == 250 && G(f, 2, 2) == 250);
+
+        // Frozen: the picture holds even when what it would show changes.
+        p.SetAway(AwayMode.Frozen);
+        await WaitUntil(() => p.Status.Away == AwayMode.Frozen);
+        int before = sink.Count;
+        p.Effects = p.Effects with { BackgroundRemoval = false }; // live output would be all 250
+        await WaitUntil(() => sink.Count > before + 10);
+        Assert.Equal(40, G(sink.Last!, W - 2, H / 2));
+
+        p.SetAway(AwayMode.Off);
+        await WaitUntil(() => sink.Last is { } f && G(f, W - 2, H / 2) == 250);
+    }
+
+    [Fact]
     public async Task Keeps_emitting_frames_without_any_camera()
     {
         using var p = Create(out var sink);

@@ -22,6 +22,9 @@ public sealed class MainForm : Form
     private readonly CheckBox _removal = new() { Text = "Background removal", AutoSize = true };
     private readonly CheckBox _recovery = new() { Text = "Automatic stream recovery", AutoSize = true };
     private readonly CheckBox _alwaysDay = new() { Text = "Always daylight", AutoSize = true };
+    private readonly Button _awayButton = new() { Text = "Be right back", Height = 32, Dock = DockStyle.Bottom };
+    private readonly ComboBox _awayStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, Items = { "A \"Be right back\" card over the background", "Freeze the picture" } };
+    private readonly TextBox _awayMessage = new() { Width = 300, PlaceholderText = "Optional message, e.g. Back in 5 minutes" };
     private readonly CheckBox _hideOthers = new() { Text = "Hide people walking behind me", AutoSize = true };
     private readonly Label _dayStatus = Ui.Hint("");
     private readonly LinkLabel _dayForget = new() { Text = "Record a new one", AutoSize = true, Visible = false };
@@ -142,6 +145,10 @@ public sealed class MainForm : Form
         look.Controls.Add(Ui.Caption("Empty-room matching"));
         look.Controls.Add(Ui.Hint("Trust: how much the empty-room picture may overrule the AI. Tolerance: raise it if bits of the room show through, lower it if parts of you disappear."));
         look.Controls.AddRange(new Control[] { _plateStrength, _plateTolerance });
+        look.Controls.Add(Ui.Caption("Be right back"));
+        look.Controls.Add(Ui.Hint("Ctrl+Alt+B (or the button under the tabs) hides you when you step away. Press it again when you're back."));
+        look.Controls.Add(_awayStyle);
+        look.Controls.Add(_awayMessage);
         var reset = new Button { Text = "Reset look", AutoSize = true };
         reset.Click += (_, _) => ResetLook();
         look.Controls.Add(reset);
@@ -156,6 +163,7 @@ public sealed class MainForm : Form
         var right = new Panel { Dock = DockStyle.Right, Width = 380, Padding = new Padding(6) };
         right.Controls.Add(tabs);
         right.Controls.Add(_start);
+        right.Controls.Add(_awayButton);
 
         _modelBanner.Controls.Add(Ui.Row(_modelText, _modelButton));
         var bannerCapture = new Button { Text = "Capture now…", AutoSize = true };
@@ -212,6 +220,21 @@ public sealed class MainForm : Form
             sl.ValueChanged += (_, _) => Effects(s => s.ForegroundColor = s.ForegroundColor with { Brightness = _fgBrightness.Value, Saturation = _fgSaturation.Value });
         _recovery.CheckedChanged += (_, _) => { if (!_loading) Own(() => _app.SetAutomaticRecovery(_recovery.Checked)); };
         _start.Click += (_, _) => ToggleVirtualCamera();
+        _awayButton.Click += (_, _) => _app.ToggleAway();
+        _app.AwayChanged += UpdateAwayButton;
+        _awayStyle.SelectedIndexChanged += (_, _) =>
+        {
+            if (_loading) return;
+            _app.Settings.AwayStyle = _awayStyle.SelectedIndex == 1 ? AwayMode.Frozen : AwayMode.Card;
+            _awayMessage.Enabled = _awayStyle.SelectedIndex != 1;
+            Own(_app.AwaySettingsChanged);
+        };
+        _awayMessage.TextChanged += (_, _) =>
+        {
+            if (_loading) return;
+            _app.Settings.AwayMessage = string.IsNullOrWhiteSpace(_awayMessage.Text) ? null : _awayMessage.Text;
+            Own(_app.AwaySettingsChanged);
+        };
 
         _app.FrameReady += _preview.Submit;
         _app.StatusChanged += ShowStatus;
@@ -220,7 +243,15 @@ public sealed class MainForm : Form
 
         LoadFromSettings();
         UpdateStartButton();
+        UpdateAwayButton();
         OnCameraUsage();
+    }
+
+    private void UpdateAwayButton()
+    {
+        _awayButton.Text = _app.Away ? "I'm back" : "Be right back";
+        _awayButton.BackColor = _app.Away ? Color.FromArgb(230, 160, 30) : SystemColors.Control;
+        _awayButton.UseVisualStyleBackColor = !_app.Away;
     }
 
     private void UpdateDaylight()
@@ -291,6 +322,7 @@ public sealed class MainForm : Form
             _app.VirtualCameraUsageChanged -= OnCameraUsage;
             _app.StandbyChanged -= OnCameraUsage;
             _app.DaylightChanged -= UpdateDaylight;
+            _app.AwayChanged -= UpdateAwayButton;
         }
         base.Dispose(disposing);
     }
@@ -317,6 +349,9 @@ public sealed class MainForm : Form
             _recovery.Checked = s.AutomaticRecovery;
             _alwaysDay.Checked = s.AlwaysDaylight;
             _hideOthers.Checked = s.HideOthers;
+            _awayStyle.SelectedIndex = s.AwayStyle == AwayMode.Frozen ? 1 : 0;
+            _awayMessage.Enabled = s.AwayStyle != AwayMode.Frozen;
+            if (_awayMessage.Text != (s.AwayMessage ?? "")) _awayMessage.Text = s.AwayMessage ?? "";
             UpdateDaylight();
             _blur.Value = s.BackgroundBlurPercent;
             _smoothing.Value = s.MaskSmoothing;

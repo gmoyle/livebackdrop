@@ -151,6 +151,21 @@ public sealed class BackdropPipeline : IDisposable
         Retire(old);
     }
 
+    private volatile AwayMode _away;
+    private Frame? _awayCard;
+
+    /// <summary>"Be right back": hide you behind a card over the background, or freeze the picture.</summary>
+    public AwayMode Away => _away;
+
+    /// <param name="card">For <see cref="AwayMode.Card"/>: a frame-sized BGRA image with alpha, drawn over the background.</param>
+    public void SetAway(AwayMode mode, Frame? card = null)
+    {
+        lock (_gate) _awayCard = card is not null && card.Width == _w && card.Height == _h ? card.Clone() : null;
+        _away = mode;
+        _log.Info(mode == AwayMode.Off ? "Back" : $"Be right back ({mode})");
+        PublishStatus();
+    }
+
     /// <summary>Switch the live background. Null = use the fallback image only.</summary>
     public void SetBackground(CameraDefinition? camera, bool force = false)
     {
@@ -307,7 +322,8 @@ public sealed class BackdropPipeline : IDisposable
                 _bgMode, _outFps, _segFps, _segmenterDescription, _plateState, _method, _activePlate,
                 double.IsNaN(Volatile.Read(ref _roomMismatch)) ? null : Volatile.Read(ref _roomMismatch),
                 _effectsDevice,
-                _showingDaylight);
+                _showingDaylight,
+                _away);
         }
     }
 
@@ -551,6 +567,9 @@ public sealed class BackdropPipeline : IDisposable
 
         long bgSeq = 0, daySeq = 0, lastNightCheck = 0;
         var dayRaw = new Frame(_w, _h);
+        var frozen = new Frame(_w, _h);
+        var lastAway = AwayMode.Off;
+        bool lastShownAway = false;
         bool haveDay = false;
         ResilientFrameSource? lastFg = null, lastBg = null, lastDay = null;
         bool haveBgRaw = false;
@@ -665,7 +684,8 @@ public sealed class BackdropPipeline : IDisposable
                 if (fx.RelightStrength <= 0 || !fx.BackgroundRemoval) { if (!gains.IsOne) { relighter.Reset(); gains = ChannelGains.One; } }
                 else if (newFg && fgHasMask) gains = relighter.Update(fgFrame, fgMask, bgPrepared, fx.RelightStrength);
 
-                if (newFg || bgChanged || !fgAlive)
+                var away = _away;
+                if (away == AwayMode.Off && (newFg || bgChanged || !fgAlive || lastShownAway))
                 {
                     if (!fgAlive) bgPrepared.CopyTo(output);
                     else if (fx.BackgroundRemoval && fgHasMask)
@@ -680,6 +700,21 @@ public sealed class BackdropPipeline : IDisposable
                     }
                     else fgFrame.CopyTo(output);
                 }
+                // Be right back.
+                if (away != lastAway)
+                {
+                    if (away == AwayMode.Frozen) output.CopyTo(frozen);
+                    lastAway = away;
+                }
+                if (away == AwayMode.Frozen) frozen.CopyTo(output);
+                else if (away == AwayMode.Card)
+                {
+                    Frame? card;
+                    lock (_gate) card = _awayCard;
+                    bgPrepared.CopyTo(output);
+                    if (card is not null) Compositor.Overlay(card, output);
+                }
+                lastShownAway = away != AwayMode.Off;
                 output.TimestampMs = Environment.TickCount64;
 
                 IFrameSink[] sinks;

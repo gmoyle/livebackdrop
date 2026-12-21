@@ -112,6 +112,27 @@ public sealed class Compositor
         });
     }
 
+    /// <summary>Draws a BGRA overlay (with alpha, same size) over <paramref name="target"/>.</summary>
+    public static void Overlay(Frame overlay, Frame target)
+    {
+        if (!overlay.SameSizeAs(target)) throw new ArgumentException("Overlay must match the frame size.");
+        var s = overlay.Data; var d = target.Data;
+        int stride = target.Stride;
+        Parallel.For(0, target.Height, y =>
+        {
+            int end = (y + 1) * stride;
+            for (int i = y * stride; i < end; i += 4)
+            {
+                int a = s[i + 3];
+                if (a == 0) continue;
+                int ia = 255 - a;
+                d[i] = (byte)((s[i] * a + d[i] * ia + 127) / 255);
+                d[i + 1] = (byte)((s[i + 1] * a + d[i + 1] * ia + 127) / 255);
+                d[i + 2] = (byte)((s[i + 2] * a + d[i + 2] * ia + 127) / 255);
+            }
+        });
+    }
+
     /// <summary>Mirrors a frame horizontally in place.</summary>
     public static void MirrorHorizontally(Frame frame)
     {

@@ -158,6 +158,14 @@ least 35% of your size whose cells have been occupied for 4 s on average
 one-cell margin for soft edges. Someone touching or overlapping your
 silhouette is one shape with you, so this can't separate them.
 
+**Be right back** (`BackdropPipeline.SetAway`). The render thread checks
+the mode last, just before the frame goes to the sinks. *Card* skips the
+blend, copies the prepared background (so parallax and the live view keep
+moving) and draws the card over it: a frame-sized BGRA image with straight
+alpha, drawn by the app with System.Drawing (`AwayCard`). *Frozen* saves the
+last output frame on entry and repeats it. Leaving either mode forces one
+fresh blend. The app re-applies the mode when the pipeline is rebuilt.
+
 **Skipping still frames** (`StillnessGate`, on by default, wrapped around the
 focused segmenter). Before each run it builds a 64×36 brightness grid, each
 cell the average of a 4×4 block to flatten camera noise. It compares the grid

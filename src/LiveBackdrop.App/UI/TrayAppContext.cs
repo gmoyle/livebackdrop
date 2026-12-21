@@ -17,6 +17,7 @@ public sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem _backgroundMenu = new("&Background");
     private readonly ToolStripMenuItem _removalItem = new("Background &removal");
     private readonly ToolStripMenuItem _cameraItem = new();
+    private readonly ToolStripMenuItem _awayItem = new("Be right &back");
     private readonly HotkeyWindow _hotkeys = new();
     private MainForm? _form;
     private BackgroundMode? _lastMode;
@@ -31,11 +32,14 @@ public sealed class TrayAppContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_backgroundMenu);
         menu.Items.Add(_removalItem);
+        menu.Items.Add(_awayItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("E&xit", null, (_, _) => Exit()));
         menu.Opening += (_, _) => RefreshMenu();
         _cameraItem.Click += (_, _) => ToggleCamera();
         _removalItem.Click += (_, _) => ToggleRemoval();
+        _awayItem.Click += (_, _) => _app.ToggleAway();
+        _app.AwayChanged += UpdateTrayText;
 
         _tray = new NotifyIcon { Icon = AppIcons.Idle, Text = "LiveBackdrop", ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => ShowWindow();
@@ -70,6 +74,8 @@ public sealed class TrayAppContext : ApplicationContext
     {
         _cameraItem.Text = _app.VirtualCameraOn ? "&Stop virtual camera" : "&Start virtual camera";
         _removalItem.Checked = _app.Settings.BackgroundRemoval;
+        _awayItem.Checked = _app.Away;
+        _awayItem.ShortcutKeyDisplayString = _app.Settings.EnableHotkeys ? "Ctrl+Alt+B" : null;
 
         _backgroundMenu.DropDownItems.Clear();
         var fallback = new ToolStripMenuItem("Fallback image only", null, (_, _) => _app.SetBackground(null))
@@ -111,6 +117,8 @@ public sealed class TrayAppContext : ApplicationContext
         }
         if (!_hotkeys.RegisterCtrlAlt(Keys.R, ToggleRemoval))
             _app.Log.Warn("Ctrl+Alt+R is used by another app; background-removal hotkey not available.");
+        if (!_hotkeys.RegisterCtrlAlt(Keys.B, _app.ToggleAway))
+            _app.Log.Warn("Ctrl+Alt+B is used by another app; 'Be right back' hotkey not available.");
     }
 
     private void ToggleRemoval()
@@ -153,7 +161,8 @@ public sealed class TrayAppContext : ApplicationContext
 
     private void UpdateTrayText()
     {
-        string text = !_app.VirtualCameraOn ? "LiveBackdrop"
+        string text = _app.Away ? "LiveBackdrop — be right back (Ctrl+Alt+B to return)"
+            : !_app.VirtualCameraOn ? "LiveBackdrop"
             : _app.VirtualCameraInUse == true ? "LiveBackdrop — in use by " + (_app.VirtualCameraUser ?? "an app")
             : _app.VirtualCameraOnStandby ? "LiveBackdrop — camera ready, starts when an app uses it"
             : "LiveBackdrop — " + _app.VirtualCameraName + " on";

@@ -40,7 +40,7 @@ Features
 | **Own virtual camera** | "LiveBackdrop Camera", a native DirectShow driver in 64- and 32-bit builds. Installing it is one Windows administrator prompt, from inside the app. |
 | **AI background removal** | Robust Video Matting, run locally with ONNX Runtime on any DirectX 12 GPU (NVIDIA, AMD, Intel) or the CPU. It's a *video* matting model, so hair and edges stay stable between frames. |
 | **Look controls** | Background blur, brightness, contrast, saturation and warmth; brightness/saturation for you; edge smoothing and softness; mirror. All apply live. |
-| **Switch mid-meeting** | Tray menu or global hotkeys: **Ctrl+Alt+1…9** pick a background camera, **Ctrl+Alt+0** the fallback image, **Ctrl+Alt+R** toggles removal. |
+| **Switch mid-meeting** | Tray menu or global hotkeys: **Ctrl+Alt+1…9** pick a background camera, **Ctrl+Alt+0** the fallback image, **Ctrl+Alt+R** toggles removal, **Ctrl+Alt+B** is "be right back". |
 | **Automatic recovery** | Dropped or frozen streams are detected (stall watchdog) and reconnected with exponential backoff, independently for your camera and the background. |
 | **Static fallback** | While the live background is down, your chosen image (or a neutral gradient) is shown instead, and you're notified when it drops and comes back. |
 | **Light on your PC** | The AI looks only at the area around you, at a size that keeps the detail on you, and skips frames where nothing moved. Sitting at a desk, that's typically half the work or less. Blur, colour and blending run on the GPU, and the AI can use the NPU on Copilot+ PCs (Options). |
@@ -48,6 +48,7 @@ Features
 | **Window depth** | The scene shifts a little when you move your head, so it reads as a real view behind you rather than a flat picture. |
 | **Always daylight** | When your garden camera switches to night vision, LiveBackdrop plays a daytime recording of it instead, made by itself around midday and refreshed weekly. It switches back to live in the morning. |
 | **Privacy guard** | Someone walking past behind you is kept out of the picture. Someone who sits down next to you on purpose appears after a few seconds. |
+| **Be right back** | **Ctrl+Alt+B** (or the tray menu) hides you behind a "Be right back" card over the live background, with your own message if you like, or freezes the picture instead (Look tab). Press it again when you're back. |
 | **Camera on demand** | The virtual camera waits on standby and starts working the moment Zoom, Teams or a browser opens it, then idles again a few seconds after they let go. No button to remember, and no CPU, GPU or network used while nobody is watching. |
 | **Tray app** | Runs in the system tray; can start with Windows and start minimised. |
 | **Private** | No cloud video processing. Camera passwords are encrypted with Windows DPAPI. |

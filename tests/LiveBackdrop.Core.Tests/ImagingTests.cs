@@ -133,4 +133,21 @@ public class ImagingTests
         Assert.InRange(buf[8], u - 1, u + 1);
         Assert.InRange(buf[9], v - 1, v + 1);
     }
+
+    [Fact]
+    public void Overlay_blends_by_the_overlay_alpha()
+    {
+        var target = Solid(2, 1, 100, 100, 100);
+        var over = new Frame(2, 1);
+        over.Data[0] = 200; over.Data[1] = 0; over.Data[2] = 255; over.Data[3] = 255; // opaque
+        over.Data[4] = 200; over.Data[5] = 0; over.Data[6] = 255; over.Data[7] = 0;   // transparent
+        Compositor.Overlay(over, target);
+        Assert.Equal(new byte[] { 200, 0, 255 }, target.Data[0..3]);
+        Assert.Equal(new byte[] { 100, 100, 100 }, target.Data[4..7]);
+
+        var half = Solid(1, 1, 0, 0, 0);
+        var o2 = new Frame(1, 1); o2.Data[0] = 255; o2.Data[3] = 128;
+        Compositor.Overlay(o2, half);
+        Assert.InRange(half.Data[0], 127, 129);
+    }
 }

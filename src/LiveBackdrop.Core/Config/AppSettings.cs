@@ -1,4 +1,5 @@
 using LiveBackdrop.Core.Imaging;
+using LiveBackdrop.Core.Pipeline;
 
 namespace LiveBackdrop.Core.Config;
 
@@ -54,6 +55,10 @@ public sealed class AppSettings
     public bool AlwaysDaylight { get; set; } = true;
     /// <summary>Keep people who walk behind you out of the cut-out (someone who sits down next to you appears after a few seconds).</summary>
     public bool HideOthers { get; set; } = true;
+    /// <summary>What "Be right back" (Ctrl+Alt+B) shows.</summary>
+    public AwayMode AwayStyle { get; set; } = AwayMode.Card;
+    /// <summary>Optional second line on the "Be right back" card.</summary>
+    public string? AwayMessage { get; set; }
     /// <summary>Offer to capture another empty-room picture when the room looks different at a new time of day.</summary>
     public bool SuggestCleanPlates { get; set; } = true;
     /// <summary>"Not now" on a suggestion: no more until this local time.</summary>
