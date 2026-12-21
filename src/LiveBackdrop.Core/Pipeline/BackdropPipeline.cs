@@ -49,7 +49,7 @@ public sealed class BackdropPipeline : IDisposable
     private volatile string? _activePlate;
     private double _roomMismatch = double.NaN; // written by the segmentation thread only
 
-    private double _outFps, _segFps;
+    private double _outFps, _segFps, _jitterMs, _worstLateMs;
     private BackgroundMode _bgMode = BackgroundMode.Static;
 
     /// <summary>Raised on the render thread after each composited frame (for previews). Copy what you need.</summary>
@@ -323,7 +323,9 @@ public sealed class BackdropPipeline : IDisposable
                 double.IsNaN(Volatile.Read(ref _roomMismatch)) ? null : Volatile.Read(ref _roomMismatch),
                 _effectsDevice,
                 _showingDaylight,
-                _away);
+                _away,
+                _jitterMs,
+                _worstLateMs);
         }
     }
 
@@ -585,17 +587,22 @@ public sealed class BackdropPipeline : IDisposable
         double next = 0;
         int frames = 0;
         long statsStart = clock.ElapsedMilliseconds;
+        using var sleeper = new PreciseSleeper();
+        var timing = new FrameTiming(interval);
+        _log.Info(sleeper.IsPrecise ? "Frame pacing: high-resolution timer" : "Frame pacing: standard timer");
 
         while (_running)
         {
             double now = clock.Elapsed.TotalMilliseconds;
             if (now < next)
             {
-                int sleep = (int)(next - now);
-                if (sleep > 1) Thread.Sleep(sleep - 1); else Thread.Yield();
+                double wait = next - now;
+                // Sleep most of the way, then spin the last fraction of a millisecond.
+                if (wait > 1.2) sleeper.Sleep(wait - (sleeper.IsPrecise ? 0.6 : 1.0)); else Thread.SpinWait(50);
                 continue;
             }
             next = Math.Max(next + interval, now - interval); // don't try to "catch up" after a hiccup
+            timing.Tick(now);
 
             try
             {
@@ -767,6 +774,7 @@ public sealed class BackdropPipeline : IDisposable
             if (elapsed >= 1000)
             {
                 _outFps = frames * 1000.0 / elapsed;
+                (_jitterMs, _worstLateMs) = timing.Take();
                 _segFps = Interlocked.Exchange(ref _segCount, 0) * 1000.0 / elapsed;
                 frames = 0;
                 statsStart = clock.ElapsedMilliseconds;

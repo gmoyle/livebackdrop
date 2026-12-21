@@ -48,4 +48,8 @@ public sealed record PipelineStatus(
     double? RoomMismatch = null,
     string? EffectsDevice = null,
     bool ShowingDaylight = false,
-    AwayMode Away = AwayMode.Off);
+    AwayMode Away = AwayMode.Off,
+    /// <summary>RMS deviation of the gaps between output frames from 1/fps, over the last second.</summary>
+    double FrameJitterMs = 0,
+    /// <summary>The largest such deviation in that second.</summary>
+    double WorstFrameGapErrorMs = 0);

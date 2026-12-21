@@ -368,3 +368,12 @@ lines included, has stream credentials (`user:pass@`), secret query values
 (`enr`, `uid`, `password`, `token`…), e-mail addresses and the Windows user
 name replaced.
 
+**Frame pacing** (`PreciseSleeper`, `FrameTiming`). The render loop sleeps
+on a high-resolution waitable timer (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`,
+Windows 10 1803+), which wakes within about a millisecond without raising the
+system-wide timer resolution, then spins the last fraction of a millisecond.
+`Thread.Sleep` would wake on the 15.6 ms system tick, turning 30 fps into a
+31/47 ms rhythm (about 12 ms RMS jitter). The status reports the RMS and the
+worst deviation of the gaps between frames over each second
+(`FrameJitterMs`, `WorstFrameGapErrorMs`), and so does the diagnostics report.
+
