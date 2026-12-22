@@ -5,6 +5,7 @@ using LiveBackdrop.Core.Imaging;
 using LiveBackdrop.Core.Output;
 using LiveBackdrop.Core.Segmentation;
 using LiveBackdrop.Core.Sources;
+using LiveBackdrop.Core.Wyze;
 
 namespace LiveBackdrop.Core.Pipeline;
 
@@ -331,10 +332,21 @@ public sealed class BackdropPipeline : IDisposable
 
     // ---------------------------------------------------------------------
 
+    /// <summary>
+    /// Gwell cameras take 10–30 seconds to show a first picture (the sign-in with the
+    /// camera, then waiting for a key frame), so give them a minute before retrying.
+    /// </summary>
+    private ReconnectPolicy PolicyFor(CameraDefinition cam) =>
+        cam.Kind == CameraKind.Wyze && GwellStreamUrl.IsGwell(cam.Address) && _policy.FirstFrame < GwellFirstFrame
+            ? _policy with { FirstFrameTimeout = GwellFirstFrame }
+            : _policy;
+
+    private static readonly TimeSpan GwellFirstFrame = TimeSpan.FromSeconds(60);
+
     private ResilientFrameSource CreateSource(string role, CameraDefinition cam)
     {
         var target = new DecodeTarget(_w, _h, _fps);
-        var src = new ResilientFrameSource($"{role}: {cam.Name}", _w, _h, () => _sources.Create(cam, target), _policy, _log);
+        var src = new ResilientFrameSource($"{role}: {cam.Name}", _w, _h, () => _sources.Create(cam, target), PolicyFor(cam), _log);
         src.StateChanged += (_, _) => PublishStatus();
         return src;
     }

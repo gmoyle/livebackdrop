@@ -242,4 +242,12 @@ public class WyzeTests
         Assert.Equal(404, (await host.HandleAsync($"/{secret}/Camera/DeviceInfo?deviceId=GW_WC_000000000000", default)).Status);
         Assert.Equal(400, (await host.HandleAsync($"/{secret}/Camera/CameraToken", default)).Status);
     }
+
+    [Fact]
+    public void First_frame_wait_defaults_to_twice_the_stall_time_and_can_be_longer()
+    {
+        var p = new ReconnectPolicy(StallTimeout: TimeSpan.FromSeconds(6));
+        Assert.Equal(TimeSpan.FromSeconds(12), p.FirstFrame);
+        Assert.Equal(TimeSpan.FromSeconds(60), (p with { FirstFrameTimeout = TimeSpan.FromSeconds(60) }).FirstFrame);
+    }
 }

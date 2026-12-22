@@ -19,11 +19,14 @@ public sealed record ReconnectPolicy(
     bool Enabled = true,
     TimeSpan? InitialDelay = null,
     TimeSpan? MaxDelay = null,
-    TimeSpan? StallTimeout = null)
+    TimeSpan? StallTimeout = null,
+    TimeSpan? FirstFrameTimeout = null)
 {
     public TimeSpan Initial => InitialDelay ?? TimeSpan.FromSeconds(1);
     public TimeSpan Max => MaxDelay ?? TimeSpan.FromSeconds(30);
     public TimeSpan Stall => StallTimeout ?? TimeSpan.FromSeconds(6);
+    /// <summary>How long a new connection may take to show its first frame: twice the stall time unless set.</summary>
+    public TimeSpan FirstFrame => FirstFrameTimeout ?? Stall * 2;
 
     /// <summary>Exponential backoff: 1s, 2s, 4s … capped at <see cref="Max"/>.</summary>
     public TimeSpan DelayForAttempt(int failedAttempts)
@@ -128,7 +131,7 @@ public sealed class ResilientFrameSource : IDisposable
                     long since = gotFrame
                         ? Environment.TickCount64 - Interlocked.Read(ref _lastFrameTicks)
                         : Environment.TickCount64 - attemptStarted;
-                    double limit = _policy.Stall.TotalMilliseconds * (gotFrame ? 1 : 2);
+                    double limit = (gotFrame ? _policy.Stall : _policy.FirstFrame).TotalMilliseconds;
                     if (since > limit)
                     {
                         LastError = gotFrame ? "Stream stalled (no frames)." : "Timed out waiting for the first frame.";
