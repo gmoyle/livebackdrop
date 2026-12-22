@@ -22,6 +22,9 @@ public sealed class AppController : IDisposable
     private BackdropPipeline? _pipeline;
     private IVirtualCameraOutput? _vcam;
     private Go2RtcHost? _go2rtc;
+    private GwellHost? _gwell;
+    private WyzeSession? _wyzeSession;
+    private readonly SemaphoreSlim _wyzeSignIn = new(1, 1);
     private int _previewUsers;
     private CancellationTokenSource? _fallbackLoad;
 
@@ -89,10 +92,15 @@ public sealed class AppController : IDisposable
             _go2rtc = new Go2RtcHost(go2rtc, Path.Combine(Path.GetTempPath(), "LiveBackdrop-relay-" + Environment.ProcessId), log);
         else
             log.Warn("go2rtc not found next to LiveBackdrop: Wyze cameras won't stream.");
+        if (GwellHost.Find() is { } gwell)
+            _gwell = new GwellHost(gwell, MintGwellCredentialAsync, log);
+        else
+            log.Warn("gwell-proxy not found next to LiveBackdrop: Wyze Cam OG and Window Cam won't stream.");
         CleanPlates = _plates.LoadAll(settings.ForegroundCameraId);
     }
 
     public bool HasWyzeSupport => _go2rtc is not null;
+    public bool HasGwellSupport => _gwell is not null;
 
     public bool HasFfmpeg => FfmpegPath is not null;
     public string? ModelPath => ModelStore.Find(Settings.ModelPath);
@@ -101,7 +109,7 @@ public sealed class AppController : IDisposable
     public bool NeedsModel => Platform.SegmenterNeedsModel(Settings) && ModelPath is null;
 
     public IFrameSourceFactory CreateSourceFactory() =>
-        Platform.Sources(FfmpegPath is null ? null : new FfmpegFrameSourceFactory(FfmpegPath, Secrets, _go2rtc));
+        Platform.Sources(FfmpegPath is null ? null : new FfmpegFrameSourceFactory(FfmpegPath, Secrets, _go2rtc, _gwell));
 
     public void RefreshFfmpeg()
     {
@@ -627,10 +635,41 @@ public sealed class AppController : IDisposable
     {
         var existing = Settings.Cameras.FirstOrDefault(c => c.Kind == CameraKind.Wyze && string.Equals(WyzeStreamUrl.Mac(c.Address), cam.Mac, StringComparison.OrdinalIgnoreCase));
         var def = existing ?? new CameraDefinition { Kind = CameraKind.Wyze, Name = cam.Nickname, Origin = "Wyze" };
-        def.Address = cam.StreamUrlWithoutKey;
-        def.ProtectedPassword = Secrets.Protect(cam.Enr!);
+        def.Address = cam.SavedAddress;
+        // Gwell cameras have no key to keep: each stream gets a fresh sign-in from the Wyze account.
+        def.ProtectedPassword = cam.CanStreamGwell ? null : Secrets.Protect(cam.Enr!);
         if (existing is null) Settings.Cameras.Add(def);
         return def;
+    }
+
+    /// <summary>
+    /// gwell-proxy asks for a Gwell sign-in each time it opens a camera. Signs in to
+    /// Wyze once and reuses the session; if Wyze turns it down, signs in again once.
+    /// </summary>
+    private async Task<GwellCredential> MintGwellCredentialAsync(string deviceId, CancellationToken ct)
+    {
+        if (Settings.Wyze is not { IsComplete: true } account)
+            throw new WyzeException("Sign in to Wyze again in LiveBackdrop's Wyze window.");
+        var client = new WyzeCloudClient(Http, account.ApiId, Secrets.Unprotect(account.ProtectedApiKey ?? ""));
+        for (int attempt = 0; ; attempt++)
+        {
+            WyzeSession session;
+            await _wyzeSignIn.WaitAsync(ct);
+            try { session = _wyzeSession ??= await client.LoginAsync(account.Email, Secrets.Unprotect(account.ProtectedPassword ?? ""), ct); }
+            finally { _wyzeSignIn.Release(); }
+            try { return await client.RegisterGwellUserAsync(session, deviceId, ct); }
+            catch (WyzeException) when (attempt == 0)
+            {
+                _wyzeSession = null; // perhaps expired: sign in afresh and try once more
+            }
+        }
+    }
+
+    /// <summary>The Wyze account changed: forget its session and the sign-ins it gave.</summary>
+    public void WyzeAccountChanged()
+    {
+        _wyzeSession = null;
+        _gwell?.ForgetCredentials();
     }
 
     /// <summary>
@@ -701,6 +740,7 @@ public sealed class AppController : IDisposable
         _pipeline = null;
         AttachFrames();
         _go2rtc?.Dispose();
+        _gwell?.Dispose();
         _saveTimer.Dispose();
         _usageTimer.Dispose();
     }

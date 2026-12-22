@@ -106,6 +106,7 @@ public sealed class OptionsPanel : UserControl
             if (MessageBox.Show(this, "Sign out of Wyze on this PC? Your Wyze cameras stay in the list, but their addresses won't be refreshed until you sign in again.",
                     "Forget Wyze account", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             _app.Settings.Wyze = null;
+            _app.WyzeAccountChanged();
             _app.SaveNow();
             UpdateStatusLabels();
         };

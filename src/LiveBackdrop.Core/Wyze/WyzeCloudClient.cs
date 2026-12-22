@@ -20,17 +20,34 @@ public sealed record WyzeCamera(
 {
     /// <summary>
     /// Local streaming needs the camera's LAN IP, its P2P id and key, and
-    /// DTLS-capable firmware. Gwell-based models (Cam OG, Pan v4) report no IP.
+    /// DTLS-capable firmware. Gwell-based models report no IP and stream another way.
     /// </summary>
-    public bool CanStreamLocally => !string.IsNullOrEmpty(Ip) && !string.IsNullOrEmpty(P2PId) && !string.IsNullOrEmpty(Enr) && Dtls;
+    public bool CanStreamLocally => !IsGwell && !string.IsNullOrEmpty(Ip) && !string.IsNullOrEmpty(P2PId) && !string.IsNullOrEmpty(Enr) && Dtls;
+
+    /// <summary>Wyze's newer models (GW_…) speak Gwell's protocol instead of TUTK's.</summary>
+    public bool IsGwell => Model.StartsWith("GW_", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Gwell models that stream straight from the camera on the home network, through
+    /// the bundled gwell-proxy. The rest of the Gwell family (doorbells, OG 3X, Pan Duo)
+    /// stream through Wyze's cloud over WebRTC, which LiveBackdrop doesn't do.
+    /// </summary>
+    public bool CanStreamGwell => GwellStreamUrl.LocalModels.Contains(Model) && GwellStreamUrl.HardwareMac(Mac) is not null;
+
+    /// <summary>LiveBackdrop can add this camera, by either route.</summary>
+    public bool CanAdd => CanStreamLocally || CanStreamGwell;
 
     public string? WhyNotSupported =>
-        CanStreamLocally ? null
+        CanAdd ? null
         // An unplugged or sleeping camera also comes back without an IP, so say that first.
         : string.IsNullOrEmpty(Ip) && !Online ? "Offline in Wyze right now. Plug it in or wake it, wait a minute, then refresh this list."
-        : string.IsNullOrEmpty(Ip) ? "This model uses Wyze's newer Gwell protocol, which isn't supported yet."
+        : IsGwell ? "This model only streams through Wyze's cloud, which LiveBackdrop doesn't support yet."
+        : string.IsNullOrEmpty(Ip) ? "Wyze didn't report this camera's address. Check it's online in the Wyze app, then refresh this list."
         : !Dtls ? "Update this camera's firmware in the Wyze app (DTLS firmware is required)."
         : "Wyze didn't return this camera's connection details.";
+
+    /// <summary>The source LiveBackdrop saves for this camera: wyze:// (without its key) or gwell://.</summary>
+    public string SavedAddress => CanStreamGwell ? GwellStreamUrl.Build(Mac, Model) : StreamUrlWithoutKey;
 
     /// <summary>The wyze:// source understood by go2rtc, without the secret key.</summary>
     public string StreamUrlWithoutKey => WyzeStreamUrl.Build(Ip!, P2PId!, null, Mac, Model, Dtls);
@@ -68,6 +85,45 @@ public static class WyzeStreamUrl
     }
 }
 
+/// <summary>
+/// gwell://&lt;device id&gt;?mac=&lt;device id&gt;&amp;model=&lt;model&gt;[&amp;ip=&lt;address&gt;]. The device id
+/// (GW_WC_80482CBE98BC) ends in the camera's hardware address; ip pins an address.
+/// </summary>
+public static class GwellStreamUrl
+{
+    public const string Scheme = "gwell://";
+
+    /// <summary>Gwell models that stream over the home network (Cam OG, Window Cam).</summary>
+    public static readonly IReadOnlySet<string> LocalModels = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "GW_GC1", "GW_WC" };
+
+    public static bool IsGwell(string? address) => address is not null && address.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase);
+
+    public static string Build(string deviceId, string model, string? ip = null)
+    {
+        var q = new List<string> { "mac=" + Uri.EscapeDataString(deviceId), "model=" + Uri.EscapeDataString(model) };
+        if (!string.IsNullOrWhiteSpace(ip)) q.Add("ip=" + Uri.EscapeDataString(ip.Trim()));
+        return Scheme + Uri.EscapeDataString(deviceId) + "?" + string.Join("&", q);
+    }
+
+    public static string? Ip(string url) => Param(url, "ip");
+
+    /// <summary>"GW_WC_80482CBE98BC" → "80:48:2c:be:98:bc"; null if it doesn't end in one.</summary>
+    public static string? HardwareMac(string? deviceId)
+    {
+        if (string.IsNullOrEmpty(deviceId) || deviceId.Length < 12) return null;
+        var hex = deviceId[^12..];
+        if (!hex.All(Uri.IsHexDigit)) return null;
+        return string.Join(":", Enumerable.Range(0, 6).Select(i => hex.Substring(i * 2, 2))).ToLowerInvariant();
+    }
+
+    private static string? Param(string url, string name)
+    {
+        int qi = url.IndexOf('?');
+        if (qi < 0) return null;
+        return url[(qi + 1)..].Split('&').Select(p => p.Split('=', 2)).Where(kv => kv.Length == 2 && kv[0] == name).Select(kv => Uri.UnescapeDataString(kv[1])).FirstOrDefault();
+    }
+}
+
 public class WyzeException : Exception
 {
     public WyzeException(string message) : base(message) { }
@@ -81,6 +137,9 @@ public sealed class WyzeMfaRequiredException : WyzeException
 }
 
 public sealed record WyzeSession(string AccessToken, string? UserId);
+
+/// <summary>A short-lived Gwell sign-in for one camera, from Wyze's Mars service.</summary>
+public sealed record GwellCredential(string AccessId, string AccessToken);
 
 /// <summary>
 /// Minimal Wyze cloud client: signs in with the account's developer API key
@@ -177,6 +236,60 @@ public sealed class WyzeCloudClient
         var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         return ParseCameras(text);
     }
+
+    public const string MarsBase = "https://wyze-mars-service.wyzecam.com";
+    // The Wyze app's own identifiers for the Mars service, as in IDisposable/docker-wyze-bridge.
+    private const string MarsAppId = "9319141212m2ik";
+    private const string MarsSigningSecret = "wyze_app_secret_key_132";
+    private const int MarsTtlMinutes = 7 * 24 * 60;
+
+    /// <summary>
+    /// Asks Wyze's Mars service for a Gwell sign-in for one camera, which gwell-proxy
+    /// uses to open the camera's stream. deviceId is the camera's "mac" (GW_WC_…).
+    /// </summary>
+    public async Task<GwellCredential> RegisterGwellUserAsync(WyzeSession session, string deviceId, CancellationToken ct = default)
+    {
+        var nonce = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var body = MarsBody(nonce, _phoneId);
+        using var req = new HttpRequestMessage(HttpMethod.Post, MarsBase + "/plugin/mars/v2/regist_gw_user/" + Uri.EscapeDataString(deviceId))
+        {
+            Content = new ByteArrayContent(body),
+        };
+        req.Content.Headers.TryAddWithoutValidation("Content-Type", "application/json;charset=utf-8");
+        req.Headers.TryAddWithoutValidation("User-Agent", "okhttp/4.7.2");
+        req.Headers.TryAddWithoutValidation("access_token", session.AccessToken);
+        req.Headers.TryAddWithoutValidation("requestid", Md5Hex(Md5Hex(nonce)));
+        req.Headers.TryAddWithoutValidation("signature2", MarsSignature(session.AccessToken, body));
+        req.Headers.TryAddWithoutValidation("appid", MarsAppId);
+
+        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        return ParseGwellCredential(text, (int)resp.StatusCode);
+    }
+
+    public static byte[] MarsBody(string nonce, string uniqueId) =>
+        JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { ["nonce"] = nonce, ["ttl_minutes"] = MarsTtlMinutes, ["unique_id"] = uniqueId });
+
+    /// <summary>HMAC-MD5 of the body, keyed with the hex MD5 of the access token plus the app secret.</summary>
+    public static string MarsSignature(string accessToken, byte[] body) =>
+        Convert.ToHexString(HMACMD5.HashData(Encoding.UTF8.GetBytes(Md5Hex(accessToken + MarsSigningSecret)), body)).ToLowerInvariant();
+
+    public static GwellCredential ParseGwellCredential(string json, int status = 200)
+    {
+        JsonObject? o = null;
+        try { o = JsonNode.Parse(json) as JsonObject; }
+        catch (JsonException) { }
+        var code = o is null ? null : Str(o, "code");
+        if (o is null || status is < 200 or >= 300 || (code is not ("0" or "1")))
+            throw new WyzeException("Wyze wouldn't let LiveBackdrop open this camera" + (o is null ? $" (HTTP {status})." : ": " + (Str(o, "msg") ?? code ?? $"HTTP {status}")));
+        var data = o["data"] as JsonObject;
+        var id = data is null ? null : Str(data, "accessId");
+        var token = data is null ? null : Str(data, "accessToken");
+        if (id is null || token is null) throw new WyzeException("Wyze didn't send this camera's sign-in details.");
+        return new GwellCredential(id, token);
+    }
+
+    private static string Md5Hex(string s) => Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
 
     public static IReadOnlyList<WyzeCamera> ParseCameras(string json)
     {

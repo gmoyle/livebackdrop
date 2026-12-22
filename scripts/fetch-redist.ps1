@@ -2,10 +2,14 @@
 #   LiveBackdropCam64.dll / LiveBackdropCam32.dll  - our virtual camera (built from native/)
 #   go2rtc.exe                                      - Wyze streaming (MIT, github.com/AlexxIT/go2rtc)
 #   ffmpeg.exe                                      - video decoding (GPL, gyan.dev "essentials" build)
+#   gwell-proxy.exe                                 - Wyze Cam OG / Window Cam streaming (AGPL-3.0,
+#                                                     github.com/IDisposable/docker-wyze-bridge), built with Go 1.27
+#                                                     from a pinned commit
 # Every download is checked against a published SHA-256. Run from the repo root
 # in a Developer PowerShell (needs CMake and the MSVC C++ tools).
 param(
     [string]$Go2RtcVersion = 'v1.11.0',
+    [string]$GwellCommit = '0228bba721bc2c6ce1a7d3710408109425ce2ac5',
     [switch]$SkipNative
 )
 $ErrorActionPreference = 'Stop'
@@ -42,6 +46,20 @@ function Find-Exe([string]$dir, [string]$pattern, [string]$zip) {
     Write-Host "Extracted files:"; Get-ChildItem $dir -Recurse -File | ForEach-Object { Write-Host "  $($_.FullName)" }
     throw "$pattern missing after extraction (antivirus quarantine?)"
 }
+
+# --- gwell-proxy -------------------------------------------------------------
+$gw = Join-Path $work 'gwell'
+if (Test-Path $gw) { Remove-Item -Recurse -Force $gw }
+git init -q $gw
+git -C $gw fetch -q --depth 1 https://github.com/IDisposable/docker-wyze-bridge $GwellCommit
+git -C $gw -c advice.detachedHead=false checkout -q FETCH_HEAD
+if ((git -C $gw rev-parse HEAD) -ne $GwellCommit) { throw "gwell-proxy: wrong commit" }
+$env:CGO_ENABLED = '0'; $env:GOOS = 'windows'; $env:GOARCH = 'amd64'
+Push-Location $gw
+try {
+    go build -trimpath -ldflags "-s -w" -o (Join-Path $redist 'gwell-proxy.exe') ./cmd/gwell-proxy
+    if ($LASTEXITCODE -ne 0) { throw "gwell-proxy build failed" }
+} finally { Pop-Location; Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED }
 
 # --- go2rtc ------------------------------------------------------------------
 $release = Invoke-RestMethod "https://api.github.com/repos/AlexxIT/go2rtc/releases/tags/$Go2RtcVersion" -Headers $(if ($env:GITHUB_TOKEN) { @{Authorization = "Bearer $env:GITHUB_TOKEN"} } else { @{} })

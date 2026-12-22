@@ -91,18 +91,19 @@ internal sealed class WyzeWindow : Window
         {
             var cams = await _app.ListWyzeCamerasAsync(account);
             _app.Settings.Wyze = account; // remember only after a successful sign-in
+            _app.WyzeAccountChanged();
             _app.SaveNow();
             var saved = _app.Settings.Cameras.Where(c => c.Kind == CameraKind.Wyze).Select(c => WyzeStreamUrl.Mac(c.Address)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var cam in cams)
             {
                 string state = cam.WhyNotSupported ?? (saved.Contains(cam.Mac) ? "Added" : cam.Online ? "Ready" : "Ready (offline right now)");
-                var box = new CheckBox { Content = $"{cam.Nickname}  ({cam.Model})", IsEnabled = cam.CanStreamLocally, IsChecked = cam.CanStreamLocally && !saved.Contains(cam.Mac), Width = 300 };
+                var box = new CheckBox { Content = $"{cam.Nickname}  ({cam.Model})", IsEnabled = cam.CanAdd, IsChecked = cam.CanAdd && !saved.Contains(cam.Mac), Width = 300 };
                 var label = new TextBlock { Text = state, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Width = 210 };
                 _rows.Add((box, label, cam));
                 _list.Children.Add(Ui.Row(box, label));
             }
             _status.Text = cams.Count == 0 ? "No cameras on this account." : $"Found {cams.Count} camera(s). Tick the ones to use.";
-            _add.IsEnabled = cams.Any(c => c.CanStreamLocally);
+            _add.IsEnabled = cams.Any(c => c.CanAdd);
         }
         catch (Exception ex)
         {
@@ -117,7 +118,7 @@ internal sealed class WyzeWindow : Window
         int added = 0;
         foreach (var (box, state, cam) in _rows)
         {
-            if (box.IsChecked != true || !cam.CanStreamLocally) continue;
+            if (box.IsChecked != true || !cam.CanAdd) continue;
             var def = _app.AddOrUpdateWyzeCamera(cam);
             _app.Settings.BackgroundCameraId ??= def.Id;
             state.Text = "Added";

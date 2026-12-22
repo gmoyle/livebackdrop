@@ -322,6 +322,7 @@ internal sealed class OptionsView : UserControl
                 "Sign out of Wyze on this Mac? Your Wyze cameras stay in the list, but their addresses won't be refreshed until you sign in again.", "Forget"))
             return;
         _app.Settings.Wyze = null;
+        _app.WyzeAccountChanged();
         _app.SaveNow();
         UpdateStatusLabels();
     }

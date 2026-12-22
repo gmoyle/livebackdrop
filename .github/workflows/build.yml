@@ -51,7 +51,12 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      - name: Fetch bundled tools (go2rtc, ffmpeg)
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Fetch bundled tools (go2rtc, ffmpeg, gwell-proxy)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -94,10 +99,11 @@ jobs:
           export LIVEBACKDROP_DATA_DIR="$RUNNER_TEMP/profile"
           app=artifacts/mac/LiveBackdrop.app
           codesign -dv "$app" 2>&1 | grep -E 'Identifier|Authority|Signature' || true
-          test -x "$app/Contents/MacOS/ffmpeg" && test -x "$app/Contents/MacOS/go2rtc"
+          test -x "$app/Contents/MacOS/ffmpeg" && test -x "$app/Contents/MacOS/go2rtc" && test -x "$app/Contents/MacOS/gwell-proxy"
           # The bundled helpers must run as signed (a restricted entitlement on them gets them killed).
           "$app/Contents/MacOS/ffmpeg" -hide_banner -version >/dev/null && echo "ffmpeg runs"
           "$app/Contents/MacOS/go2rtc" -version
+          "$app/Contents/MacOS/gwell-proxy" -h 2>&1 | grep -q -- "-shim-url" && echo "gwell-proxy runs"
           test -f "$app/Contents/Library/SystemExtensions/io.github.gmoyle.livebackdrop.camera.systemextension/Contents/MacOS/io.github.gmoyle.livebackdrop.camera"
           "$app/Contents/MacOS/LiveBackdrop" --minimized &
           pid=$!
@@ -145,6 +151,11 @@ jobs:
 
       - name: Install ffmpeg (for tests)
         run: choco install ffmpeg --no-progress -y
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
 
       - name: Build camera driver and fetch bundled tools
         shell: pwsh
@@ -197,9 +208,11 @@ jobs:
       - name: Check the bundle is complete
         shell: pwsh
         run: |
-          foreach ($f in 'LiveBackdrop.exe','LiveBackdropCam64.dll','LiveBackdropCam32.dll','go2rtc.exe','ffmpeg.exe') {
+          foreach ($f in 'LiveBackdrop.exe','LiveBackdropCam64.dll','LiveBackdropCam32.dll','go2rtc.exe','gwell-proxy.exe','ffmpeg.exe') {
             if (-not (Test-Path "dist/LiveBackdrop/$f")) { throw "Missing from bundle: $f" }
           }
+          $help = & dist/LiveBackdrop/gwell-proxy.exe -h 2>&1 | Out-String
+          if ($help -notmatch 'shim-url') { throw "gwell-proxy.exe didn't run: $help" }
 
       - uses: actions/upload-artifact@v4
         with:

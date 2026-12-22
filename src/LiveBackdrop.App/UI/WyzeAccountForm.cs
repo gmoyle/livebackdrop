@@ -96,6 +96,7 @@ public sealed class WyzeAccountForm : Form
         {
             var cams = await _app.ListWyzeCamerasAsync(account);
             _app.Settings.Wyze = account; // remember only after a successful sign-in
+            _app.WyzeAccountChanged();
             _app.SaveNow();
 
             var saved = _app.Settings.Cameras.Where(c => c.Kind == CameraKind.Wyze).Select(c => WyzeStreamUrl.Mac(c.Address)).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -103,12 +104,12 @@ public sealed class WyzeAccountForm : Form
             {
                 string status = cam.WhyNotSupported ?? (saved.Contains(cam.Mac) ? "Added" : cam.Online ? "Ready" : "Ready (offline right now)");
                 var item = new ListViewItem(new[] { cam.Nickname, cam.Model, status }) { Tag = cam };
-                if (!cam.CanStreamLocally) item.ForeColor = SystemColors.GrayText;
-                item.Checked = cam.CanStreamLocally && !saved.Contains(cam.Mac);
+                if (!cam.CanAdd) item.ForeColor = SystemColors.GrayText;
+                item.Checked = cam.CanAdd && !saved.Contains(cam.Mac);
                 _list.Items.Add(item);
             }
             _status.Text = cams.Count == 0 ? "No cameras on this account." : $"Found {cams.Count} camera(s). Tick the ones to use.";
-            _add.Enabled = cams.Any(c => c.CanStreamLocally);
+            _add.Enabled = cams.Any(c => c.CanAdd);
         }
         catch (Exception ex)
         {
@@ -123,7 +124,7 @@ public sealed class WyzeAccountForm : Form
         foreach (ListViewItem item in _list.CheckedItems)
         {
             var cam = (WyzeCamera)item.Tag!;
-            if (!cam.CanStreamLocally) continue;
+            if (!cam.CanAdd) continue;
             var def = _app.AddOrUpdateWyzeCamera(cam);
             _app.Settings.BackgroundCameraId ??= def.Id;
             item.SubItems[2].Text = "Added";

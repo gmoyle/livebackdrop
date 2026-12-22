@@ -43,7 +43,7 @@ echo "== Bundle"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/SystemExtensions"
 cp -R "$OUT/publish/." "$APP/Contents/MacOS/"
 cp "$NATIVE/libLiveBackdropMac.dylib" "$APP/Contents/MacOS/"
-for tool in ffmpeg go2rtc; do
+for tool in ffmpeg go2rtc gwell-proxy; do
   if [[ -f "$ROOT/redist-mac/$tool" ]]; then cp "$ROOT/redist-mac/$tool" "$APP/Contents/MacOS/"; else echo "warning: redist-mac/$tool missing (scripts/fetch-redist-mac.sh)"; fi
 done
 fill() { sed -e "s|__APP_ID__|$APP_ID|g" -e "s|__EXT_ID__|$EXT_ID|g" -e "s|__VERSION__|$VERSION|g" -e "s|__GROUP__|$GROUP|g" "$1"; }
@@ -67,7 +67,7 @@ if [[ -n "${MAC_APP_PROFILE:-}" ]]; then
 fi
 [[ -n "${MAC_EXT_PROFILE:-}" ]] && cp "$MAC_EXT_PROFILE" "$EXT/Contents/embedded.provisionprofile"
 sed "s|__SYSEXT__|$SYSEXT|" "$BUNDLE/App.entitlements" > "$OUT/app.entitlements"
-# Helpers (ffmpeg, go2rtc, createdump) and libraries: the same keys minus the restricted
+# Helpers (ffmpeg, go2rtc, gwell-proxy, createdump) and libraries: the same keys minus the restricted
 # ones. Only the app's profile allows those, so macOS kills any other program that claims
 # them (exit 137). ffmpeg still opens cameras itself, so it keeps the camera key.
 sed "s|__SYSEXT__||" "$BUNDLE/App.entitlements" > "$OUT/helper.entitlements"

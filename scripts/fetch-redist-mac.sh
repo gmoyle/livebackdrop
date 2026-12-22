@@ -2,8 +2,12 @@
 # Fetches the tools bundled into the Mac app, into redist-mac/:
 #   go2rtc  - Wyze streaming (MIT, github.com/AlexxIT/go2rtc), checked against GitHub's SHA-256
 #   ffmpeg  - video decoding (GPL, static arm64 build from ffmpeg.martin-riedl.de), checked against its published SHA-256
+#   gwell-proxy - Wyze Cam OG / Window Cam streaming (AGPL-3.0, github.com/IDisposable/docker-wyze-bridge),
+#             built with Go from a pinned commit (git checks the commit's hash). Needs Go 1.27.
 set -euo pipefail
 GO2RTC_VERSION="${GO2RTC_VERSION:-v1.11.0}"
+GWELL_REPO="https://github.com/IDisposable/docker-wyze-bridge"
+GWELL_COMMIT="${GWELL_COMMIT:-0228bba721bc2c6ce1a7d3710408109425ce2ac5}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/redist-mac"
 WORK="$(mktemp -d)"
@@ -54,5 +58,13 @@ echo "$expected  $WORK/ffmpeg.zip" | shasum -a 256 -c -
 unzip -q -o "$WORK/ffmpeg.zip" -d "$WORK/ffmpeg"
 find "$WORK/ffmpeg" -type f -name ffmpeg -exec cp {} "$OUT/ffmpeg" \; -quit
 chmod +x "$OUT/ffmpeg"
-file "$OUT/ffmpeg" "$OUT/go2rtc"
+# --- gwell-proxy --------------------------------------------------------------
+echo "gwell-proxy: $GWELL_COMMIT"
+git init -q "$WORK/gwell"
+git -C "$WORK/gwell" fetch -q --depth 1 "$GWELL_REPO" "$GWELL_COMMIT"
+git -C "$WORK/gwell" -c advice.detachedHead=false checkout -q FETCH_HEAD
+[[ "$(git -C "$WORK/gwell" rev-parse HEAD)" == "$GWELL_COMMIT" ]] || { echo "gwell-proxy: wrong commit" >&2; exit 1; }
+(cd "$WORK/gwell" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "$OUT/gwell-proxy" ./cmd/gwell-proxy)
+
+file "$OUT/ffmpeg" "$OUT/go2rtc" "$OUT/gwell-proxy"
 "$OUT/ffmpeg" -hide_banner -version | head -1

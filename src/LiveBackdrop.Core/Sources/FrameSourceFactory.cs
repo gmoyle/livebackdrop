@@ -13,19 +13,33 @@ public sealed class FfmpegFrameSourceFactory : IFrameSourceFactory
 {
     private readonly string _ffmpeg;
     private readonly ISecretProtector _secrets;
-    private readonly IStreamRelay? _relay;
+    private readonly IStreamRelay? _relay, _gwell;
 
     /// <param name="relay">Needed for Wyze cameras (the bundled go2rtc); null disables them.</param>
-    public FfmpegFrameSourceFactory(string ffmpegPath, ISecretProtector secrets, IStreamRelay? relay = null)
+    /// <param name="gwell">Needed for Wyze's Gwell cameras (the bundled gwell-proxy); null disables them.</param>
+    public FfmpegFrameSourceFactory(string ffmpegPath, ISecretProtector secrets, IStreamRelay? relay = null, IStreamRelay? gwell = null)
     {
         _ffmpeg = ffmpegPath;
         _secrets = secrets;
         _relay = relay;
+        _gwell = gwell;
     }
 
     public IFrameSource Create(CameraDefinition camera, DecodeTarget target)
     {
         string? secret = string.IsNullOrEmpty(camera.ProtectedPassword) ? null : _secrets.Unprotect(camera.ProtectedPassword);
+
+        if (camera.Kind == CameraKind.Wyze && GwellStreamUrl.IsGwell(camera.Address))
+        {
+            if (_gwell is null) throw new FrameSourceException("This Wyze camera needs gwell-proxy, which wasn't found next to LiveBackdrop. Download LiveBackdrop again.");
+            var id = WyzeStreamUrl.Mac(camera.Address) ?? camera.Id;
+            var name = "gwell_" + new string(id.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+            return new RelayedFrameSource(_gwell, name, camera.Address, url =>
+            {
+                var http = new CameraDefinition { Kind = CameraKind.Http, Address = url, Name = camera.Name };
+                return new FfmpegFrameSource(_ffmpeg, FfmpegArguments.ForStream(http, url, target), target.Width, target.Height, $"{camera.Name} (Wyze)");
+            }, $"{camera.Name} (Wyze)");
+        }
 
         if (camera.Kind == CameraKind.Wyze)
         {

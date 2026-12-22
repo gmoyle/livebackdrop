@@ -92,7 +92,7 @@ jobs:
             echo "## Windows"
             echo
             echo "1. Download **$WIN_ZIP** below and unzip it anywhere."
-            echo "2. Run \`LiveBackdrop.exe\`. Keep the files together: the camera driver, go2rtc and ffmpeg live in the same folder."
+            echo "2. Run \`LiveBackdrop.exe\`. Keep the files together: the camera driver, go2rtc, gwell-proxy and ffmpeg live in the same folder."
             echo "3. The setup adds **LiveBackdrop Camera**: approve the one-time Windows prompt."
             echo
             echo "Windows 10 (2004) or later, 64-bit. SHA-256: \`$WIN_SHA\`"

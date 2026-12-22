@@ -46,6 +46,7 @@ public static class MacDiagnostics
         Section("Pipeline");
         Line("ffmpeg", app.FfmpegPath is { } f ? Redactor.Text(f) : "not found");
         Line("Wyze support", app.HasWyzeSupport);
+        Line("Wyze Gwell support", app.HasGwellSupport);
         Line("Status", app.LastStatus is { } st ? Redactor.Text(st.ToString()) : "not running");
         Line("Update", MacUpdater.Shared.Available is { } u ? $"{u.Tag} available" : MacUpdater.Shared.LastError ?? "none found");
 
