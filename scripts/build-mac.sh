@@ -67,12 +67,16 @@ if [[ -n "${MAC_APP_PROFILE:-}" ]]; then
 fi
 [[ -n "${MAC_EXT_PROFILE:-}" ]] && cp "$MAC_EXT_PROFILE" "$EXT/Contents/embedded.provisionprofile"
 sed "s|__SYSEXT__|$SYSEXT|" "$BUNDLE/App.entitlements" > "$OUT/app.entitlements"
+# Helpers (ffmpeg, go2rtc, createdump) and libraries: the same keys minus the restricted
+# ones. Only the app's profile allows those, so macOS kills any other program that claims
+# them (exit 137). ffmpeg still opens cameras itself, so it keeps the camera key.
+sed "s|__SYSEXT__||" "$BUNDLE/App.entitlements" > "$OUT/helper.entitlements"
 fill "$BUNDLE/Extension.entitlements" > "$OUT/extension.entitlements"
 
 # Inside out: every file in MacOS (the .NET files too), the camera, then the app.
 # (Not the main executable: codesign treats that as the whole bundle; it's signed with the app.)
 find "$APP/Contents/MacOS" -type f ! -path "$APP/Contents/MacOS/LiveBackdrop" | while read -r f; do
-  "${SIGN[@]}" --entitlements "$OUT/app.entitlements" --sign "$IDENTITY" "$f" >/dev/null
+  "${SIGN[@]}" --entitlements "$OUT/helper.entitlements" --sign "$IDENTITY" "$f" >/dev/null
 done
 "${SIGN[@]}" --entitlements "$OUT/extension.entitlements" --sign "$IDENTITY" "$EXT"
 "${SIGN[@]}" --entitlements "$OUT/app.entitlements" --sign "$IDENTITY" "$APP"

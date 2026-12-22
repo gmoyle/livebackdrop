@@ -95,6 +95,9 @@ jobs:
           app=artifacts/mac/LiveBackdrop.app
           codesign -dv "$app" 2>&1 | grep -E 'Identifier|Authority|Signature' || true
           test -x "$app/Contents/MacOS/ffmpeg" && test -x "$app/Contents/MacOS/go2rtc"
+          # The bundled helpers must run as signed (a restricted entitlement on them gets them killed).
+          "$app/Contents/MacOS/ffmpeg" -hide_banner -version >/dev/null && echo "ffmpeg runs"
+          "$app/Contents/MacOS/go2rtc" -version
           test -f "$app/Contents/Library/SystemExtensions/io.github.gmoyle.livebackdrop.camera.systemextension/Contents/MacOS/io.github.gmoyle.livebackdrop.camera"
           "$app/Contents/MacOS/LiveBackdrop" --minimized &
           pid=$!
