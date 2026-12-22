@@ -26,6 +26,8 @@ public sealed record WyzeCamera(
 
     public string? WhyNotSupported =>
         CanStreamLocally ? null
+        // An unplugged or sleeping camera also comes back without an IP, so say that first.
+        : string.IsNullOrEmpty(Ip) && !Online ? "Offline in Wyze right now. Plug it in or wake it, wait a minute, then refresh this list."
         : string.IsNullOrEmpty(Ip) ? "This model uses Wyze's newer Gwell protocol, which isn't supported yet."
         : !Dtls ? "Update this camera's firmware in the Wyze app (DTLS firmware is required)."
         : "Wyze didn't return this camera's connection details.";

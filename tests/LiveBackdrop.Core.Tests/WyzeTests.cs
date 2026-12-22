@@ -43,13 +43,14 @@ public class WyzeTests
             {"code":"1","msg":"","data":{"device_list":[
               {"product_type":"Camera","product_model":"HL_CAM4","mac":"D03F27AABBCC","nickname":"Garden","enr":"k3y/+=","firmware_ver":"4.52.9.5332","conn_state":1,
                "device_params":{"ip":"192.168.1.40","p2p_id":"ABCDEFGHIJKLMNOPQRST","dtls":1}},
-              {"product_type":"Camera","product_model":"GW_GC1","mac":"AA","nickname":"OG","enr":"x","device_params":{"p2p_id":"","dtls":0}},
+              {"product_type":"Camera","product_model":"GW_GC1","mac":"AA","nickname":"OG","enr":"x","conn_state":1,"device_params":{"p2p_id":"","dtls":0}},
+              {"product_type":"Camera","product_model":"HL_CAM4","mac":"DD","nickname":"Fish","enr":"f","conn_state":0,"device_params":{"p2p_id":"Q","dtls":1}},
               {"product_type":"Camera","product_model":"WYZE_CAKP2JFUS","mac":"BB","nickname":"Attic","enr":"e","device_params":{"ip":"192.168.1.41","p2p_id":"P","dtls":0}},
               {"product_type":"Plug","product_model":"WLPP1","mac":"CC","nickname":"Lamp"}
             ]}}
             """;
         var cams = WyzeCloudClient.ParseCameras(json);
-        Assert.Equal(new[] { "Attic", "Garden", "OG" }, cams.Select(c => c.Nickname));
+        Assert.Equal(new[] { "Attic", "Fish", "Garden", "OG" }, cams.Select(c => c.Nickname));
 
         var garden = cams.Single(c => c.Nickname == "Garden");
         Assert.True(garden.CanStreamLocally);
@@ -58,6 +59,8 @@ public class WyzeTests
         Assert.DoesNotContain("enr=", garden.StreamUrlWithoutKey);
 
         Assert.Contains("Gwell", cams.Single(c => c.Nickname == "OG").WhyNotSupported);
+        // Unplugged: no IP either, but it's offline, not unsupported.
+        Assert.StartsWith("Offline", cams.Single(c => c.Nickname == "Fish").WhyNotSupported);
         Assert.Contains("firmware", cams.Single(c => c.Nickname == "Attic").WhyNotSupported);
     }
 
