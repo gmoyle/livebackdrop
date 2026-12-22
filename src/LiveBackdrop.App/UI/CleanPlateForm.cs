@@ -1,4 +1,5 @@
 using System.Media;
+using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Imaging;
 using LiveBackdrop.Host;
 
@@ -13,8 +14,8 @@ public sealed class CleanPlateForm : Form
     private readonly AppController _app;
     private readonly PreviewControl _preview = new() { Width = 640, Height = 360 };
     private readonly Label _message = new() { AutoSize = true, MaximumSize = new Size(640, 0), Margin = new Padding(0, 8, 0, 8) };
-    private readonly TextBox _name = new() { Width = 200 };
-    private readonly ComboBox _delay = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
+    private readonly TextBox _name = new() { AccessibleName = "Picture name", Width = 200 };
+    private readonly ComboBox _delay = new() { AccessibleName = "Countdown", DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
     private readonly CheckBox _sound = new() { Text = "Beep each second", AutoSize = true, Checked = true, Margin = new Padding(12, 6, 0, 0) };
     private readonly Button _start = new() { Text = "Start countdown", AutoSize = true };
     private readonly Button _use = new() { Text = "Use this", AutoSize = true, Visible = false };
@@ -59,7 +60,7 @@ public sealed class CleanPlateForm : Form
             if (_result is null) return;
             _result.Name = string.IsNullOrWhiteSpace(_name.Text) ? _app.SuggestCleanPlateName() : _name.Text.Trim();
             try { _app.SaveCleanPlate(_result); }
-            catch (Exception ex) { MessageBox.Show(this, "Couldn't save it: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            catch (Exception ex) { MessageBox.Show(this, "Couldn't save the picture. Make sure your disk isn't full, then click Use this again. (" + ex.Message + ")", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             DialogResult = DialogResult.OK;
             Close();
         };
@@ -119,7 +120,8 @@ public sealed class CleanPlateForm : Form
         catch (Exception ex)
         {
             _preview.BigText = null;
-            _message.Text = "Couldn't capture: " + ex.Message;
+            _app.Log.Warn("Empty-room capture failed: " + ex.Message);
+            _message.Text = "The picture couldn't be taken. Check your camera shows in the preview, then try again.";
             _start.Text = "Try again";
         }
         finally

@@ -42,7 +42,9 @@ public sealed class ScreenTests : IDisposable
         string[] steps = { "Get ready", "Your camera", "Your live background", "The empty room", "You're live" };
         for (int i = 0; i < steps.Length; i++)
         {
-            Assert.True(WaitUntil(() => wizard.FindFirstDescendant(cf => cf.ByName(steps[i]).And(cf.ByControlType(ControlType.Text))) is not null),
+            // The last page says "Almost set" instead when there's no camera driver (as on a CI machine).
+            var alt = i == steps.Length - 1 ? "Almost set" : steps[i];
+            Assert.True(WaitUntil(() => wizard.FindFirstDescendant(cf => cf.ByName(steps[i]).Or(cf.ByName(alt)).And(cf.ByControlType(ControlType.Text))) is not null),
                 $"Setup step {i + 1} ('{steps[i]}') didn't appear.");
             Thread.Sleep(800); // let the camera list / preview settle
             Check(wizard, $"setup-{i + 1}");

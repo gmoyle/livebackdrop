@@ -6,7 +6,7 @@ using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 
-/// <summary>Less frequently changed settings. Engine changes apply with "Apply" (they restart the pipeline).</summary>
+/// <summary>Less frequently changed settings. Engine changes apply by themselves, shortly after the last change (they restart the pipeline).</summary>
 public sealed class OptionsPanel : UserControl
 {
     private static readonly (string Text, int W, int H)[] Resolutions = { ("640 × 360", 640, 360), ("1280 × 720 (HD)", 1280, 720), ("1920 × 1080 (Full HD)", 1920, 1080) };
@@ -36,6 +36,9 @@ public sealed class OptionsPanel : UserControl
     private readonly Button _updateButton = new() { AutoSize = true };
     private readonly NumericUpDown _stall = new() { Minimum = 2, Maximum = 120, Width = 60 };
     private bool _loading;
+    private readonly System.Windows.Forms.Timer _engineTimer = new() { Interval = 400 };
+    private readonly Label _engineNote = Ui.Hint("");
+    private readonly Label _ffmpegFound = Ui.Hint("");
 
     /// <summary>Raised when hotkey enablement changes, so the tray can re-register.</summary>
     public static event Action? HotkeysToggled;
@@ -63,29 +66,49 @@ public sealed class OptionsPanel : UserControl
         col.Controls.Add(_npu);
         col.Controls.Add(_focus);
         col.Controls.Add(_still);
-        col.Controls.Add(Ui.Caption("Stream recovery"));
-        col.Controls.Add(Ui.Row(new Label { Text = "Treat a stream as dead after", AutoSize = true, Margin = new Padding(0, 6, 4, 0) }, _stall,
-            new Label { Text = "s without a frame", AutoSize = true, Margin = new Padding(4, 6, 0, 0) }));
-        col.Controls.Add(Ui.Caption("ffmpeg"));
-        var browse = new Button { Text = "…", Width = 30 };
+        col.Controls.Add(_engineNote);
+
+        // Rarely needed: behind "Advanced".
+        var advanced = Ui.Column();
+        advanced.Dock = DockStyle.None;
+        advanced.AutoSize = true;
+        advanced.AutoScroll = false;
+        advanced.Padding = new Padding(12, 0, 0, 0);
+        advanced.Visible = false;
+        advanced.Controls.Add(Ui.Caption("Reconnecting"));
+        advanced.Controls.Add(Ui.Row(new Label { Text = "Reconnect a live background after", AutoSize = true, Margin = new Padding(0, 6, 4, 0) }, _stall,
+            new Label { Text = "seconds without a picture", AutoSize = true, Margin = new Padding(4, 6, 0, 0) }));
+        advanced.Controls.Add(Ui.Caption("Video tool (ffmpeg)"));
+        advanced.Controls.Add(Ui.Hint("Opens network cameras, streams and video files. Choose another copy only if you need to."));
+        var browse = new Button { Text = "…", Width = 30, AccessibleName = "Choose ffmpeg" };
         browse.Click += (_, _) =>
         {
             using var dlg = new OpenFileDialog { Filter = "ffmpeg.exe|ffmpeg.exe|Programs|*.exe" };
-            if (dlg.ShowDialog(this) == DialogResult.OK) _ffmpeg.Text = dlg.FileName;
+            if (dlg.ShowDialog(this) == DialogResult.OK) { _ffmpeg.Text = dlg.FileName; EngineChanged(); }
         };
-        col.Controls.Add(Ui.Row(_ffmpeg, browse));
-        col.Controls.Add(Ui.Hint(app.FfmpegPath is null ? "Not found." : "Using " + app.FfmpegPath));
-
-        var apply = new Button { Text = "Apply engine settings", AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
-        apply.Click += (_, _) => ApplyEngine();
-        col.Controls.Add(apply);
+        advanced.Controls.Add(Ui.Row(_ffmpeg, browse));
+        advanced.Controls.Add(_ffmpegFound);
+        var showAdvanced = new LinkLabel { Text = "Show advanced settings", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
+        showAdvanced.LinkClicked += (_, _) =>
+        {
+            advanced.Visible = !advanced.Visible;
+            showAdvanced.Text = advanced.Visible ? "Hide advanced settings" : "Show advanced settings";
+        };
 
         col.Controls.Add(Ui.Caption("Wyze account"));
         col.Controls.Add(_wyzeStatus);
         var wyze = new Button { Text = "Wyze cameras…", AutoSize = true };
         wyze.Click += (_, _) => { using var d = new WyzeAccountForm(_app); d.ShowDialog(this); UpdateStatusLabels(); };
         var forget = new Button { Text = "Forget account", AutoSize = true };
-        forget.Click += (_, _) => { _app.Settings.Wyze = null; _app.SaveNow(); UpdateStatusLabels(); };
+        forget.Click += (_, _) =>
+        {
+            if (_app.Settings.Wyze is null) return;
+            if (MessageBox.Show(this, "Sign out of Wyze on this PC? Your Wyze cameras stay in the list, but their addresses won't be refreshed until you sign in again.",
+                    "Forget Wyze account", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            _app.Settings.Wyze = null;
+            _app.SaveNow();
+            UpdateStatusLabels();
+        };
         col.Controls.Add(Ui.Row(wyze, forget));
 
         col.Controls.Add(Ui.Caption("Behaviour"));
@@ -110,6 +133,9 @@ public sealed class OptionsPanel : UserControl
         Disposed += (_, _) => Updater.Shared.Changed -= UpdateUpdateStatus;
         UpdateUpdateStatus();
 
+        col.Controls.Add(showAdvanced);
+        col.Controls.Add(advanced);
+
         var setup = new LinkLabel { Text = "Run the setup again", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
         setup.LinkClicked += (_, _) => { using var w = new SetupWizardForm(_app); w.ShowDialog(FindForm()); LoadFromSettings(); };
         col.Controls.Add(setup);
@@ -127,7 +153,7 @@ public sealed class OptionsPanel : UserControl
                         "Diagnostics", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
                     Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\"") { UseShellExecute = true });
             }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Diagnostics", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { MessageBox.Show(this, "The report couldn't be made: " + ex.Message, "Diagnostics", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         };
         col.Controls.Add(diag);
         col.Controls.Add(Ui.Hint($"LiveBackdrop {Application.ProductVersion}. All video processing happens on this PC; nothing is sent to the cloud."));
@@ -142,11 +168,21 @@ public sealed class OptionsPanel : UserControl
         _onDemand.CheckedChanged += (_, _) => Save(s => s.CameraOnDemand = _onDemand.Checked);
         _hotkeys.CheckedChanged += (_, _) => { Save(s => s.EnableHotkeys = _hotkeys.Checked); if (!_loading) HotkeysToggled?.Invoke(); };
         _stall.ValueChanged += (_, _) => Save(s => s.StallTimeoutSeconds = (int)_stall.Value);
+        foreach (var box in new[] { _resolution, _fps, _quality }) box.SelectedIndexChanged += (_, _) => EngineChanged();
+        foreach (var check in new[] { _gpu, _focus, _npu, _still }) check.CheckedChanged += (_, _) => EngineChanged();
+        _ffmpeg.Leave += (_, _) => { if (NullIfEmpty(_ffmpeg.Text) != _app.Settings.FfmpegPath) EngineChanged(); };
+        _engineTimer.Tick += (_, _) => { _engineTimer.Stop(); ApplyEngine(); };
+        Disposed += (_, _) => _engineTimer.Dispose();
+        _resolution.AccessibleName = "Output size";
+        _fps.AccessibleName = "Frame rate";
+        _quality.AccessibleName = "Background removal quality";
+        _ffmpeg.AccessibleName = "ffmpeg location";
+        _stall.AccessibleName = "Seconds without a picture before reconnecting";
         _startup.CheckedChanged += (_, _) =>
         {
             if (_loading) return;
             try { StartupManager.SetEnabled(_startup.Checked); Save(s => s.RunAtStartup = _startup.Checked); }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Start with Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { MessageBox.Show(this, "Windows didn't allow it: " + ex.Message, "Start with Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         };
     }
 
@@ -204,6 +240,7 @@ public sealed class OptionsPanel : UserControl
         _wyzeStatus.Text = _app.Settings.Wyze is { IsComplete: true } w
             ? $"Signed in as {w.Email}. Camera addresses are refreshed automatically when LiveBackdrop starts."
             : "Not signed in. Add Wyze cameras directly — no bridge or Docker needed.";
+        _ffmpegFound.Text = _app.FfmpegPath is null ? "Not found. Network cameras and video files need it; cameras on this PC don't." : "Using " + _app.FfmpegPath;
     }
 
     private async Task DriverAsync(bool install)
@@ -226,6 +263,13 @@ public sealed class OptionsPanel : UserControl
         try { return StartupManager.IsEnabled(); } catch { return fallback; }
     }
 
+    private void EngineChanged()
+    {
+        if (_loading) return;
+        _engineTimer.Stop();
+        _engineTimer.Start();
+    }
+
     private void ApplyEngine()
     {
         var s = _app.Settings;
@@ -238,16 +282,16 @@ public sealed class OptionsPanel : UserControl
         s.FocusOnPerson = _focus.Checked;
         s.PreferNpu = _npu.Checked;
         s.SkipStillFrames = _still.Checked;
-        s.FfmpegPath = NullIfEmpty(_ffmpeg.Text);
-        if (s.FfmpegPath is not null && !File.Exists(s.FfmpegPath))
-        {
-            MessageBox.Show(this, "That ffmpeg path doesn't exist.", "LiveBackdrop", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
+        var ffmpeg = NullIfEmpty(_ffmpeg.Text);
+        bool badFfmpeg = ffmpeg is not null && !File.Exists(ffmpeg);
+        if (!badFfmpeg) s.FfmpegPath = ffmpeg;
         s.Normalize();
         _app.SaveNow();
         _app.RefreshFfmpeg();
         _app.RebuildPipeline();
+        UpdateStatusLabels();
+        if (badFfmpeg) _ffmpegFound.Text = "There's no file at that location, so LiveBackdrop kept using the one it had. Choose ffmpeg again, or clear the box to find it automatically.";
+        _engineNote.Text = $"Applied at {DateTime.Now:HH:mm:ss}. The video restarts for a moment when these change.";
     }
 
     private void Save(Action<AppSettings> change)

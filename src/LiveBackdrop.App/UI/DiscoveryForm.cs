@@ -9,7 +9,7 @@ namespace LiveBackdrop.App.UI;
 public sealed class DiscoveryForm : Form
 {
     private readonly AppController _app;
-    private readonly ListView _list = new() { View = View.Details, FullRowSelect = true, CheckBoxes = true, Dock = DockStyle.Fill };
+    private readonly ListView _list = new() { AccessibleName = "Cameras found", View = View.Details, FullRowSelect = true, CheckBoxes = true, Dock = DockStyle.Fill };
     private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(8), AutoEllipsis = true };
     private readonly Button _scan = new() { Text = "Scan again", AutoSize = true };
     private readonly Button _add = new() { Text = "Add selected", AutoSize = true };
@@ -66,7 +66,7 @@ public sealed class DiscoveryForm : Form
                 ? "No IP cameras answered. For Wyze cameras click \"Wyze cameras…\". Other cameras need ONVIF turned on, or can be added by their RTSP address."
                 : $"Found {r.Cameras.Count} camera(s). Tick the ones to add." + (r.Problems.Count > 0 ? "  (" + string.Join("; ", r.Problems) + ")" : "");
         }
-        catch (Exception ex) { _status.Text = "Scan failed: " + ex.Message; }
+        catch (Exception ex) { _status.Text = "The scan stopped early. Check this PC is on the same network as the cameras, then scan again. (" + ex.Message + ")"; }
         finally { _scan.Enabled = _add.Enabled = true; }
     }
 
@@ -117,8 +117,8 @@ public sealed class DiscoveryForm : Form
 
     private sealed class CredentialsPrompt : Form
     {
-        private readonly TextBox _user = new() { Width = 220, Text = "admin" };
-        private readonly TextBox _pass = new() { Width = 220, UseSystemPasswordChar = true };
+        private readonly TextBox _user = new() { AccessibleName = "User name", Width = 220, Text = "admin" };
+        private readonly TextBox _pass = new() { AccessibleName = "Password", Width = 220, UseSystemPasswordChar = true };
         public string User => _user.Text.Trim();
         public string Password => _pass.Text;
 

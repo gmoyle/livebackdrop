@@ -188,7 +188,7 @@ public sealed class SetupWizardForm : Form
             _app.ModelInstalled();
             UpdatePrerequisites();
         }
-        catch (Exception ex) { _modelState!.Text = "Download failed: " + ex.Message; }
+        catch (Exception ex) { _app.Log.Warn("Model download failed: " + ex.Message); _modelState!.Text = "The download didn't finish. Check the internet connection and try again."; }
         finally { _modelButton.Enabled = true; }
     }
 
@@ -360,18 +360,33 @@ public sealed class SetupWizardForm : Form
     {
         var col = Column();
         col.Controls.Add(Para("This is roughly how people in your meeting will see you."));
-        col.Controls.Add(Para("In Zoom, Teams, Meet or any app, choose \"LiveBackdrop Camera\" as your camera. "
-            + "LiveBackdrop starts by itself when an app opens it, and rests when the meeting ends."));
+        if (_app.VirtualCameraNeedsDriver)
+        {
+            // Don't promise a camera that meeting apps can't see yet.
+            _title.Text = "Almost set";
+            col.Controls.Add(Para("One step left: add the camera", bold: true));
+            col.Controls.Add(Para("LiveBackdrop Camera isn't installed yet, so Zoom, Teams and other apps can't see it."));
+            var back = new Button { Text = "Go to step 1 to install it", AutoSize = true };
+            back.Click += (_, _) => Show(0);
+            col.Controls.Add(back);
+            col.Controls.Add(Para("You can also finish now and install it later from Options."));
+        }
+        else
+        {
+            var name = VirtualCameraDriver.IsInstalled() ? "LiveBackdrop Camera" : "OBS Virtual Camera";
+            col.Controls.Add(Para($"In Zoom, Teams, Meet or any app, choose \"{name}\" as your camera. "
+                + "LiveBackdrop starts by itself when an app opens it, and rests when the meeting ends."));
+        }
         var startup = new CheckBox { Text = "Start LiveBackdrop with Windows (recommended)", AutoSize = true, Checked = _app.Settings.RunAtStartup };
         startup.CheckedChanged += (_, _) =>
         {
             try { StartupManager.SetEnabled(startup.Checked); _app.Settings.RunAtStartup = startup.Checked; _app.ApplyEffects(); }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Start with Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { MessageBox.Show(this, "Windows didn't allow it: " + ex.Message, "Start with Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         };
         col.Controls.Add(startup);
         col.Controls.Add(Para(""));
         col.Controls.Add(Para("Tips", bold: true));
-        col.Controls.Add(Para("• Ctrl+Alt+1…9 switches the background during a meeting.\n• The Look tab adjusts colours and edges.\n• Run this setup again any time from Options."));
+        col.Controls.Add(Para("• Ctrl+Alt+1…9 switches the background during a meeting; Ctrl+Alt+B hides you when you step away.\n• The Look tab adjusts colours and edges.\n• Run this setup again any time from Options."));
 
         if (!_app.VirtualCameraOn && !_app.VirtualCameraNeedsDriver)
         {

@@ -8,7 +8,7 @@ namespace LiveBackdrop.App.UI;
 public sealed class CamerasForm : Form
 {
     private readonly AppController _app;
-    private readonly ListView _list = new() { View = View.Details, FullRowSelect = true, MultiSelect = false, Dock = DockStyle.Fill, HideSelection = false };
+    private readonly ListView _list = new() { AccessibleName = "Cameras", View = View.Details, FullRowSelect = true, MultiSelect = false, Dock = DockStyle.Fill, HideSelection = false };
 
     public CamerasForm(AppController app)
     {
@@ -45,7 +45,7 @@ public sealed class CamerasForm : Form
         var hint = new Label
         {
             Dock = DockStyle.Bottom, Height = 36, Padding = new Padding(8), ForeColor = SystemColors.GrayText,
-            Text = "The order here is the hotkey order: Ctrl+Alt+1 is the first background camera, Ctrl+Alt+2 the second, …",
+            Text = "Each background's shortcut is shown next to its name. Move a camera up or down to change its shortcut.",
         };
 
         Controls.Add(_list);
@@ -59,9 +59,13 @@ public sealed class CamerasForm : Form
     {
         _list.BeginUpdate();
         _list.Items.Clear();
+        var order = _app.BackgroundCandidates.Select(c => c.Id).ToList();
         foreach (var c in _app.Settings.Cameras)
         {
-            var item = new ListViewItem(new[] { c.Name, KindText(c.Kind), FfmpegArguments.Redact(c.Address), c.Origin ?? "" }) { Tag = c };
+            // Show each background's shortcut, so nobody has to count down the list.
+            var name = c.Id == _app.Settings.ForegroundCameraId ? c.Name + "  (your camera)"
+                : order.IndexOf(c.Id) is var i and >= 0 and < 9 ? $"{c.Name}  (Ctrl+Alt+{i + 1})" : c.Name;
+            var item = new ListViewItem(new[] { name, KindText(c.Kind), FfmpegArguments.Redact(c.Address), c.Origin ?? "" }) { Tag = c };
             if (c.Id == _app.Settings.ForegroundCameraId) item.Font = new Font(_list.Font, FontStyle.Bold);
             _list.Items.Add(item);
             if (c.Id == selectId) item.Selected = true;
@@ -112,7 +116,10 @@ public sealed class CamerasForm : Form
     private void Remove()
     {
         if (Selected is not { } cam) return;
-        if (MessageBox.Show(this, $"Remove \"{cam.Name}\"?", "Cameras", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        var effect = cam.Id == _app.Settings.ForegroundCameraId ? "\n\nIt's your camera now, so the preview and meeting apps will show nothing until you choose another."
+            : cam.Id == _app.Settings.BackgroundCameraId ? "\n\nIt's your live background now, so the fallback background is shown until you choose another."
+            : "";
+        if (MessageBox.Show(this, $"Remove \"{cam.Name}\"?{effect}", "Remove camera", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         _app.Settings.Cameras.Remove(cam);
         _app.CamerasChanged();
         Reload();

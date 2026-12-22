@@ -115,11 +115,13 @@ public sealed class TrayAppContext : ApplicationContext
     {
         _hotkeys.UnregisterAll();
         if (!_app.Settings.EnableHotkeys) return;
-        _hotkeys.RegisterCtrlAlt(Keys.D0, () => _app.SetBackground(null));
+        var taken = new List<string>();
+        if (!_hotkeys.RegisterCtrlAlt(Keys.D0, () => { _app.SetBackground(null); Balloon("Background", "No live background", ToolTipIcon.None); }))
+            taken.Add("Ctrl+Alt+0");
         for (int i = 1; i <= 9; i++)
         {
             int index = i - 1;
-            _hotkeys.RegisterCtrlAlt(Keys.D0 + i, () =>
+            if (!_hotkeys.RegisterCtrlAlt(Keys.D0 + i, () =>
             {
                 var list = _app.BackgroundCandidates;
                 if (index < list.Count)
@@ -127,12 +129,30 @@ public sealed class TrayAppContext : ApplicationContext
                     _app.SetBackground(list[index].Id);
                     Balloon("Background", list[index].Name, ToolTipIcon.None);
                 }
-            });
+            }))
+                taken.Add($"Ctrl+Alt+{i}");
         }
-        if (!_hotkeys.RegisterCtrlAlt(Keys.R, ToggleRemoval))
+        if (!_hotkeys.RegisterCtrlAlt(Keys.R, () =>
+            {
+                ToggleRemoval();
+                Balloon("Background removal", _app.Settings.BackgroundRemoval ? "On" : "Off", ToolTipIcon.None);
+            }))
+        {
             _app.Log.Warn("Ctrl+Alt+R is used by another app; background-removal hotkey not available.");
-        if (!_hotkeys.RegisterCtrlAlt(Keys.B, _app.ToggleAway))
+            taken.Add("Ctrl+Alt+R");
+        }
+        if (!_hotkeys.RegisterCtrlAlt(Keys.B, () =>
+            {
+                _app.ToggleAway();
+                Balloon(_app.Away ? "Be right back" : "You're back", _app.Away ? "Meeting apps see your away screen." : "Meeting apps see you again.", ToolTipIcon.None);
+            }))
+        {
             _app.Log.Warn("Ctrl+Alt+B is used by another app; 'Be right back' hotkey not available.");
+            taken.Add("Ctrl+Alt+B");
+        }
+        if (taken.Count > 0)
+            Balloon("Some shortcuts aren't available",
+                $"{string.Join(", ", taken)} {(taken.Count == 1 ? "is" : "are")} already used by another app. Use the tray menu instead.", ToolTipIcon.Warning);
     }
 
     private void ToggleRemoval()

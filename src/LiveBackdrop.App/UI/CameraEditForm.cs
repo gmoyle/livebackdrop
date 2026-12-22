@@ -10,12 +10,12 @@ public sealed class CameraEditForm : Form
 {
     private readonly AppController _app;
     private readonly CameraDefinition _camera;
-    private readonly TextBox _name = new() { Width = 360 };
-    private readonly ComboBox _kind = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 360 };
-    private readonly ComboBox _address = new() { Width = 360 };
+    private readonly TextBox _name = new() { AccessibleName = "Camera name", Width = 360 };
+    private readonly ComboBox _kind = new() { AccessibleName = "Camera type", DropDownStyle = ComboBoxStyle.DropDownList, Width = 360 };
+    private readonly ComboBox _address = new() { AccessibleName = "Address", Width = 360 };
     private readonly Label _addressHint = new() { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new Size(360, 0) };
-    private readonly TextBox _user = new() { Width = 170 };
-    private readonly TextBox _pass = new() { Width = 170, UseSystemPasswordChar = true };
+    private readonly TextBox _user = new() { AccessibleName = "User name", Width = 170 };
+    private readonly TextBox _pass = new() { AccessibleName = "Password", Width = 170, UseSystemPasswordChar = true };
     private readonly CheckBox _tcp = new() { Text = "RTSP over TCP (recommended)", AutoSize = true };
     private readonly PictureBox _snapshot = new() { Width = 360, Height = 203, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black };
     private readonly Label _testResult = new() { AutoSize = true, MaximumSize = new Size(360, 0) };

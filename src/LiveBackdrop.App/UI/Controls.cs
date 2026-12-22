@@ -27,7 +27,7 @@ internal static class Ui
             Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
             StartPosition = FormStartPosition.CenterParent, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12),
         };
-        var box = new TextBox { Text = value, Width = 280 };
+        var box = new TextBox { Text = value, Width = 280, AccessibleName = label.TrimEnd(':') };
         var ok = new Button { Text = "OK", DialogResult = DialogResult.OK };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
         var col = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true };
@@ -70,6 +70,7 @@ internal sealed class LabeledSlider : UserControl
             Minimum = min, Maximum = max, TickStyle = TickStyle.None, Width = 320, AutoSize = false, Height = 30,
             SmallChange = 1, LargeChange = Math.Max(1, (max - min) / 10),
         };
+        _bar.AccessibleName = caption; // screen readers read the name, then the value
         _bar.ValueChanged += (_, _) => { UpdateLabel(); ValueChanged?.Invoke(this, EventArgs.Empty); };
         // Fixed layout: AutoSize user controls in a flow panel came out far too tall on some systems.
         _label.Location = new Point(0, 4);

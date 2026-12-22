@@ -13,12 +13,12 @@ namespace LiveBackdrop.App.UI;
 public sealed class WyzeAccountForm : Form
 {
     private readonly AppController _app;
-    private readonly TextBox _email = new() { Width = 300 };
-    private readonly TextBox _password = new() { Width = 300, UseSystemPasswordChar = true };
-    private readonly TextBox _apiId = new() { Width = 300 };
-    private readonly TextBox _apiKey = new() { Width = 300, UseSystemPasswordChar = true };
+    private readonly TextBox _email = new() { AccessibleName = "Wyze email", Width = 300 };
+    private readonly TextBox _password = new() { AccessibleName = "Wyze password", Width = 300, UseSystemPasswordChar = true };
+    private readonly TextBox _apiId = new() { AccessibleName = "API key ID", Width = 300 };
+    private readonly TextBox _apiKey = new() { AccessibleName = "API key", Width = 300, UseSystemPasswordChar = true };
     private readonly Button _signIn = new() { Text = "Sign in and list cameras", AutoSize = true };
-    private readonly ListView _list = new() { View = View.Details, CheckBoxes = true, FullRowSelect = true, Width = 520, Height = 200 };
+    private readonly ListView _list = new() { AccessibleName = "Wyze cameras", View = View.Details, CheckBoxes = true, FullRowSelect = true, Width = 520, Height = 200 };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(520, 0) };
     private readonly Button _add = new() { Text = "Add selected cameras", AutoSize = true, Enabled = false };
 
@@ -113,7 +113,7 @@ public sealed class WyzeAccountForm : Form
         catch (Exception ex)
         {
             _status.ForeColor = Color.Firebrick;
-            _status.Text = ex is WyzeException ? ex.Message : "Couldn't reach Wyze: " + ex.Message;
+            _status.Text = ex is WyzeException ? ex.Message : "Couldn't reach Wyze. Check the internet connection and try again.";
         }
         finally { _signIn.Enabled = true; }
     }

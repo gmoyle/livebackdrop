@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using LiveBackdrop.App.Platform;
 using LiveBackdrop.Core.Config;
+using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Imaging;
 using LiveBackdrop.Core.Pipeline;
 using LiveBackdrop.Core.Segmentation;
@@ -11,30 +12,30 @@ namespace LiveBackdrop.App.UI;
 
 /// <summary>
 /// The main window: live preview on the left, controls on the right,
-/// "Start Virtual Camera" at the bottom. Every control applies immediately.
+/// "Start virtual camera" at the bottom. Every control applies immediately.
 /// </summary>
 public sealed class MainForm : Form
 {
     private readonly AppController _app;
     private readonly PreviewControl _preview = new() { Dock = DockStyle.Fill };
-    private readonly ComboBox _foreground = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
-    private readonly ComboBox _background = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly ComboBox _foreground = new() { AccessibleName = "Your camera", DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly ComboBox _background = new() { AccessibleName = "Live background", DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly LabeledSlider _blur = new("Background blur", 0, 100, "%");
     private readonly CheckBox _removal = new() { Text = "Background removal", AutoSize = true };
     private readonly CheckBox _recovery = new() { Text = "Automatic stream recovery", AutoSize = true };
     private readonly CheckBox _alwaysDay = new() { Text = "Always daylight", AutoSize = true };
     private readonly Button _awayButton = new() { Text = "Be right back", Height = 32, Dock = DockStyle.Bottom };
-    private readonly ComboBox _awayStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, Items = { "A \"Be right back\" card over the background", "Freeze the picture" } };
+    private readonly ComboBox _awayStyle = new() { AccessibleName = "Be right back style", DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, Items = { "A \"Be right back\" card over the background", "Freeze the picture" } };
     private readonly System.Windows.Forms.Timer _awayTyping = new() { Interval = 400 };
-    private readonly TextBox _awayMessage = new() { Width = 300, PlaceholderText = "Optional message, e.g. Back in 5 minutes" };
+    private readonly TextBox _awayMessage = new() { AccessibleName = "Be right back message", Width = 300, PlaceholderText = "Optional message, e.g. Back in 5 minutes" };
     private readonly CheckBox _hideOthers = new() { Text = "Hide people walking behind me", AutoSize = true };
     private readonly Label _dayStatus = Ui.Hint("");
     private readonly LinkLabel _dayForget = new() { Text = "Record a new one", AutoSize = true, Visible = false };
     private readonly CheckBox _mirror = new() { Text = "Mirror my camera", AutoSize = true };
     private readonly LabeledSlider _smoothing = new("Edge smoothing", 0, 95);
     private readonly LabeledSlider _feather = new("Edge softness", 0, 10);
-    private readonly ComboBox _cutoutMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
-    private readonly ListBox _plateList = new() { Width = 320, Height = 76, IntegralHeight = false };
+    private readonly ComboBox _cutoutMode = new() { AccessibleName = "Cut-out method", DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly ListBox _plateList = new() { AccessibleName = "Empty-room pictures", Width = 320, Height = 76, IntegralHeight = false };
     private readonly Label _coverage = new() { AutoSize = true, MaximumSize = new Size(330, 0), ForeColor = SystemColors.GrayText };
     private readonly Label _plateStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
     private readonly Button _renamePlate = new() { Text = "Rename…", AutoSize = true };
@@ -50,8 +51,10 @@ public sealed class MainForm : Form
         (CutoutMode.EmptyRoomOnly, "Empty room only (fastest)"),
         (CutoutMode.AiOnly, "AI only"),
     };
-    private readonly LabeledSlider _plateStrength = new("Trust the empty room", 0, 100, "%");
-    private readonly LabeledSlider _plateTolerance = new("Tolerance", 0, 100);
+    private readonly LabeledSlider _plateStrength = new("How much to trust the empty room", 0, 100, "%");
+    private readonly LabeledSlider _plateTolerance = new("Room-match tolerance", 0, 100);
+    private readonly Button _undoReset = new() { Text = "Undo reset", AutoSize = true, Visible = false };
+    private AppSettings? _beforeReset;
     private CleanPlateState _plateState;
     private string? _shownActivePlate;
     private readonly LabeledSlider _bgBrightness = new("Brightness", -100, 100);
@@ -62,8 +65,8 @@ public sealed class MainForm : Form
     private readonly LabeledSlider _fgSaturation = new("My saturation", -100, 100);
     private readonly LabeledSlider _relight = new("Match the background's light", 0, 100, "%");
     private readonly LabeledSlider _parallax = new("Window depth", 0, 100, "%");
-    private readonly TextBox _fallback = new() { Width = 240, ReadOnly = true, PlaceholderText = "Built-in gradient" };
-    private readonly Button _start = new() { Text = "Start Virtual Camera", Height = 44, Dock = DockStyle.Bottom, Font = new Font((SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont).FontFamily, 11f, FontStyle.Bold) };
+    private readonly TextBox _fallback = new() { AccessibleName = "Fallback background", Width = 240, ReadOnly = true, PlaceholderText = "Built-in gradient" };
+    private readonly Button _start = new() { Text = "Start virtual camera", Height = 44, Dock = DockStyle.Bottom, Font = new Font((SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont).FontFamily, 11f, FontStyle.Bold) };
     private readonly ToolStripStatusLabel _statusFg = new();
     private readonly ToolStripStatusLabel _statusBg = new();
     private readonly ToolStripStatusLabel _statusCam = new();
@@ -155,7 +158,8 @@ public sealed class MainForm : Form
         look.Controls.Add(_awayMessage);
         var reset = new Button { Text = "Reset look", AutoSize = true };
         reset.Click += (_, _) => ResetLook();
-        look.Controls.Add(reset);
+        _undoReset.Click += (_, _) => UndoReset();
+        look.Controls.Add(Ui.Row(reset, _undoReset));
 
         _options = new OptionsPanel(app) { Dock = DockStyle.Fill };
 
@@ -446,6 +450,13 @@ public sealed class MainForm : Form
     private void ResetLook()
     {
         var s = _app.Settings;
+        _beforeReset = new AppSettings
+        {
+            BackgroundColor = s.BackgroundColor, ForegroundColor = s.ForegroundColor, MaskSmoothing = s.MaskSmoothing,
+            MaskFeather = s.MaskFeather, CleanPlateStrength = s.CleanPlateStrength, CleanPlateTolerance = s.CleanPlateTolerance,
+            RelightStrength = s.RelightStrength, ParallaxStrength = s.ParallaxStrength,
+        };
+        _undoReset.Visible = true;
         s.BackgroundColor = new();
         s.ForegroundColor = new();
         s.MaskSmoothing = new AppSettings().MaskSmoothing;
@@ -454,6 +465,24 @@ public sealed class MainForm : Form
         s.CleanPlateTolerance = new AppSettings().CleanPlateTolerance;
         s.RelightStrength = new AppSettings().RelightStrength;
         s.ParallaxStrength = new AppSettings().ParallaxStrength;
+        _app.ApplyEffects();
+        LoadFromSettings();
+    }
+
+    private void UndoReset()
+    {
+        if (_beforeReset is not { } b) return;
+        var s = _app.Settings;
+        s.BackgroundColor = b.BackgroundColor;
+        s.ForegroundColor = b.ForegroundColor;
+        s.MaskSmoothing = b.MaskSmoothing;
+        s.MaskFeather = b.MaskFeather;
+        s.CleanPlateStrength = b.CleanPlateStrength;
+        s.CleanPlateTolerance = b.CleanPlateTolerance;
+        s.RelightStrength = b.RelightStrength;
+        s.ParallaxStrength = b.ParallaxStrength;
+        _beforeReset = null;
+        _undoReset.Visible = false;
         _app.ApplyEffects();
         LoadFromSettings();
     }
@@ -626,7 +655,7 @@ public sealed class MainForm : Form
     private void UpdateStartButton()
     {
         bool on = _app.VirtualCameraOn;
-        _start.Text = on ? "Stop Virtual Camera" : "Start Virtual Camera";
+        _start.Text = on ? "Stop virtual camera" : "Start virtual camera";
         _start.BackColor = on ? Color.FromArgb(200, 40, 40) : Color.FromArgb(0, 120, 215);
         _start.ForeColor = Color.White;
         _start.FlatStyle = FlatStyle.Flat;
@@ -701,7 +730,8 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            _modelText.Text = "Download failed: " + ex.Message;
+            _app.Log.Warn("Model download failed: " + ex.Message);
+            _modelText.Text = "The model download didn't finish. Check the internet connection, then click the button to try again.";
         }
         finally { _modelButton.Enabled = true; }
     }
