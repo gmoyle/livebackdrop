@@ -117,6 +117,29 @@ public class WyzeTests
         Assert.Contains("enr=s3cret", relay.Source);
     }
 
+    [Theory]
+    [InlineData("10.0.0.77", "wyze://10.0.0.77?")] // the router gave it a new address
+    [InlineData(null, "wyze://10.0.0.5?")]         // not found: try the saved one
+    public async Task Wyze_camera_is_reached_at_its_current_address(string? found, string expected)
+    {
+        var relay = new FakeRelay();
+        string? asked = null;
+        var factory = new FfmpegFrameSourceFactory("/nonexistent/ffmpeg", PlainTextSecretProtector.Instance, relay,
+            findIp: (mac, _) => { asked = mac; return Task.FromResult(found); });
+        var cam = new CameraDefinition
+        {
+            Kind = CameraKind.Wyze, Name = "Pet",
+            Address = WyzeStreamUrl.Build("10.0.0.5", "UID", null, "2CAA8E000001", "WYZE_CAKP2JFUS", true),
+            ProtectedPassword = "s3cret",
+        };
+        using var src = factory.Create(cam, new DecodeTarget(64, 36, 10));
+        await Assert.ThrowsAsync<FrameSourceException>(() => src.RunAsync(_ => { }, CancellationToken.None)); // fake ffmpeg path
+        Assert.Equal("2c:aa:8e:00:00:01", asked);
+        Assert.StartsWith(expected, relay.Source);
+        Assert.Contains("enr=s3cret", relay.Source);
+        Assert.Contains("uid=UID", relay.Source);
+    }
+
     [Fact]
     public void Wyze_camera_without_relay_or_key_fails_clearly()
     {

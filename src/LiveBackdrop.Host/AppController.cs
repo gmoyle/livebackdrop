@@ -109,7 +109,7 @@ public sealed class AppController : IDisposable
     public bool NeedsModel => Platform.SegmenterNeedsModel(Settings) && ModelPath is null;
 
     public IFrameSourceFactory CreateSourceFactory() =>
-        Platform.Sources(FfmpegPath is null ? null : new FfmpegFrameSourceFactory(FfmpegPath, Secrets, _go2rtc, _gwell));
+        Platform.Sources(FfmpegPath is null ? null : new FfmpegFrameSourceFactory(FfmpegPath, Secrets, _go2rtc, _gwell, new LanAddressFinder(Log).FindAsync));
 
     public void RefreshFfmpeg()
     {
