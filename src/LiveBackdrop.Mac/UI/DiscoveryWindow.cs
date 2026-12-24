@@ -1,38 +1,36 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Discovery;
 using LiveBackdrop.Host;
 
 namespace LiveBackdrop.Mac.UI;
 
-/// <summary>Finds IP cameras on the local network (ONVIF) and adds the ones ticked.</summary>
+/// <summary>"A camera on your network": finds IP cameras (ONVIF) and adds the ones ticked as main cameras or backgrounds.</summary>
 internal sealed class DiscoveryWindow : Window
 {
     private readonly AppController _app;
+    private readonly SourceRole _role;
     private readonly StackPanel _list = new() { Spacing = 2 };
     private readonly TextBlock _status = Ui.Text();
     private readonly Button _scan = new() { Content = "Scan again" };
-    private readonly Button _add = new() { Content = "Add selected", IsDefault = true };
+    private readonly Button _add = new() { IsDefault = true };
     private readonly List<(CheckBox Box, DiscoveredCamera Camera)> _rows = new();
 
-    public DiscoveryWindow(AppController app)
+    public DiscoveryWindow(AppController app, SourceRole role = SourceRole.Background)
     {
         _app = app;
-        Title = "Find cameras";
+        _role = role;
+        Title = role == SourceRole.Main ? "Add a main camera from your network" : "Add backgrounds from your network";
+        _add.Content = role == SourceRole.Main ? "Add as main camera" : "Add as backgrounds";
         Width = 760;
         Height = 440;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         var close = new Button { Content = "Close", IsCancel = true };
         close.Click += (_, _) => Close();
-        var wyze = Ui.Button("Wyze cameras…", async () =>
-        {
-            var w = new WyzeWindow(_app);
-            await w.ShowDialog(this);
-            if (w.Added > 0) Close();
-        });
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0), Children = { wyze, _scan, _add, close } };
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0), Children = { _scan, close, _add } };
         var dock = new DockPanel { Margin = new Thickness(12) };
         DockPanel.SetDock(bar, Dock.Bottom);
         DockPanel.SetDock(_status, Dock.Bottom);
@@ -68,7 +66,7 @@ internal sealed class DiscoveryWindow : Window
                 _list.Children.Add(box);
             }
             _status.Text = r.Cameras.Count == 0
-                ? "No IP cameras answered. For Wyze cameras click \"Wyze cameras…\". Other cameras need ONVIF turned on, or can be added by their RTSP address."
+                ? "No cameras answered. A camera needs ONVIF turned on to be found; otherwise close this and add it as \"A stream address\". Wyze cameras have their own choice, \"A Wyze camera\"."
                 : $"Found {r.Cameras.Count} camera(s). Tick the ones to add." + (r.Problems.Count > 0 ? "  (" + string.Join("; ", r.Problems) + ")" : "");
         }
         catch (Exception ex) { _status.Text = "The scan stopped early. Check this Mac is on the same network as the cameras, then scan again. (" + ex.Message + ")"; }
@@ -104,12 +102,10 @@ internal sealed class DiscoveryWindow : Window
                 }
             }
             if (_app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) continue;
-            _app.Settings.Cameras.Add(def);
-            _app.Settings.BackgroundCameraId ??= def.Id;
+            _app.AddSource(def, _role);
             added++;
         }
-        _app.CamerasChanged();
-        _status.Text = $"Added {added} camera(s).";
+        _status.Text = $"Added {added}.";
         if (added > 0) Close();
     }
 
@@ -135,7 +131,7 @@ internal sealed class DiscoveryWindow : Window
             {
                 Ui.Text($"Sign in to {camera} (the camera's own login):"),
                 Ui.Caption("User name"), user, Ui.Caption("Password"), pass,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Children = { ok, cancel } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, ok } },
             },
         };
         await win.ShowDialog(this);

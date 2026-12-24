@@ -25,8 +25,9 @@ public sealed class AppSettings
 
     // ---- Cameras ---------------------------------------------------------
     public List<CameraDefinition> Cameras { get; set; } = new();
+    /// <summary>The main camera in use (a source whose role is Main).</summary>
     public string? ForegroundCameraId { get; set; }
-    /// <summary>Null means "no live background": use the fallback image.</summary>
+    /// <summary>The background in use. Null means the backup background (or the built-in gradient if there is none).</summary>
     public string? BackgroundCameraId { get; set; }
 
     // ---- Effects ---------------------------------------------------------
@@ -66,7 +67,10 @@ public sealed class AppSettings
 
     // ---- Resilience ------------------------------------------------------
     public bool AutomaticRecovery { get; set; } = true;
-    /// <summary>Image or video shown when the live background is unavailable.</summary>
+    /// <summary>
+    /// Old settings only: the picture shown when the background dropped. On load it becomes a
+    /// background marked <see cref="CameraDefinition.IsBackup"/>; always null after that.
+    /// </summary>
     public string? FallbackImagePath { get; set; }
     /// <summary>A stream that delivers no frame for this long is treated as dead.</summary>
     public int StallTimeoutSeconds { get; set; } = 6;
@@ -118,6 +122,18 @@ public sealed class AppSettings
     public CameraDefinition? FindCamera(string? id) =>
         id is null ? null : Cameras.FirstOrDefault(c => c.Id == id);
 
+    /// <summary>Sources that can be the main camera, in saved order.</summary>
+    public IReadOnlyList<CameraDefinition> MainCameras => Cameras.Where(c => c.Role == SourceRole.Main).ToList();
+
+    /// <summary>All backgrounds in saved order, the backup included.</summary>
+    public IReadOnlyList<CameraDefinition> Backgrounds => Cameras.Where(c => c.Role == SourceRole.Background).ToList();
+
+    /// <summary>The backup background (⌃⌥0), if one is marked.</summary>
+    public CameraDefinition? Backup => Cameras.FirstOrDefault(c => c.Role == SourceRole.Background && c.IsBackup);
+
+    /// <summary>Where the backup's picture or video is, for the pipeline's fallback frame.</summary>
+    public string? BackupPath => Backup is { Kind: CameraKind.File } b ? b.Address : null;
+
     /// <summary>Clamps out-of-range values a hand-edited file might contain.</summary>
     public void Normalize()
     {
@@ -134,8 +150,48 @@ public sealed class AppSettings
         ForegroundColor ??= new();
         Cameras ??= new();
         Cameras.RemoveAll(c => c is null);
-        if (FindCamera(ForegroundCameraId) is null) ForegroundCameraId = null;
-        if (FindCamera(BackgroundCameraId) is null) BackgroundCameraId = null;
+        AssignRoles();
+        if (FindCamera(ForegroundCameraId) is not { Role: SourceRole.Main }) ForegroundCameraId = null;
+        if (FindCamera(BackgroundCameraId) is not { Role: SourceRole.Background, IsBackup: false }) BackgroundCameraId = null;
+    }
+
+    /// <summary>
+    /// Gives every source a role. Settings from before roles existed had one list: the main
+    /// camera and other cameras on this computer become main cameras, the rest backgrounds,
+    /// and the old fallback picture becomes the backup background.
+    /// </summary>
+    private void AssignRoles()
+    {
+        foreach (var c in Cameras.Where(c => c.Role is null))
+            c.Role = c.Id == ForegroundCameraId || (c.IsLocal && c.Id != BackgroundCameraId) ? SourceRole.Main : SourceRole.Background;
+
+        if (!string.IsNullOrWhiteSpace(FallbackImagePath))
+        {
+            if (Backup is null)
+            {
+                var path = FallbackImagePath!;
+                var existing = Cameras.FirstOrDefault(c => c.Role == SourceRole.Background && c.Kind == CameraKind.File && c.Address == path);
+                var backup = existing ?? new CameraDefinition
+                {
+                    Name = System.IO.Path.GetFileNameWithoutExtension(path),
+                    Kind = CameraKind.File,
+                    Address = path,
+                    Role = SourceRole.Background,
+                    Origin = "fallback",
+                };
+                backup.IsBackup = true;
+                if (existing is null) Cameras.Add(backup);
+            }
+            FallbackImagePath = null;
+        }
+
+        // A main camera is never the backup, and there is at most one backup.
+        bool seen = false;
+        foreach (var c in Cameras)
+        {
+            if (c.Role != SourceRole.Background) c.IsBackup = false;
+            else if (c.IsBackup) { if (seen) c.IsBackup = false; seen = true; }
+        }
     }
 
     private static int Even(int v) => v & ~1;

@@ -34,7 +34,7 @@ public sealed class WindowTests : IDisposable
         var log = new FileLogger(Path.Combine(_dir, "logs"));
         var store = new SettingsStore(Path.Combine(_dir, "settings.json"), log);
         var settings = store.Load();
-        settings.Cameras.Add(new CameraDefinition { Name = "Garden", Kind = CameraKind.Rtsp, Address = "rtsp://192.0.2.1/stream" });
+        settings.Cameras.Add(new CameraDefinition { Name = "Garden", Kind = CameraKind.Rtsp, Address = "rtsp://192.0.2.1/stream", Role = SourceRole.Background });
         _app = new AppController(new MacPlatform(), store, settings, log);
         MacUpdater.Shared = new MacUpdater(_app);
     }
@@ -79,7 +79,7 @@ public sealed class WindowTests : IDisposable
         var next = FindButton(w, "Next");
         // The last page only says "All set" once meeting apps can see the camera.
         var last = _app.VirtualCameraNeedsDriver ? "Almost set" : "All set";
-        foreach (var expected in new[] { "Your camera", "What's behind you", "The empty room", last })
+        foreach (var expected in new[] { "Main camera", "Background", "The empty room", last })
         {
             Click(next);
             Dispatch();
@@ -93,26 +93,65 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void Camera_editor_switches_between_kinds_and_validates()
+    public void Source_editor_validates_a_stream_address()
     {
         var cam = new CameraDefinition { Kind = CameraKind.Rtsp };
-        var w = new CameraEditWindow(_app, cam, isNew: true);
+        var w = new SourceEditWindow(_app, cam, SourceRole.Background, isNew: true);
         w.Show();
-        var kind = w.GetLogicalDescendants().OfType<ComboBox>().First(c => c.ItemCount == 4);
-        for (int i = 0; i < 4; i++) { kind.SelectedIndex = i; Dispatch(); }
-        kind.SelectedIndex = 1; // RTSP
+        Assert.Equal("Add a background", w.Title);
         var address = w.GetLogicalDescendants().OfType<TextBox>().First(t => t.IsVisible && t.Width == 300);
-        address.Text = "http://wrong";
+        address.Text = "ftp://wrong";
         Click(FindButton(w, "Test"));
         Dispatch();
-        Assert.Contains(w.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("RTSP addresses start with") == true);
+        Assert.Contains(w.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("Stream addresses start with") == true);
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public void Add_picker_offers_the_kinds_for_each_role()
+    {
+        var main = new AddSourceWindow(SourceRole.Main);
+        main.Show();
+        var mainKinds = main.GetLogicalDescendants().OfType<RadioButton>().Select(r => Avalonia.Automation.AutomationProperties.GetName(r)).ToList();
+        Assert.Equal("A camera on this Mac", mainKinds[0]);
+        Assert.DoesNotContain("A video or picture", mainKinds);
+        Assert.Contains("A Wyze camera", mainKinds);
+        main.Close();
+
+        var bg = new AddSourceWindow(SourceRole.Background);
+        bg.Show();
+        var bgKinds = bg.GetLogicalDescendants().OfType<RadioButton>().Select(r => Avalonia.Automation.AutomationProperties.GetName(r)).ToList();
+        Assert.Equal(5, bgKinds.Count);
+        Assert.Contains("A video or picture", bgKinds);
+        bg.Close();
+    }
+
+    [AvaloniaFact]
+    public void Main_window_lists_roles_apart()
+    {
+        // A network main camera: opening a Mac camera here could make macOS ask for camera access.
+        _app.AddSource(new CameraDefinition { Name = "FaceTime HD", Kind = CameraKind.Rtsp, Address = "rtsp://192.0.2.2/me" }, SourceRole.Main);
+        var w = new MainWindow(_app);
+        w.Show();
+        var tabs = w.GetLogicalDescendants().OfType<TabControl>().First();
+        Assert.Equal(new[] { "Main camera", "Background", "Look", "Settings" }, tabs.Items.OfType<TabItem>().Select(t => t.Header as string));
+        var main = w.GetLogicalDescendants().OfType<ComboBox>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == "Main camera");
+        Assert.DoesNotContain(main.Items.Cast<object>(), i => i.ToString()!.StartsWith("Garden"));
+        tabs.SelectedIndex = 1;
+        Dispatch();
+        var backgrounds = w.GetLogicalDescendants().OfType<ListBox>().First(l => Avalonia.Automation.AutomationProperties.GetName(l) == "Backgrounds");
+        var rows = backgrounds.Items.Cast<object>().Select(i => i.ToString()!).ToList();
+        Assert.StartsWith("Garden", rows[0]);
+        Assert.Contains("⌃⌥1", rows[0]);
+        Assert.Contains("backup", rows[^1]);
+        Assert.DoesNotContain(rows, r => r.StartsWith("FaceTime"));
         w.Close();
     }
 
     [AvaloniaFact]
     public void Other_windows_open()
     {
-        foreach (var w in new Window[] { new CamerasWindow(_app), new WyzeWindow(_app), new CleanPlateWindow(_app) })
+        foreach (var w in new Window[] { new WyzeWindow(_app, SourceRole.Main), new WyzeWindow(_app), new CleanPlateWindow(_app) })
         {
             w.Show();
             Dispatch();

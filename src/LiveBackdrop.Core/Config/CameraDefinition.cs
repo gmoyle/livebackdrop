@@ -32,7 +32,17 @@ public enum CameraKind
     MacCamera,
 }
 
-/// <summary>A camera the user has saved. Used for both foreground and background roles.</summary>
+/// <summary>What a saved source is for. Chosen when it's added; the two words the app uses everywhere.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum SourceRole
+{
+    /// <summary>The main camera: the one pointed at you.</summary>
+    Main,
+    /// <summary>A background: what appears behind you.</summary>
+    Background,
+}
+
+/// <summary>A camera, stream, video or picture the user has saved, as a main camera or a background.</summary>
 public sealed class CameraDefinition
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -53,8 +63,20 @@ public sealed class CameraDefinition
     /// <summary>RTSP over TCP is far more reliable through Wi-Fi and NAT than UDP.</summary>
     public bool RtspOverTcp { get; set; } = true;
 
+    /// <summary>Main camera or background. Null only in settings from before roles existed (sorted out on load).</summary>
+    public SourceRole? Role { get; set; }
+
+    /// <summary>
+    /// A background shown whenever no other background is chosen or one drops (⌃⌥0).
+    /// At most one; only a background. Replaces the old separate "fallback image".
+    /// </summary>
+    public bool IsBackup { get; set; }
+
     /// <summary>Where this camera came from (e.g. "ONVIF", "Wyze", "manual").</summary>
     public string? Origin { get; set; }
+
+    /// <summary>A camera on this computer rather than a stream or file.</summary>
+    public bool IsLocal => Kind is CameraKind.LocalDevice or CameraKind.MacCamera or CameraKind.WindowsCamera;
 
     public override string ToString() => string.IsNullOrWhiteSpace(Name) ? Address : Name;
 

@@ -41,7 +41,8 @@ internal sealed class App : Application
     private readonly NativeMenu _menu = new();
     private readonly NativeMenuItem _cameraItem = new();
     private readonly NativeMenuItem _backgroundItem = new("Background") { Menu = new NativeMenu() };
-    private readonly NativeMenuItem _removalItem = new("Background removal") { ToggleType = NativeMenuItemToggleType.CheckBox };
+    private readonly NativeMenuItem _removalItem = new("Cut me out") { ToggleType = NativeMenuItemToggleType.CheckBox };
+    private readonly NativeMenuItem _mainItem = new("Main camera: none") { IsEnabled = false };
     private readonly NativeMenuItem _awayItem = new("Be right back") { ToggleType = NativeMenuItemToggleType.CheckBox };
     private readonly NativeMenuItem _updateItem = new() { IsVisible = false };
     private readonly NativeMenuItem _statusItem = new() { IsEnabled = false };
@@ -125,6 +126,7 @@ internal sealed class App : Application
         _menu.Items.Add(_cameraItem);
         _menu.Items.Add(new NativeMenuItemSeparator());
         _menu.Items.Add(_backgroundItem);
+        _menu.Items.Add(_mainItem);
         _menu.Items.Add(_removalItem);
         _menu.Items.Add(_awayItem);
         _menu.Items.Add(new NativeMenuItemSeparator());
@@ -154,16 +156,10 @@ internal sealed class App : Application
         _awayItem.IsChecked = _app.Away;
         _awayItem.Gesture = keys ? new KeyGesture(Key.B, KeyModifiers.Control | KeyModifiers.Alt) : null;
 
+        // Shown, not a menu: switching the main camera mid-meeting is rare, and it's one click in the window.
+        _mainItem.Header = "Main camera: " + (_app.Settings.FindCamera(_app.Settings.ForegroundCameraId)?.Name ?? "none");
         var sub = _backgroundItem.Menu!;
         sub.Items.Clear();
-        var fallback = new NativeMenuItem("Fallback image only")
-        {
-            ToggleType = NativeMenuItemToggleType.Radio,
-            IsChecked = _app.Settings.BackgroundCameraId is null,
-            Gesture = keys ? new KeyGesture(Key.D0, KeyModifiers.Control | KeyModifiers.Alt) : null,
-        };
-        fallback.Click += (_, _) => _app.SetBackground(null);
-        sub.Items.Add(fallback);
         int n = 1;
         foreach (var cam in _app.BackgroundCandidates)
         {
@@ -178,6 +174,19 @@ internal sealed class App : Application
             sub.Items.Add(item);
             n++;
         }
+        if (sub.Items.Count > 0) sub.Items.Add(new NativeMenuItemSeparator());
+        var backup = new NativeMenuItem(Texts.BackupName(_app.Settings) + " (backup)")
+        {
+            ToggleType = NativeMenuItemToggleType.Radio,
+            IsChecked = _app.Settings.BackgroundCameraId is null,
+            Gesture = keys ? new KeyGesture(Key.D0, KeyModifiers.Control | KeyModifiers.Alt) : null,
+        };
+        backup.Click += (_, _) => _app.SetBackground(null);
+        sub.Items.Add(backup);
+        var add = new NativeMenuItem("Add background…");
+        add.Click += (_, _) => { ShowWindow(); _window!.ShowBackgrounds(); };
+        sub.Items.Add(new NativeMenuItemSeparator());
+        sub.Items.Add(add);
         UpdateStatusText();
     }
 
@@ -199,17 +208,17 @@ internal sealed class App : Application
         {
             if (st.BackgroundMode == BackgroundMode.Fallback)
             {
-                Notify("Live background offline", "Showing the fallback image" + (_app.Settings.AutomaticRecovery ? " while it reconnects." : "."));
+                Notify("Background offline", $"Showing the backup ({Texts.BackupName(_app.Settings)})" + (_app.Settings.AutomaticRecovery ? " until it reconnects." : "."));
                 _tray.Icon = _warnIcon;
             }
             else if (st.BackgroundMode == BackgroundMode.Live && _lastMode == BackgroundMode.Fallback)
             {
-                Notify("Live background restored", _app.Pipeline?.BackgroundCamera?.Name ?? "");
+                Notify("Background back", _app.Pipeline?.BackgroundCamera?.Name ?? "");
                 _tray.Icon = _liveIcon;
             }
         }
         if (_app.VirtualCameraOn && st.Foreground is SourceState.Failed && _lastMode is not null && !_lastFgFailed)
-            Notify("Camera offline", st.ForegroundError ?? "Your camera stopped delivering video.");
+            Notify("Main camera stopped", st.ForegroundError ?? "The main camera stopped sending video.");
         _lastFgFailed = st.Foreground is SourceState.Failed;
         _lastMode = st.BackgroundMode;
     }
@@ -344,10 +353,11 @@ internal sealed class App : Application
     {
         switch (id)
         {
-            case 0: _app.SetBackground(null); Notify("Background", "No live background"); break;
+            case 0: _app.SetBackground(null); Notify("Background", Texts.BackupName(_app.Settings) + " (backup)"); break;
             case RId:
                 ToggleRemoval();
-                Notify("Background removal", _app.Settings.BackgroundRemoval ? "On" : "Off");
+                Notify(_app.Settings.BackgroundRemoval ? "Cut-out on" : "Cut-out off",
+                    _app.Settings.BackgroundRemoval ? "The background is behind you." : "Meeting apps see your main camera as it is.");
                 break;
             case BId:
                 _app.ToggleAway();

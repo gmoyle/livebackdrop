@@ -23,15 +23,20 @@ internal sealed class MainWindow : Window
     private readonly AppController _app;
     private readonly PreviewView _preview = new();
     private readonly ComboBox _foreground = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
-    private readonly ComboBox _background = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
-    private readonly LabeledSlider _blur = new("Background blur", 0, 100, "%");
-    private readonly CheckBox _removal = Ui.Check("Background removal");
-    private readonly CheckBox _recovery = Ui.Check("Automatic stream recovery");
+    private readonly ListBox _background = new() { MinHeight = 120, MaxHeight = 220 };
+    private readonly ComboBox _backup = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly Button _mainEdit = new() { Content = "Edit…" }, _mainRemove = new() { Content = "Remove" };
+    private readonly Button _bgEdit = new() { Content = "Edit…" }, _bgRemove = new() { Content = "Remove" };
+    private readonly Button _bgUp = new() { Content = "Move up" }, _bgDown = new() { Content = "Move down" };
+    private readonly Expander _daylight = new() { Header = "Daylight", HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 10, 0, 0) };
+    private readonly LabeledSlider _blur = new("Blur", 0, 100, "%");
+    private readonly CheckBox _removal = Ui.Check(Texts.CutOut);
+    private readonly CheckBox _recovery = Ui.Check("Reconnect a background that drops, by itself");
     private readonly CheckBox _alwaysDay = Ui.Check("Always daylight");
     private readonly TextBlock _dayStatus = Ui.Hint("");
     private readonly Button _dayForget = new() { Content = "Record a new one", IsVisible = false };
     private readonly CheckBox _hideOthers = Ui.Check("Hide people walking behind me");
-    private readonly CheckBox _mirror = Ui.Check("Mirror my camera");
+    private readonly CheckBox _mirror = Ui.Check("Mirror me (like looking in a mirror)");
     private readonly ComboBox _cutoutMode = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ListBox _plateList = new() { Height = 90 };
     private readonly TextBlock _coverage = Ui.Hint("");
@@ -52,7 +57,6 @@ internal sealed class MainWindow : Window
     private readonly ComboBox _awayStyle = new() { HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = new[] { "A \"Be right back\" card over the background", "Freeze the picture" } };
     private readonly TextBox _awayMessage = new() { Watermark = "Optional message, e.g. Back in 5 minutes" };
     private readonly DispatcherTimer _awayTyping = new() { Interval = TimeSpan.FromMilliseconds(400) };
-    private readonly TextBox _fallback = new() { IsReadOnly = true, Watermark = "Built-in gradient", Width = 200 };
     private readonly Button _start = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, Height = 40, FontWeight = FontWeight.Bold, Foreground = Brushes.White };
     private readonly Expander _accuracy = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 10, 0, 0) };
     private readonly Button _plateRename = new() { Content = "Rename…", IsEnabled = false };
@@ -92,9 +96,9 @@ internal sealed class MainWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         _options = new OptionsView(app, this);
 
-        // ---- Cameras & effects ------------------------------------------
-        // Everyday choices first; the empty-room and daylight tuning sits in one collapsed section.
-        var accuracy = Ui.Column(
+        // ---- Main camera ------------------------------------------------------
+        // The camera pointed at you, and what belongs to it: mirroring, the cut-out and the empty room.
+        var emptyRoom = Ui.Column(
             Ui.Hint("Photograph the room with nobody in it and LiveBackdrop knows exactly what to remove, like a green screen. Add a picture for each time of day or lighting; the best match is used automatically."),
             _plateList,
             Ui.Row(Ui.Button("Add…", () => _ = ShowCleanPlateAsync()), _plateRename, _plateRemove),
@@ -103,32 +107,48 @@ internal sealed class MainWindow : Window
             Ui.Hint("Automatic uses the empty room alone when it matches the AI closely (much faster), both together when it doesn't, and the AI alone when the room no longer matches any picture."),
             Ui.Caption("Empty-room matching"),
             Ui.Hint("Trust: how much the empty-room picture may overrule the AI. Tolerance: raise it if bits of the room show through, lower it if parts of you disappear."),
-            _plateStrength, _plateTolerance,
-            Ui.Caption("Daylight"), _alwaysDay,
-            Ui.Hint("When the background camera switches to night vision, show a daytime recording of it instead. LiveBackdrop records one by itself when the light is good."),
-            _dayStatus, _dayForget);
-        accuracy.Margin = new Thickness(0, 4, 0, 0);
-        _accuracy.Content = accuracy;
-        _accuracy.Header = "Empty room and daylight";
+            _plateStrength, _plateTolerance);
+        emptyRoom.Margin = new Thickness(0, 4, 0, 0);
+        _accuracy.Content = emptyRoom;
+        _accuracy.Header = "Empty room";
 
-        var main = Ui.Column(
-            Ui.Caption("Your camera"), _foreground,
-            Ui.Caption("Live background"), _background,
-            Ui.Row(Ui.Button("Cameras…", () => _ = ShowCamerasAsync()), Ui.Button("Wyze cameras…", () => _ = ShowWyzeAsync()), Ui.Button("Find IP cameras…", () => _ = ShowDiscoveryAsync())),
-            Ui.Hint("During a meeting, ⌃⌥1…9 switches the live background and ⌃⌥0 shows the fallback background."),
-            Ui.Caption("Effects"), _removal, _blur, _mirror, _hideOthers,
+        var mainTab = Ui.Column(
+            Ui.Caption("Main camera"),
+            Ui.Hint("The camera pointed at you."),
+            _foreground,
+            Ui.Row(Ui.Button("Add main camera…", () => _ = AddAsync(SourceRole.Main)), _mainEdit, _mainRemove),
+            Ui.Caption("You"), _removal,
+            Ui.Hint("Off: meeting apps see your main camera as it is. ⌃⌥R switches it during a meeting."),
+            _mirror, _hideOthers,
             Ui.Hint("Someone who sits down next to you on purpose appears after a few seconds."),
-            Ui.Caption("If the live background drops"),
-            Ui.Hint("This picture or video is shown until the stream reconnects."),
-            Ui.Row(_fallback, Ui.Button("Choose…", () => _ = ChooseFallbackAsync()), Ui.Button("Clear", () => { _app.SetFallbackImage(null); _fallback.Text = ""; })),
-            _recovery,
             _accuracy);
+
+        // ---- Background ---------------------------------------------------------
+        // What appears behind you. Choosing one in the list switches to it, as the menu bar does.
+        var daylight = Ui.Column(
+            _alwaysDay,
+            Ui.Hint("When a background camera switches to night vision, show a daytime recording of it instead. LiveBackdrop records one by itself when the light is good."),
+            _dayStatus, _dayForget);
+        daylight.Margin = new Thickness(0, 4, 0, 0);
+        _daylight.Content = daylight;
+
+        var backgroundTab = Ui.Column(
+            Ui.Caption("Background"),
+            Ui.Hint("What appears behind you. Click one to use it. During a meeting, its shortcut (shown next to it) switches to it."),
+            _background,
+            Ui.Row(Ui.Button("Add background…", () => _ = AddAsync(SourceRole.Background)), _bgEdit, _bgRemove),
+            Ui.Row(_bgUp, _bgDown),
+            Ui.Caption("Backup"),
+            Ui.Hint("Shown with ⌃⌥0, and whenever a background drops, until it's back. Any picture or video in your backgrounds can be the backup."),
+            _backup,
+            _recovery,
+            _daylight);
 
         // ---- Look ---------------------------------------------------------
         _undoReset.Click += (_, _) => UndoReset();
         var look = Ui.Column(
-            Ui.Caption("Background colour"), _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth,
-            Ui.Caption("Me"), _fgBrightness, _fgSaturation, _relight,
+            Ui.Caption("Background"), _blur, _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth,
+            Ui.Caption("You"), _fgBrightness, _fgSaturation, _relight,
             Ui.Hint("Nudges your brightness and colour towards the scene behind you, so you look like you're really there."),
             _parallax,
             Ui.Hint("The scene shifts a little when you move your head, as if seen through a window."),
@@ -138,13 +158,13 @@ internal sealed class MainWindow : Window
             _awayStyle, _awayMessage,
             Ui.Row(Ui.Button("Reset look", ResetLook), _undoReset));
 
-        Ui.Name(_foreground, "Your camera");
-        Ui.Name(_background, "Live background");
+        Ui.Name(_foreground, "Main camera");
+        Ui.Name(_background, "Backgrounds");
+        Ui.Name(_backup, "Backup");
         Ui.Name(_cutoutMode, "Cut-out method");
         Ui.Name(_plateList, "Empty-room pictures");
         Ui.Name(_awayStyle, "Be right back style");
         Ui.Name(_awayMessage, "Be right back message");
-        Ui.Name(_fallback, "Fallback background");
         Ui.Name(_preview, "Preview");
         _plateRename.Click += (_, _) => _ = RenamePlateAsync();
         _plateRemove.Click += (_, _) => _ = RemovePlateAsync();
@@ -154,9 +174,10 @@ internal sealed class MainWindow : Window
         {
             ItemsSource = new[]
             {
-                new TabItem { Header = "Cameras & effects", Content = Ui.Scroll(main) },
-                new TabItem { Header = "Look", Content = Ui.Scroll(look) },
-                new TabItem { Header = "Settings", Content = Ui.Scroll(_options) },
+                Tab("Main camera", mainTab),
+                Tab("Background", backgroundTab),
+                Tab("Look", look),
+                Tab("Settings", _options),
             },
         };
 
@@ -198,9 +219,29 @@ internal sealed class MainWindow : Window
         {
             if (_loading) return;
             Own(() => _app.SetForeground((_foreground.SelectedItem as Choice)?.Id));
-            LoadFromSettings(); // the background list excludes the foreground camera
+            UpdateSourceButtons();
         };
-        _background.SelectionChanged += (_, _) => { if (!_loading) Own(() => _app.SetBackground((_background.SelectedItem as Choice)?.Id)); };
+        _background.SelectionChanged += (_, _) =>
+        {
+            if (_loading || _background.SelectedItem is not Choice c) return;
+            // The backup row (or the built-in gradient) means "no other background".
+            Own(() => _app.SetBackground(c.Id is { } id && _app.Settings.FindCamera(id) is { IsBackup: false } ? id : null));
+            UpdateSourceButtons();
+            UpdateDaylight();
+        };
+        _background.DoubleTapped += (_, _) => _ = EditAsync(SelectedBackground);
+        _backup.SelectionChanged += (_, _) =>
+        {
+            if (_loading) return;
+            Own(() => _app.SetBackup((_backup.SelectedItem as Choice)?.Id));
+            Dispatcher.UIThread.Post(LoadFromSettings); // the background list names the backup; not mid-selection
+        };
+        _mainEdit.Click += (_, _) => _ = EditAsync(SelectedMain);
+        _mainRemove.Click += (_, _) => _ = RemoveAsync(SelectedMain);
+        _bgEdit.Click += (_, _) => _ = EditAsync(SelectedBackground);
+        _bgRemove.Click += (_, _) => _ = RemoveAsync(SelectedBackground);
+        _bgUp.Click += (_, _) => MoveBackground(-1);
+        _bgDown.Click += (_, _) => MoveBackground(+1);
         _removal.OnChecked(v => Effects(s => s.BackgroundRemoval = v));
         _mirror.OnChecked(v => Effects(s => s.MirrorForeground = v));
         _hideOthers.OnChecked(v => Effects(s => s.HideOthers = v));
@@ -320,9 +361,11 @@ internal sealed class MainWindow : Window
         try
         {
             var s = _app.Settings;
-            Fill(_foreground, s.Cameras.Select(c => new Choice(c.Id, c.Name)), s.ForegroundCameraId, "(none)");
-            Fill(_background, s.Cameras.Where(c => c.Id != s.ForegroundCameraId).Select(c => new Choice(c.Id, c.Name)),
-                s.BackgroundCameraId, "None — fallback image only");
+            Fill(_foreground, s.MainCameras.Select(c => new Choice(c.Id, $"{c.Name}  ·  {Sources.KindText(c)}")), s.ForegroundCameraId, "No main camera");
+            FillBackgrounds();
+            var pictures = s.Backgrounds.Where(c => c.Kind == CameraKind.File).Select(c => new Choice(c.Id, c.Name));
+            Fill(_backup, pictures, s.Backup?.Id, Texts.Gradient);
+            UpdateSourceButtons();
             _removal.IsChecked = s.BackgroundRemoval;
             _mirror.IsChecked = s.MirrorForeground;
             _recovery.IsChecked = s.AutomaticRecovery;
@@ -346,7 +389,6 @@ internal sealed class MainWindow : Window
             _fgSaturation.Value = s.ForegroundColor.Saturation;
             _relight.Value = s.RelightStrength;
             _parallax.Value = s.ParallaxStrength;
-            _fallback.Text = s.FallbackImagePath ?? "";
             UpdateDaylight();
             UpdatePlateStatus();
             _options.LoadFromSettings();
@@ -360,6 +402,71 @@ internal sealed class MainWindow : Window
         list.AddRange(items);
         box.ItemsSource = list;
         box.SelectedItem = list.FirstOrDefault(c => c.Id == selectedId) ?? list[0];
+    }
+
+    /// <summary>A tab whose header fits four to a row in the 420-point panel.</summary>
+    private static TabItem Tab(string header, Control content) => new()
+    {
+        Header = header, Content = Ui.Scroll(content), FontSize = 15, Padding = new Thickness(10, 0),
+    };
+
+    /// <summary>The backgrounds in shortcut order, the backup (⌃⌥0) last. The one in use is selected.</summary>
+    private void FillBackgrounds()
+    {
+        var s = _app.Settings;
+        var list = _app.BackgroundCandidates.Select((c, i) =>
+            new Choice(c.Id, $"{c.Name}  ·  {Sources.KindText(c)}{(i < 9 ? $"    ⌃⌥{i + 1}" : "")}")).ToList();
+        list.Add(s.Backup is { } b
+            ? new Choice(b.Id, $"{b.Name}  ·  {Sources.KindText(b)}  ·  backup    ⌃⌥0")
+            : new Choice(null, $"{Texts.Gradient}  ·  backup    ⌃⌥0"));
+        _background.ItemsSource = list;
+        _background.SelectedItem = list.FirstOrDefault(c => c.Id is not null && c.Id == s.BackgroundCameraId) ?? list[^1];
+    }
+
+    private CameraDefinition? SelectedMain => _app.Settings.FindCamera((_foreground.SelectedItem as Choice)?.Id);
+    private CameraDefinition? SelectedBackground => _app.Settings.FindCamera((_background.SelectedItem as Choice)?.Id);
+
+    private void UpdateSourceButtons()
+    {
+        _mainEdit.IsEnabled = _mainRemove.IsEnabled = SelectedMain is not null;
+        var bg = SelectedBackground;
+        _bgEdit.IsEnabled = _bgRemove.IsEnabled = bg is not null;
+        var order = _app.BackgroundCandidates;
+        int i = bg is null ? -1 : order.ToList().IndexOf(bg);
+        _bgUp.IsEnabled = i > 0;
+        _bgDown.IsEnabled = i >= 0 && i < order.Count - 1;
+    }
+
+    private async Task AddAsync(SourceRole role)
+    {
+        var added = await Sources.AddAsync(this, _app, role);
+        if (added is not null)
+        {
+            if (role == SourceRole.Main) _app.SetForeground(added.Id);
+            else if (!added.IsBackup) _app.SetBackground(added.Id);
+        }
+        LoadFromSettings();
+    }
+
+    private async Task EditAsync(CameraDefinition? source)
+    {
+        if (source is null) return;
+        await Sources.EditAsync(this, _app, source);
+        LoadFromSettings();
+    }
+
+    private async Task RemoveAsync(CameraDefinition? source)
+    {
+        if (source is null) return;
+        await Sources.RemoveAsync(this, _app, source);
+        LoadFromSettings();
+    }
+
+    private void MoveBackground(int delta)
+    {
+        if (SelectedBackground is not { } bg) return;
+        _app.MoveSource(bg.Id, delta);
+        LoadFromSettings();
     }
 
     private void Effects(Action<AppSettings> change)
@@ -422,14 +529,20 @@ internal sealed class MainWindow : Window
         LoadFromSettings();
     }
 
+    /// <summary>Shows the Background tab (Add background… in the menu bar).</summary>
+    public void ShowBackgrounds() => ShowTab(1);
+
     /// <summary>Shows the Settings tab (⌘, here or in the menu bar).</summary>
-    public void ShowSettings()
+    public void ShowSettings() => ShowTab(3);
+
+    private void ShowTab(int index)
     {
-        _tabs.SelectedIndex = 2;
+        _tabs.SelectedIndex = index;
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
     }
+
 
     // ---- Status ---------------------------------------------------------------
 
@@ -453,7 +566,7 @@ internal sealed class MainWindow : Window
     {
         var at = _app.DaylightRecordedAt;
         _dayStatus.IsVisible = _alwaysDay.IsChecked == true;
-        _dayStatus.Text = _app.Settings.BackgroundCameraId is null ? "Choose a live background first."
+        _dayStatus.Text = _app.Settings.BackgroundCameraId is null ? "Choose a background first: the backup has no daytime recording."
             : at is { } t ? $"Daytime recording from {t:ddd d MMM, HH:mm}. It's refreshed weekly."
             : "No daytime recording yet: one is made automatically the first time the light is good while LiveBackdrop is running.";
         _dayForget.IsVisible = _alwaysDay.IsChecked == true && at is not null;
@@ -474,8 +587,9 @@ internal sealed class MainWindow : Window
 
     private void ShowStatus(PipelineStatus st)
     {
-        _statusFg.Text = "Camera: " + Texts.Describe(st.Foreground, st.ForegroundError);
-        _statusBg.Text = Texts.Background(st);
+        _statusFg.Text = Texts.MainCamera(st, _app.Settings);
+        _statusBg.Text = Texts.Background(st, _app.Settings);
+        ToolTip.SetTip(_statusBg, st.BackgroundError); // the reason, when there is one
         _statusEngine.Text = Texts.Engine(st);
         if (st.CleanPlate != _plateState || st.ActivePlate != _shownActivePlate)
         {
@@ -483,9 +597,8 @@ internal sealed class MainWindow : Window
             _shownActivePlate = st.ActivePlate;
             UpdatePlateStatus();
         }
-        _preview.Overlay = st.BackgroundMode == BackgroundMode.Fallback ? "Live background offline — reconnecting…" : null;
-        _preview.BigText = _app.Settings.ForegroundCameraId is null && _app.Settings.BackgroundCameraId is null
-            ? "Choose your camera and a live background on the right." : null;
+        _preview.Overlay = st.BackgroundMode == BackgroundMode.Fallback ? "Background offline: showing the backup until it's back" : null;
+        _preview.BigText = _app.Settings.ForegroundCameraId is null ? "Choose a main camera: the Main camera tab, on the right." : null;
         var said = _preview.BigText ?? _preview.Overlay;
         Ui.Name(_preview, said is null ? "Preview" : "Preview: " + said); // VoiceOver can't read drawn text
     }
@@ -526,7 +639,7 @@ internal sealed class MainWindow : Window
         if (!_app.HasFfmpeg)
             ShowBanner("ffmpeg", "ffmpeg is missing from LiveBackdrop.app, so network cameras and pictures can't be opened. Download LiveBackdrop again.");
         else if (_app.NeedsModel)
-            ShowBanner("model", "Background removal with the downloadable model needs a one-time 15 MB download (it runs on this Mac — no video leaves it).",
+            ShowBanner("model", "The cut-out with the downloadable model needs a one-time 15 MB download (it runs on this Mac — no video leaves it).",
                 ("Download", () => _ = DownloadModelAsync()));
         else if (_app.VirtualCameraNeedsDriver && _app.Settings.SetupCompleted)
             ShowBanner("camera", "LiveBackdrop Camera isn't installed yet, so meeting apps can't see it.", ("Install…", () => _ = InstallCameraAsync()));
@@ -570,10 +683,10 @@ internal sealed class MainWindow : Window
         _coverage.Text = plates.Count == 0 ? "" :
             "Times of day: " + string.Join("  ", PlateLibrary.All.Select(t => (covered.Contains(t) ? "✓ " : "· ") + PlateLibrary.Name(t)));
         _plateStatus.Foreground = _plateState == CleanPlateState.LooksOutdated ? Ui.Problem : null;
-        _accuracy.Header = plates.Count == 0 ? "Empty room and daylight" : $"Empty room and daylight · {plates.Count} picture{(plates.Count == 1 ? "" : "s")}";
+        _accuracy.Header = plates.Count == 0 ? "Empty room" : $"Empty room · {plates.Count} picture{(plates.Count == 1 ? "" : "s")}";
         if (_plateState == CleanPlateState.LooksOutdated) _accuracy.IsExpanded = true; // don't hide a problem
         _plateRename.IsEnabled = _plateRemove.IsEnabled = SelectedPlate is not null;
-        _plateStatus.Text = plates.Count == 0 ? "No pictures for this camera yet. Click Add…."
+        _plateStatus.Text = plates.Count == 0 ? "No pictures for this main camera yet. Click Add…."
             : _plateState == CleanPlateState.LooksOutdated
                 ? "The room doesn't match any picture now (did the camera move, or the light change?). Using the AI alone. Add a picture for how it looks now."
                 : "";
@@ -604,46 +717,11 @@ internal sealed class MainWindow : Window
     {
         if (_app.Settings.ForegroundCameraId is null)
         {
-            await Dialogs.InfoAsync(this, "Capture empty room", "Choose your foreground camera first.");
+            await Dialogs.InfoAsync(this, "Capture empty room", "Choose a main camera first.");
             return;
         }
         await new CleanPlateWindow(_app).ShowDialog(this);
         LoadFromSettings();
-    }
-
-    // ---- Other windows ------------------------------------------------------------
-
-    private async Task ShowCamerasAsync()
-    {
-        await new CamerasWindow(_app).ShowDialog(this);
-        _app.CamerasChanged();
-        LoadFromSettings();
-    }
-
-    private async Task ShowWyzeAsync()
-    {
-        await new WyzeWindow(_app).ShowDialog(this);
-        _app.CamerasChanged();
-        LoadFromSettings();
-    }
-
-    private async Task ShowDiscoveryAsync()
-    {
-        await new DiscoveryWindow(_app).ShowDialog(this);
-        _app.CamerasChanged();
-        LoadFromSettings();
-    }
-
-    private async Task ChooseFallbackAsync()
-    {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "Choose a fallback background",
-            FileTypeFilter = new[] { new FilePickerFileType("Pictures and videos") { Patterns = new[] { "*.png", "*.jpg", "*.jpeg", "*.heic", "*.webp", "*.mp4", "*.mov", "*.mkv" } } },
-        });
-        if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
-        _fallback.Text = path;
-        _app.SetFallbackImage(path);
     }
 
     // ---- Virtual camera ---------------------------------------------------------------
