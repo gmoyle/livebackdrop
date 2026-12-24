@@ -5,13 +5,14 @@ using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 
-/// <summary>Add or edit one camera, with a "Test" button that shows a snapshot.</summary>
-public sealed class CameraEditForm : Form
+/// <summary>Add or edit one camera on this PC, stream, or file, as a main camera or a background, with a "Test" button that shows a snapshot.</summary>
+public sealed class SourceEditForm : Form
 {
     private readonly AppController _app;
     private readonly CameraDefinition _camera;
-    private readonly TextBox _name = new() { AccessibleName = "Camera name", Width = 360 };
-    private readonly ComboBox _kind = new() { AccessibleName = "Camera type", DropDownStyle = ComboBoxStyle.DropDownList, Width = 360 };
+    private readonly SourceKind _uiKind;
+    private readonly TextBox _name = new() { AccessibleName = "Name", Width = 360 };
+    private readonly CheckBox _backup = new() { Text = "Use as the backup: shown with Ctrl+Alt+0 and whenever another background drops", AutoSize = true, MaximumSize = new Size(360, 0) };
     private readonly ComboBox _address = new() { AccessibleName = "Address", Width = 360 };
     private readonly Label _addressHint = new() { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new Size(360, 0) };
     private readonly TextBox _user = new() { AccessibleName = "User name", Width = 170 };
@@ -23,19 +24,20 @@ public sealed class CameraEditForm : Form
     private CancellationTokenSource? _testCts;
     private readonly List<(string Display, CameraKind Kind, string Address, string Name)> _local = new();
 
-    private static readonly (CameraKind Kind, string Text, string Hint)[] Kinds =
-    {
-        (CameraKind.LocalDevice, "Camera on this PC", "Any camera Windows supports: webcams, capture cards and network cameras added in Windows Settings."),
-        (CameraKind.Rtsp, "RTSP stream (IP camera, NVR)", "e.g. rtsp://192.168.1.50:554/stream1 (for Wyze, use the Wyze… button instead)"),
-        (CameraKind.Http, "HTTP stream (MJPEG, HLS)", "e.g. http://192.168.1.60/video.mjpg"),
-        (CameraKind.File, "Video or image file (looped)", "A local .mp4, .mov, .png, .jpg …"),
-    };
+    private string _kindHint = "";
 
-    public CameraEditForm(AppController app, CameraDefinition camera, bool isNew)
+    public SourceEditForm(AppController app, CameraDefinition camera, SourceRole role, bool isNew)
     {
         _app = app;
         _camera = camera;
-        Text = isNew ? "Add camera" : "Edit camera";
+        _uiKind = camera.Kind switch
+        {
+            CameraKind.LocalDevice or CameraKind.WindowsCamera => SourceKind.ThisPc,
+            CameraKind.File => SourceKind.File,
+            _ => SourceKind.Stream,
+        };
+        var roleName = Sources.RoleName(role);
+        Text = isNew ? $"Add a {roleName}" : $"Edit {roleName}";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
@@ -43,24 +45,35 @@ public sealed class CameraEditForm : Form
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(12);
 
+        var (kindTitle, kindHint) = Sources.Describe(_uiKind, role);
+        _kindHint = kindHint;
+        bool local = _uiKind == SourceKind.ThisPc, stream = _uiKind == SourceKind.Stream, file = _uiKind == SourceKind.File;
         var col = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
-        col.Controls.Add(Ui.Caption("Name"));
-        col.Controls.Add(_name);
-        col.Controls.Add(Ui.Caption("Type"));
-        col.Controls.Add(_kind);
-        col.Controls.Add(Ui.Caption("Address"));
-        var browse = new Button { Text = "…", Width = 30 };
+        var heading = Ui.Caption(kindTitle);
+        heading.Font = new Font(heading.Font.FontFamily, 11f, FontStyle.Bold);
+        col.Controls.Add(heading);
+        col.Controls.Add(Ui.Caption(local ? "Camera" : file ? "File" : "Address"));
+        var browse = new Button { Text = "Browse…", AutoSize = true, Visible = file };
         browse.Click += (_, _) => Browse();
+        if (file) _address.Width = 280;
         col.Controls.Add(Ui.Row(_address, browse));
         col.Controls.Add(_addressHint);
-        col.Controls.Add(Ui.Caption("Sign-in (if the stream needs one)"));
-        col.Controls.Add(Ui.Row(_user, _pass));
-        col.Controls.Add(_tcp);
+        if (stream)
+        {
+            col.Controls.Add(Ui.Caption("Sign-in (if the stream needs one)"));
+            col.Controls.Add(Ui.Row(_user, _pass));
+            col.Controls.Add(_tcp);
+        }
+        col.Controls.Add(Ui.Caption("Name"));
+        col.Controls.Add(_name);
+        _backup.Visible = file && role == SourceRole.Background;
+        col.Controls.Add(_backup);
         col.Controls.Add(Ui.Row(_test));
         col.Controls.Add(_snapshot);
         col.Controls.Add(_testResult);
 
-        var ok = new Button { Text = "Save", DialogResult = DialogResult.None, AutoSize = true };
+        // Windows order: OK first, then Cancel.
+        var ok = new Button { Text = isNew ? "Add" : "Save", DialogResult = DialogResult.None, AutoSize = true };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
         ok.Click += (_, _) => { if (Commit()) { DialogResult = DialogResult.OK; Close(); } };
         col.Controls.Add(Ui.Row(ok, cancel));
@@ -68,8 +81,6 @@ public sealed class CameraEditForm : Form
         CancelButton = cancel;
         Controls.Add(col);
 
-        foreach (var k in Kinds) _kind.Items.Add(k.Text);
-        _kind.SelectedIndexChanged += async (_, _) => await OnKindChanged();
         _test.Click += async (_, _) => await TestAsync();
 
         _name.Text = camera.Name;
@@ -77,24 +88,17 @@ public sealed class CameraEditForm : Form
         _user.Text = camera.Username ?? "";
         _pass.Text = string.IsNullOrEmpty(camera.ProtectedPassword) ? "" : app.Secrets.Unprotect(camera.ProtectedPassword);
         _tcp.Checked = camera.RtspOverTcp;
-        var uiKind = camera.Kind == CameraKind.WindowsCamera ? CameraKind.LocalDevice : camera.Kind;
-        _kind.SelectedIndex = Math.Max(0, Array.FindIndex(Kinds, k => k.Kind == uiKind));
+        // A first picture or video becomes the backup unless there already is one.
+        _backup.Checked = isNew ? app.Settings.Backup is null : camera.IsBackup;
+        _addressHint.Text = kindHint;
+        _address.DropDownStyle = local ? ComboBoxStyle.DropDownList : ComboBoxStyle.DropDown;
+        if (local) Shown += async (_, _) => await ListLocalCamerasAsync();
     }
 
-    private CameraKind SelectedKind => Kinds[Math.Max(0, _kind.SelectedIndex)].Kind;
-
-    private async Task OnKindChanged()
+    private async Task ListLocalCamerasAsync()
     {
-        var kind = SelectedKind;
-        _addressHint.Text = Kinds[_kind.SelectedIndex].Hint;
-        bool network = kind is CameraKind.Rtsp or CameraKind.Http;
-        _user.Enabled = _pass.Enabled = network;
-        _tcp.Visible = kind == CameraKind.Rtsp;
-        _address.DropDownStyle = kind == CameraKind.LocalDevice ? ComboBoxStyle.DropDownList : ComboBoxStyle.DropDown;
         _address.Items.Clear();
-
         _local.Clear();
-        if (kind != CameraKind.LocalDevice) return;
 
         _addressHint.Text = "Looking for cameras…";
         var problems = new List<string>();
@@ -115,39 +119,52 @@ public sealed class CameraEditForm : Form
         }
         catch (Exception ex) { problems.Add(ex.Message); }
 
-        if (SelectedKind != CameraKind.LocalDevice) return; // the user moved on while we looked
+        if (IsDisposed) return;
         _address.Items.Clear();
         foreach (var l in _local) _address.Items.Add(l.Display);
         int current = _local.FindIndex(l => l.Kind == _camera.Kind && l.Address == _camera.Address);
         if (current >= 0) _address.SelectedIndex = current;
         else if (_address.Items.Count > 0) _address.SelectedIndex = 0;
 
-        _addressHint.Text = _local.Count > 0 ? Kinds[_kind.SelectedIndex].Hint
+        _addressHint.Text = _local.Count > 0 ? _kindHint
             : problems.Count > 0 ? "Couldn't list cameras: " + string.Join("; ", problems)
             : "No cameras found on this PC.";
     }
 
     private void Browse()
     {
-        if (SelectedKind != CameraKind.File) return;
-        using var dlg = new OpenFileDialog { Filter = "Videos and images|*.mp4;*.mov;*.mkv;*.webm;*.png;*.jpg;*.jpeg|All files|*.*" };
+        using var dlg = new OpenFileDialog { Title = "Choose a video or picture", Filter = "Videos and pictures|*.mp4;*.mov;*.mkv;*.webm;*.png;*.jpg;*.jpeg;*.bmp;*.webp|All files|*.*" };
         if (dlg.ShowDialog(this) == DialogResult.OK) _address.Text = dlg.FileName;
     }
 
     private CameraDefinition Draft()
     {
         var c = _camera.Clone();
-        c.Kind = SelectedKind;
-        c.Address = c.Kind == CameraKind.File ? (_address.Text ?? "").Trim() : StreamAddress.Unwrap(_address.Text ?? "");
         string? localName = null;
-        if (c.Kind == CameraKind.LocalDevice && _address.SelectedIndex >= 0 && _address.SelectedIndex < _local.Count)
+        switch (_uiKind)
         {
-            var l = _local[_address.SelectedIndex];
-            (c.Kind, c.Address, localName) = (l.Kind, l.Address, l.Name);
+            case SourceKind.ThisPc:
+                c.Kind = CameraKind.LocalDevice;
+                c.Address = "";
+                if (_address.SelectedIndex >= 0 && _address.SelectedIndex < _local.Count)
+                {
+                    var l = _local[_address.SelectedIndex];
+                    (c.Kind, c.Address, localName) = (l.Kind, l.Address, l.Name);
+                }
+                break;
+            case SourceKind.File:
+                c.Kind = CameraKind.File;
+                c.Address = (_address.Text ?? "").Trim();
+                break;
+            default:
+                c.Address = StreamAddress.Unwrap(_address.Text ?? "");
+                c.Kind = c.Address.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? CameraKind.Http : CameraKind.Rtsp;
+                break;
         }
         c.Name = !string.IsNullOrWhiteSpace(_name.Text) ? _name.Text.Trim() : localName ?? DefaultName(c);
-        c.Username = string.IsNullOrWhiteSpace(_user.Text) ? null : _user.Text.Trim();
-        c.ProtectedPassword = string.IsNullOrEmpty(_pass.Text) ? null : _app.Secrets.Protect(_pass.Text);
+        bool stream = _uiKind == SourceKind.Stream;
+        c.Username = stream && !string.IsNullOrWhiteSpace(_user.Text) ? _user.Text.Trim() : null;
+        c.ProtectedPassword = stream && !string.IsNullOrEmpty(_pass.Text) ? _app.Secrets.Protect(_pass.Text) : null;
         c.RtspOverTcp = _tcp.Checked;
         return c;
     }
@@ -161,9 +178,10 @@ public sealed class CameraEditForm : Form
 
     private string? Validate(CameraDefinition c)
     {
-        if (string.IsNullOrEmpty(c.Address)) return c.Kind == CameraKind.LocalDevice ? "Pick a camera." : "Enter an address.";
-        if (c.Kind == CameraKind.Rtsp && !c.Address.StartsWith("rtsp", StringComparison.OrdinalIgnoreCase)) return "RTSP addresses start with rtsp:// (or rtsps://).";
-        if (c.Kind == CameraKind.Http && !c.Address.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return "HTTP addresses start with http:// or https://.";
+        if (string.IsNullOrEmpty(c.Address))
+            return _uiKind switch { SourceKind.ThisPc => "Pick a camera.", SourceKind.File => "Choose a file.", _ => "Enter the stream's address." };
+        if (_uiKind == SourceKind.Stream && !c.Address.StartsWith("rtsp", StringComparison.OrdinalIgnoreCase) && !c.Address.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            return "Stream addresses start with rtsp://, http:// or https://.";
         if (c.Kind == CameraKind.File && !File.Exists(c.Address)) return "That file doesn't exist.";
         return null;
     }
@@ -179,6 +197,7 @@ public sealed class CameraEditForm : Form
         }
         _camera.Name = c.Name; _camera.Kind = c.Kind; _camera.Address = c.Address;
         _camera.Username = c.Username; _camera.ProtectedPassword = c.ProtectedPassword; _camera.RtspOverTcp = c.RtspOverTcp;
+        _camera.IsBackup = _backup.Visible && _backup.Checked;
         _camera.Origin ??= "manual";
         return true;
     }
@@ -189,7 +208,7 @@ public sealed class CameraEditForm : Form
         var c = Draft();
         var error = Validate(c);
         if (error is not null) { _testResult.Text = error; return; }
-        if (!_app.HasFfmpeg && c.Kind != CameraKind.WindowsCamera) { _testResult.Text = "ffmpeg wasn't found."; return; }
+        if (!_app.HasFfmpeg && c.Kind != CameraKind.WindowsCamera) { _testResult.Text = "ffmpeg.exe is missing from the LiveBackdrop folder, so streams and files can't be opened. Reinstall LiveBackdrop."; return; }
 
         _testCts = new CancellationTokenSource();
         _test.Text = "Cancel";

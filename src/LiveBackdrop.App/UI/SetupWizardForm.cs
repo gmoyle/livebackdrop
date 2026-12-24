@@ -8,8 +8,8 @@ using LiveBackdrop.Host;
 namespace LiveBackdrop.App.UI;
 
 /// <summary>
-/// First-run setup: get the camera driver and AI model, pick your camera and
-/// your live background, photograph the empty room, then see yourself as a
+/// First-run setup: get the camera driver and AI model, choose the main camera
+/// and a background, photograph the empty room, then see yourself as a
 /// meeting would. Every step can be skipped and redone later from Options.
 /// </summary>
 public sealed class SetupWizardForm : Form
@@ -47,8 +47,8 @@ public sealed class SetupWizardForm : Form
         _pages = new()
         {
             ("Get ready", BuildPrerequisites),
-            ("Your camera", BuildForeground),
-            ("Your live background", BuildBackground),
+            ("Main camera", BuildForeground),
+            ("Background", BuildBackground),
             ("The empty room", BuildEmptyRoom),
             ("You're live", BuildDone),
         };
@@ -192,7 +192,7 @@ public sealed class SetupWizardForm : Form
         finally { _modelButton.Enabled = true; }
     }
 
-    // ---- 2. Foreground camera ------------------------------------------------
+    // ---- 2. Main camera ------------------------------------------------------
 
     private Control BuildForeground()
     {
@@ -202,10 +202,11 @@ public sealed class SetupWizardForm : Form
         var state = new Label { AutoSize = true, MaximumSize = new Size(480, 0), Margin = new Padding(0, 6, 0, 6), Text = "Looking for cameras…" };
         var mirror = new CheckBox { Text = "Mirror me (like looking in a mirror)", AutoSize = true, Checked = _app.Settings.MirrorForeground };
         mirror.CheckedChanged += (_, _) => { _app.Settings.MirrorForeground = mirror.Checked; _app.ApplyEffects(); };
-        col.Controls.AddRange(new Control[] { list, state, mirror });
+        var other = new Button { Text = "Another kind of camera…", AutoSize = true };
+        col.Controls.AddRange(new Control[] { list, state, other, mirror });
 
         var entries = new List<(string Text, Func<CameraDefinition> Get)>();
-        foreach (var c in _app.Settings.Cameras.Where(c => c.Kind is CameraKind.LocalDevice or CameraKind.WindowsCamera))
+        foreach (var c in _app.Settings.MainCameras)
         {
             var cam = c;
             entries.Add((cam.Name, () => cam));
@@ -219,12 +220,20 @@ public sealed class SetupWizardForm : Form
             if (sel >= 0) list.SelectedIndex = sel;
         }
         Refill();
+        other.Click += (_, _) =>
+        {
+            var added = Sources.Add(this, _app, SourceRole.Main);
+            if (added is null) return;
+            _app.SetForeground(added.Id);
+            entries.Add((added.Name, () => added));
+            Refill();
+            _mock.Hint = null;
+        };
         list.SelectedIndexChanged += (_, _) =>
         {
             if (list.SelectedIndex < 0) return;
             var cam = entries[list.SelectedIndex].Get();
             if (cam.Id == _app.Settings.ForegroundCameraId) return;
-            if (_app.Settings.BackgroundCameraId == cam.Id) _app.SetBackground(null);
             _app.SetForeground(cam.Id);
             _mock.Hint = null;
         };
@@ -234,13 +243,13 @@ public sealed class SetupWizardForm : Form
             if (list.IsDisposed) return;
             foreach (var f in _found)
             {
-                if (entries.Any(e => _app.Settings.Cameras.Any(c => c.Address == f.Address && e.Text == c.Name))) continue;
+                if (entries.Any(e => _app.Settings.MainCameras.Any(c => c.Address == f.Address && e.Text == c.Name))) continue;
                 var found = f;
                 entries.Add((found.Display, () => AddCamera(found.Name, found.Kind, found.Address, "setup")));
             }
             Refill();
-            state.Text = entries.Count == 0 ? "No camera found. Plug in a webcam, or add one later with Cameras… in the main window."
-                : list.SelectedIndex < 0 ? "Click your camera." : "";
+            state.Text = entries.Count == 0 ? "No camera found on this PC. Plug in a webcam, or choose Another kind of camera…."
+                : list.SelectedIndex < 0 ? "Click the camera that points at you." : "";
             if (list.SelectedIndex < 0 && entries.Count == 1) list.SelectedIndex = 0;
         }, TaskScheduler.FromCurrentSynchronizationContext());
         return col;
@@ -268,11 +277,10 @@ public sealed class SetupWizardForm : Form
 
     private CameraDefinition AddCamera(string name, CameraKind kind, string address, string origin)
     {
-        var existing = _app.Settings.Cameras.FirstOrDefault(c => c.Kind == kind && c.Address == address);
+        var existing = _app.Settings.MainCameras.FirstOrDefault(c => c.Kind == kind && c.Address == address);
         if (existing is not null) return existing;
         var cam = new CameraDefinition { Name = name, Kind = kind, Address = address, Origin = origin };
-        _app.Settings.Cameras.Add(cam);
-        _app.CamerasChanged();
+        _app.AddSource(cam, SourceRole.Main);
         return cam;
     }
 
@@ -281,49 +289,49 @@ public sealed class SetupWizardForm : Form
     private Control BuildBackground()
     {
         var col = Column();
-        col.Controls.Add(Para("What should appear behind you? Any camera you can reach (a Wyze or other IP camera, say), any live stream or video, or a still picture."));
+        col.Controls.Add(Para("What should appear behind you? A camera somewhere else (a window, the garden), a live stream, a video or a picture. Add as many as you like: Ctrl+Alt+1…9 switches between them."));
         var list = new ListBox { Width = 480, Height = 150, IntegralHeight = false };
         col.Controls.Add(list);
-        var wyze = new Button { Text = "Wyze cameras…", AutoSize = true };
-        var discover = new Button { Text = "Find IP cameras…", AutoSize = true };
-        var other = new Button { Text = "Other stream…", AutoSize = true };
-        var picture = new Button { Text = "A picture…", AutoSize = true };
-        col.Controls.Add(Ui.Row(wyze, discover, other, picture));
+        var add = new Button { Text = "Add background…", AutoSize = true };
+        var picture = new Button { Text = "Just a picture for now…", AutoSize = true };
+        col.Controls.Add(Ui.Row(add, picture));
         var note = Para("");
         col.Controls.Add(note);
 
         List<CameraDefinition> choices = new();
+        bool filling = false;
         void Refill()
         {
-            choices = _app.Settings.Cameras.Where(c => c.Id != _app.Settings.ForegroundCameraId).ToList();
+            filling = true;
+            choices = _app.Settings.Backgrounds.ToList();
             list.Items.Clear();
-            foreach (var c in choices) list.Items.Add(c.Name);
-            int sel = choices.FindIndex(c => c.Id == _app.Settings.BackgroundCameraId);
+            foreach (var c in choices) list.Items.Add($"{c.Name}  ·  {Sources.KindText(c)}{(c.IsBackup ? "  ·  backup" : "")}");
+            int sel = _app.Settings.BackgroundCameraId is { } id ? choices.FindIndex(c => c.Id == id) : choices.FindIndex(c => c.IsBackup);
             if (sel >= 0) list.SelectedIndex = sel;
-            note.Text = _app.Settings.FallbackImagePath is { } p ? $"Picture: {Path.GetFileName(p)} (also shown if the live background drops)." : "";
+            note.Text = _app.Settings.Backup is { } b ? $"Backup: {b.Name}. It's shown if a background drops." : "";
+            filling = false;
         }
         Refill();
-        list.SelectedIndexChanged += (_, _) => { if (list.SelectedIndex >= 0) _app.SetBackground(choices[list.SelectedIndex].Id); };
-
-        void AfterDialog(Form dlg)
+        list.SelectedIndexChanged += (_, _) =>
         {
-            var before = _app.Settings.Cameras.Select(c => c.Id).ToHashSet();
-            dlg.ShowDialog(this);
-            _app.CamerasChanged();
+            if (filling || list.SelectedIndex < 0) return;
+            var c = choices[list.SelectedIndex];
+            _app.SetBackground(c.IsBackup ? null : c.Id);
+        };
+        add.Click += (_, _) =>
+        {
             // Pick what was just added, which is almost always what you meant.
-            var added = _app.Settings.Cameras.FirstOrDefault(c => !before.Contains(c.Id) && c.Id != _app.Settings.ForegroundCameraId);
-            if (added is not null) _app.SetBackground(added.Id);
+            var added = Sources.Add(this, _app, SourceRole.Background);
+            if (added is not null && !added.IsBackup) _app.SetBackground(added.Id);
             Refill();
-        }
-        wyze.Click += (_, _) => { using var d = new WyzeAccountForm(_app); AfterDialog(d); };
-        discover.Click += (_, _) => { using var d = new DiscoveryForm(_app); AfterDialog(d); };
-        other.Click += (_, _) => { using var d = new CamerasForm(_app); AfterDialog(d); };
+        };
         picture.Click += (_, _) =>
         {
-            using var dlg = new OpenFileDialog { Filter = "Pictures|*.jpg;*.jpeg;*.png;*.bmp|All files|*.*", Title = "Choose a background picture" };
+            using var dlg = new OpenFileDialog { Filter = "Pictures|*.jpg;*.jpeg;*.png;*.bmp;*.webp|All files|*.*", Title = "Choose a background picture" };
             if (dlg.ShowDialog(this) != DialogResult.OK) return;
-            _app.SetFallbackImage(dlg.FileName);
-            if (_app.Settings.BackgroundCameraId is null) list.ClearSelected();
+            // A picture becomes a background, and the backup if there isn't one yet.
+            var pic = new CameraDefinition { Name = Path.GetFileNameWithoutExtension(dlg.FileName), Kind = CameraKind.File, Address = dlg.FileName, Origin = "setup", IsBackup = _app.Settings.Backup is null };
+            _app.AddSource(pic, SourceRole.Background);
             Refill();
         };
         return col;
@@ -341,7 +349,7 @@ public sealed class SetupWizardForm : Form
         var state = Para("");
         void Update() => state.Text = _app.CleanPlates.Count > 0 ? $"✓ {_app.CleanPlates.Count} picture(s) saved." : "";
         capture.Enabled = _app.Settings.ForegroundCameraId is not null;
-        if (!capture.Enabled) state.Text = "Choose your camera first (step 2).";
+        if (!capture.Enabled) state.Text = "Choose a main camera first (step 2).";
         else Update();
         capture.Click += (_, _) =>
         {
@@ -386,7 +394,7 @@ public sealed class SetupWizardForm : Form
         col.Controls.Add(startup);
         col.Controls.Add(Para(""));
         col.Controls.Add(Para("Tips", bold: true));
-        col.Controls.Add(Para("• Ctrl+Alt+1…9 switches the background during a meeting; Ctrl+Alt+B hides you when you step away.\n• The Look tab adjusts colours and edges.\n• Run this setup again any time from Options."));
+        col.Controls.Add(Para("• Ctrl+Alt+1…9 switches the background during a meeting, Ctrl+Alt+0 shows the backup, and Ctrl+Alt+B hides you when you step away.\n• Add more with Add background… on the Background tab. The Look tab adjusts colours and edges.\n• Run this setup again any time from Options."));
 
         if (!_app.VirtualCameraOn && !_app.VirtualCameraNeedsDriver)
         {

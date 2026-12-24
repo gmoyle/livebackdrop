@@ -68,7 +68,7 @@ Two threads:
 2. **Render thread.** Runs at a fixed output rate (default 30 fps). Each tick
    it:
    * picks the background: the live camera if it has a fresh frame, otherwise
-     the fallback image (or a built-in gradient);
+     the backup background (or a built-in gradient);
    * blurs and colour-corrects it, cached by (frame sequence, settings), so a
      static fallback is prepared once; blur runs at quarter resolution and is
      upsampled;

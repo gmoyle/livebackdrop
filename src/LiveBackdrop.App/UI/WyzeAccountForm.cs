@@ -13,6 +13,7 @@ namespace LiveBackdrop.App.UI;
 public sealed class WyzeAccountForm : Form
 {
     private readonly AppController _app;
+    private readonly SourceRole _role;
     private readonly TextBox _email = new() { AccessibleName = "Wyze email", Width = 300 };
     private readonly TextBox _password = new() { AccessibleName = "Wyze password", Width = 300, UseSystemPasswordChar = true };
     private readonly TextBox _apiId = new() { AccessibleName = "API key ID", Width = 300 };
@@ -20,14 +21,16 @@ public sealed class WyzeAccountForm : Form
     private readonly Button _signIn = new() { Text = "Sign in and list cameras", AutoSize = true };
     private readonly ListView _list = new() { AccessibleName = "Wyze cameras", View = View.Details, CheckBoxes = true, FullRowSelect = true, Width = 520, Height = 200 };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(520, 0) };
-    private readonly Button _add = new() { Text = "Add selected cameras", AutoSize = true, Enabled = false };
+    private readonly Button _add = new() { AutoSize = true, Enabled = false };
 
     public int Added { get; private set; }
 
-    public WyzeAccountForm(AppController app)
+    public WyzeAccountForm(AppController app, SourceRole role = SourceRole.Background)
     {
         _app = app;
-        Text = "Wyze cameras";
+        _role = role;
+        Text = role == SourceRole.Main ? "Add a Wyze main camera" : "Add Wyze backgrounds";
+        _add.Text = role == SourceRole.Main ? "Add as main camera" : "Add as backgrounds";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
@@ -125,14 +128,14 @@ public sealed class WyzeAccountForm : Form
         {
             var cam = (WyzeCamera)item.Tag!;
             if (!cam.CanAdd) continue;
-            var def = _app.AddOrUpdateWyzeCamera(cam);
-            _app.Settings.BackgroundCameraId ??= def.Id;
+            bool isNew = !_app.Settings.Cameras.Any(c => c.Kind == CameraKind.Wyze && string.Equals(WyzeStreamUrl.Mac(c.Address), cam.Mac, StringComparison.OrdinalIgnoreCase));
+            var def = _app.AddOrUpdateWyzeCamera(cam, _role);
+            if (isNew) _app.AddSource(def, _role);
             item.SubItems[2].Text = "Added";
             item.Checked = false;
             Added++;
         }
-        _app.CamerasChanged();
-        _status.Text = Added == 0 ? "Tick at least one camera." : $"Added {Added} camera(s). Pick one as your live background.";
-        if (Added > 0) { DialogResult = DialogResult.OK; }
+        _status.Text = Added == 0 ? "Tick at least one camera." : $"Added {Added} to your {(_role == SourceRole.Main ? "main cameras" : "backgrounds")}.";
+        if (Added > 0) { DialogResult = DialogResult.OK; Close(); }
     }
 }

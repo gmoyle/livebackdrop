@@ -18,11 +18,15 @@ public sealed class MainForm : Form
 {
     private readonly AppController _app;
     private readonly PreviewControl _preview = new() { Dock = DockStyle.Fill };
-    private readonly ComboBox _foreground = new() { AccessibleName = "Your camera", DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
-    private readonly ComboBox _background = new() { AccessibleName = "Live background", DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
-    private readonly LabeledSlider _blur = new("Background blur", 0, 100, "%");
-    private readonly CheckBox _removal = new() { Text = "Background removal", AutoSize = true };
-    private readonly CheckBox _recovery = new() { Text = "Automatic stream recovery", AutoSize = true };
+    private readonly ComboBox _foreground = new() { AccessibleName = "Main camera", DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly ListBox _background = new() { AccessibleName = "Backgrounds", Width = 320, Height = 120, IntegralHeight = false };
+    private readonly ComboBox _backup = new() { AccessibleName = "Backup", DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly Button _mainEdit = new() { Text = "Edit…", AutoSize = true }, _mainRemove = new() { Text = "Remove", AutoSize = true };
+    private readonly Button _bgEdit = new() { Text = "Edit…", AutoSize = true }, _bgRemove = new() { Text = "Remove", AutoSize = true };
+    private readonly Button _bgUp = new() { Text = "Move up", AutoSize = true }, _bgDown = new() { Text = "Move down", AutoSize = true };
+    private readonly LabeledSlider _blur = new("Blur", 0, 100, "%");
+    private readonly CheckBox _removal = new() { Text = "Cut me out and show the background behind me", AutoSize = true };
+    private readonly CheckBox _recovery = new() { Text = "Reconnect a background that drops, by itself", AutoSize = true };
     private readonly CheckBox _alwaysDay = new() { Text = "Always daylight", AutoSize = true };
     private readonly Button _awayButton = new() { Text = "Be right back", Height = 32, Dock = DockStyle.Bottom };
     private readonly ComboBox _awayStyle = new() { AccessibleName = "Be right back style", DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, Items = { "A \"Be right back\" card over the background", "Freeze the picture" } };
@@ -31,7 +35,7 @@ public sealed class MainForm : Form
     private readonly CheckBox _hideOthers = new() { Text = "Hide people walking behind me", AutoSize = true };
     private readonly Label _dayStatus = Ui.Hint("");
     private readonly LinkLabel _dayForget = new() { Text = "Record a new one", AutoSize = true, Visible = false };
-    private readonly CheckBox _mirror = new() { Text = "Mirror my camera", AutoSize = true };
+    private readonly CheckBox _mirror = new() { Text = "Mirror me (like looking in a mirror)", AutoSize = true };
     private readonly LabeledSlider _smoothing = new("Edge smoothing", 0, 95);
     private readonly LabeledSlider _feather = new("Edge softness", 0, 10);
     private readonly ComboBox _cutoutMode = new() { AccessibleName = "Cut-out method", DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
@@ -65,14 +69,13 @@ public sealed class MainForm : Form
     private readonly LabeledSlider _fgSaturation = new("My saturation", -100, 100);
     private readonly LabeledSlider _relight = new("Match the background's light", 0, 100, "%");
     private readonly LabeledSlider _parallax = new("Window depth", 0, 100, "%");
-    private readonly TextBox _fallback = new() { AccessibleName = "Fallback background", Width = 240, ReadOnly = true, PlaceholderText = "Built-in gradient" };
     private readonly Button _start = new() { Text = "Start virtual camera", Height = 44, Dock = DockStyle.Bottom, Font = new Font((SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont).FontFamily, 11f, FontStyle.Bold) };
     private readonly ToolStripStatusLabel _statusFg = new();
     private readonly ToolStripStatusLabel _statusBg = new();
     private readonly ToolStripStatusLabel _statusCam = new();
     private readonly ToolStripStatusLabel _statusEngine = new() { Spring = true, TextAlign = ContentAlignment.MiddleRight };
     private readonly Panel _modelBanner = new() { Dock = DockStyle.Top, Height = 40, Visible = false, BackColor = Color.FromArgb(255, 244, 206), Padding = new Padding(8) };
-    private readonly Label _modelText = new() { AutoSize = true, MaximumSize = new Size(560, 0), Text = "Background removal needs a one-time 15 MB AI model download (runs locally — no video leaves this PC).", Margin = new Padding(0, 6, 8, 0) };
+    private readonly Label _modelText = new() { AutoSize = true, MaximumSize = new Size(560, 0), Text = "The cut-out needs a one-time 15 MB AI model download (runs locally — no video leaves this PC).", Margin = new Padding(0, 6, 8, 0) };
     private readonly Button _modelButton = new() { Text = "Download", AutoSize = true };
     private readonly OptionsPanel _options;
 
@@ -89,24 +92,20 @@ public sealed class MainForm : Form
         Size = new Size(Math.Min(1180, work.Width), Math.Min(720, work.Height));
         StartPosition = FormStartPosition.CenterScreen;
 
-        // ---- Right-hand controls ---------------------------------------
+        // ---- Main camera: the camera pointed at you, and what belongs to it --
         var main = Ui.Column();
-        main.Controls.Add(Ui.Caption("Foreground camera"));
+        main.Controls.Add(Ui.Caption("Main camera"));
+        main.Controls.Add(Ui.Hint("The camera pointed at you."));
         main.Controls.Add(_foreground);
-        main.Controls.Add(Ui.Caption("Live background"));
-        main.Controls.Add(_background);
-        var manage = new Button { Text = "Cameras…", AutoSize = true };
-        manage.Click += (_, _) => ShowCameras();
-        var wyze = new Button { Text = "Wyze…", AutoSize = true };
-        wyze.Click += (_, _) => ShowWyze();
-        var discover = new Button { Text = "Find IP cameras…", AutoSize = true };
-        discover.Click += (_, _) => ShowDiscovery();
-        main.Controls.Add(Ui.Row(manage, wyze, discover));
-        main.Controls.Add(Ui.Hint("Tip: Ctrl+Alt+1…9 switches background during a meeting, Ctrl+Alt+0 shows the fallback image."));
-
-        main.Controls.Add(Ui.Caption("Effects"));
+        var addMain = new Button { Text = "Add main camera…", AutoSize = true };
+        addMain.Click += (_, _) => AddSource(SourceRole.Main);
+        main.Controls.Add(Ui.Row(addMain, _mainEdit, _mainRemove));
+        main.Controls.Add(Ui.Caption("You"));
         main.Controls.Add(_removal);
-        main.Controls.Add(_blur);
+        main.Controls.Add(Ui.Hint("Off: meeting apps see your main camera as it is. Ctrl+Alt+R switches it during a meeting."));
+        main.Controls.Add(_mirror);
+        main.Controls.Add(_hideOthers);
+        main.Controls.Add(Ui.Hint("Someone who sits down next to you on purpose appears after a few seconds."));
         var capture = new Button { Text = "Add…", AutoSize = true };
         capture.Click += (_, _) => ShowCleanPlate();
         _renamePlate.Click += (_, _) => RenameSelectedPlate();
@@ -118,40 +117,43 @@ public sealed class MainForm : Form
         main.Controls.Add(Ui.Row(capture, _renamePlate, _removePlate));
         main.Controls.Add(_coverage);
         main.Controls.Add(_plateStatus);
+        main.Controls.Add(_suggestPlates);
         main.Controls.Add(Ui.Caption("Cut-out method"));
         main.Controls.Add(_cutoutMode);
         main.Controls.Add(Ui.Hint("Automatic uses the empty room alone when it matches the AI closely (much faster), both together when it doesn't, and the AI alone when the room no longer matches any picture."));
-        main.Controls.Add(_suggestPlates);
-        main.Controls.Add(_hideOthers);
-        main.Controls.Add(Ui.Hint("Someone who sits down next to you on purpose appears after a few seconds."));
-        main.Controls.Add(_mirror);
-        main.Controls.Add(_recovery);
-        main.Controls.Add(_alwaysDay);
-        main.Controls.Add(Ui.Hint("When the background camera switches to night vision, show a daytime recording of it instead. LiveBackdrop records one by itself around midday."));
-        main.Controls.Add(_dayStatus);
-        main.Controls.Add(_dayForget);
+        main.Controls.Add(Ui.Caption("Empty-room matching"));
+        main.Controls.Add(Ui.Hint("Trust: how much the empty-room picture may overrule the AI. Tolerance: raise it if bits of the room show through, lower it if parts of you disappear."));
+        main.Controls.AddRange(new Control[] { _plateStrength, _plateTolerance });
 
-        main.Controls.Add(Ui.Caption("Fallback background"));
-        main.Controls.Add(Ui.Hint("Shown if the live background stream drops, until it reconnects."));
-        var browse = new Button { Text = "Choose…", AutoSize = true };
-        browse.Click += (_, _) => ChooseFallback();
-        var clear = new Button { Text = "Clear", AutoSize = true };
-        clear.Click += (_, _) => { _app.SetFallbackImage(null); _fallback.Text = ""; };
-        main.Controls.Add(Ui.Row(_fallback, browse, clear));
+        // ---- Background: what appears behind you. Choosing one switches to it, as the tray menu does.
+        var background = Ui.Column();
+        background.Controls.Add(Ui.Caption("Background"));
+        background.Controls.Add(Ui.Hint("What appears behind you. Click one to use it. During a meeting, its shortcut (shown next to it) switches to it."));
+        background.Controls.Add(_background);
+        var addBackground = new Button { Text = "Add background…", AutoSize = true };
+        addBackground.Click += (_, _) => AddSource(SourceRole.Background);
+        background.Controls.Add(Ui.Row(addBackground, _bgEdit, _bgRemove));
+        background.Controls.Add(Ui.Row(_bgUp, _bgDown));
+        background.Controls.Add(Ui.Caption("Backup"));
+        background.Controls.Add(Ui.Hint("Shown with Ctrl+Alt+0, and whenever a background drops, until it's back. Any picture or video in your backgrounds can be the backup."));
+        background.Controls.Add(_backup);
+        background.Controls.Add(_recovery);
+        background.Controls.Add(Ui.Caption("Daylight"));
+        background.Controls.Add(_alwaysDay);
+        background.Controls.Add(Ui.Hint("When a background camera switches to night vision, show a daytime recording of it instead. LiveBackdrop records one by itself when the light is good."));
+        background.Controls.Add(_dayStatus);
+        background.Controls.Add(_dayForget);
 
         var look = Ui.Column();
-        look.Controls.Add(Ui.Caption("Background colour"));
-        look.Controls.AddRange(new Control[] { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth });
-        look.Controls.Add(Ui.Caption("Me"));
+        look.Controls.Add(Ui.Caption("Background"));
+        look.Controls.AddRange(new Control[] { _blur, _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth });
+        look.Controls.Add(Ui.Caption("You"));
         look.Controls.AddRange(new Control[] { _fgBrightness, _fgSaturation, _relight });
         look.Controls.Add(Ui.Hint("Nudges your brightness and colour towards the scene behind you, so you look like you're really there."));
         look.Controls.Add(_parallax);
         look.Controls.Add(Ui.Hint("The scene shifts a little when you move your head, as if seen through a window."));
         look.Controls.Add(Ui.Caption("Cut-out edges"));
         look.Controls.AddRange(new Control[] { _smoothing, _feather });
-        look.Controls.Add(Ui.Caption("Empty-room matching"));
-        look.Controls.Add(Ui.Hint("Trust: how much the empty-room picture may overrule the AI. Tolerance: raise it if bits of the room show through, lower it if parts of you disappear."));
-        look.Controls.AddRange(new Control[] { _plateStrength, _plateTolerance });
         look.Controls.Add(Ui.Caption("Be right back"));
         look.Controls.Add(Ui.Hint("Ctrl+Alt+B (or the button under the tabs) hides you when you step away. Press it again when you're back."));
         look.Controls.Add(_awayStyle);
@@ -163,8 +165,9 @@ public sealed class MainForm : Form
 
         _options = new OptionsPanel(app) { Dock = DockStyle.Fill };
 
-        var tabs = new TabControl { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(new TabPage("Cameras & effects") { Controls = { main } });
+        var tabs = _tabs = new TabControl { Dock = DockStyle.Fill };
+        tabs.TabPages.Add(new TabPage("Main camera") { Controls = { main } });
+        tabs.TabPages.Add(new TabPage("Background") { Controls = { background } });
         tabs.TabPages.Add(new TabPage("Look") { Controls = { look } });
         tabs.TabPages.Add(new TabPage("Options") { Controls = { _options } });
 
@@ -200,9 +203,29 @@ public sealed class MainForm : Form
         {
             if (_loading) return;
             Own(() => _app.SetForeground((_foreground.SelectedItem as Choice)?.Id));
-            LoadFromSettings(); // the background list excludes the foreground camera
+            UpdateSourceButtons();
         };
-        _background.SelectedIndexChanged += (_, _) => { if (!_loading) Own(() => _app.SetBackground((_background.SelectedItem as Choice)?.Id)); };
+        _background.SelectedIndexChanged += (_, _) =>
+        {
+            if (_loading || _background.SelectedItem is not Choice c) return;
+            // The backup row (or the built-in gradient) means "no other background".
+            Own(() => _app.SetBackground(c.Id is { } id && _app.Settings.FindCamera(id) is { IsBackup: false } ? id : null));
+            UpdateSourceButtons();
+            UpdateDaylight();
+        };
+        _background.DoubleClick += (_, _) => EditSource(SelectedBackground);
+        _backup.SelectedIndexChanged += (_, _) =>
+        {
+            if (_loading) return;
+            Own(() => _app.SetBackup((_backup.SelectedItem as Choice)?.Id));
+            BeginInvoke(LoadFromSettings); // the background list names the backup; not mid-selection
+        };
+        _mainEdit.Click += (_, _) => EditSource(SelectedMain);
+        _mainRemove.Click += (_, _) => RemoveSource(SelectedMain);
+        _bgEdit.Click += (_, _) => EditSource(SelectedBackground);
+        _bgRemove.Click += (_, _) => RemoveSource(SelectedBackground);
+        _bgUp.Click += (_, _) => MoveBackground(-1);
+        _bgDown.Click += (_, _) => MoveBackground(+1);
         _removal.CheckedChanged += (_, _) => Effects(s => s.BackgroundRemoval = _removal.Checked);
         _mirror.CheckedChanged += (_, _) => Effects(s => s.MirrorForeground = _mirror.Checked);
         _blur.ValueChanged += (_, _) => Effects(s => s.BackgroundBlurPercent = _blur.Value);
@@ -296,7 +319,7 @@ public sealed class MainForm : Form
     {
         var at = _app.DaylightRecordedAt;
         _dayStatus.Visible = _alwaysDay.Checked;
-        _dayStatus.Text = _app.Settings.BackgroundCameraId is null ? "Choose a live background first."
+        _dayStatus.Text = _app.Settings.BackgroundCameraId is null ? "Choose a background first: the backup has no daytime recording."
             : at is { } t ? $"Daytime recording from {t:ddd d MMM, HH:mm}. It's refreshed weekly."
             : "No daytime recording yet: one is made automatically the first time the light is good while LiveBackdrop is running.";
         _dayForget.Visible = _alwaysDay.Checked && at is not null;
@@ -379,10 +402,10 @@ public sealed class MainForm : Form
         try
         {
             var s = _app.Settings;
-            Fill(_foreground, s.Cameras.Select(c => new Choice(c.Id, c.Name)), s.ForegroundCameraId, "(none)");
-            Fill(_background,
-                s.Cameras.Where(c => c.Id != s.ForegroundCameraId).Select(c => new Choice(c.Id, c.Name)),
-                s.BackgroundCameraId, "None — fallback image only");
+            Fill(_foreground, s.MainCameras.Select(c => new Choice(c.Id, $"{c.Name}  ·  {Sources.KindText(c)}")), s.ForegroundCameraId, "No main camera");
+            FillBackgrounds();
+            Fill(_backup, s.Backgrounds.Where(c => c.Kind == CameraKind.File).Select(c => new Choice(c.Id, c.Name)), s.Backup?.Id, Gradient);
+            UpdateSourceButtons();
             _removal.Checked = s.BackgroundRemoval;
             _mirror.Checked = s.MirrorForeground;
             _recovery.Checked = s.AutomaticRecovery;
@@ -408,7 +431,6 @@ public sealed class MainForm : Form
             _fgSaturation.Value = s.ForegroundColor.Saturation;
             _relight.Value = s.RelightStrength;
             _parallax.Value = s.ParallaxStrength;
-            _fallback.Text = s.FallbackImagePath ?? "";
             _options.LoadFromSettings();
         }
         finally { _loading = false; }
@@ -423,6 +445,74 @@ public sealed class MainForm : Form
         box.SelectedItem = box.Items.Cast<Choice>().FirstOrDefault(c => c.Id == selectedId) ?? box.Items[0];
         box.EndUpdate();
     }
+
+    private const string Gradient = "Built-in gradient";
+    private TabControl _tabs = null!;
+
+    /// <summary>The backgrounds in shortcut order, the backup (Ctrl+Alt+0) last. The one in use is selected.</summary>
+    private void FillBackgrounds()
+    {
+        var s = _app.Settings;
+        var list = _app.BackgroundCandidates.Select((c, i) =>
+            new Choice(c.Id, $"{c.Name}  ·  {Sources.KindText(c)}{(i < 9 ? $"    Ctrl+Alt+{i + 1}" : "")}")).ToList();
+        list.Add(s.Backup is { } b
+            ? new Choice(b.Id, $"{b.Name}  ·  {Sources.KindText(b)}  ·  backup    Ctrl+Alt+0")
+            : new Choice(null, $"{Gradient}  ·  backup    Ctrl+Alt+0"));
+        _background.BeginUpdate();
+        _background.Items.Clear();
+        foreach (var c in list) _background.Items.Add(c);
+        _background.SelectedItem = list.FirstOrDefault(c => c.Id is not null && c.Id == s.BackgroundCameraId) ?? list[^1];
+        _background.EndUpdate();
+    }
+
+    private CameraDefinition? SelectedMain => _app.Settings.FindCamera((_foreground.SelectedItem as Choice)?.Id);
+    private CameraDefinition? SelectedBackground => _app.Settings.FindCamera((_background.SelectedItem as Choice)?.Id);
+
+    private void UpdateSourceButtons()
+    {
+        _mainEdit.Enabled = _mainRemove.Enabled = SelectedMain is not null;
+        var bg = SelectedBackground;
+        _bgEdit.Enabled = _bgRemove.Enabled = bg is not null;
+        var order = _app.BackgroundCandidates.ToList();
+        int i = bg is null ? -1 : order.IndexOf(bg);
+        _bgUp.Enabled = i > 0;
+        _bgDown.Enabled = i >= 0 && i < order.Count - 1;
+    }
+
+    private void AddSource(SourceRole role)
+    {
+        var added = Sources.Add(this, _app, role);
+        if (added is not null)
+        {
+            if (role == SourceRole.Main) _app.SetForeground(added.Id);
+            else if (!added.IsBackup) _app.SetBackground(added.Id);
+        }
+        LoadFromSettings();
+    }
+
+    private void EditSource(CameraDefinition? source)
+    {
+        if (source is null) return;
+        Sources.Edit(this, _app, source);
+        LoadFromSettings();
+    }
+
+    private void RemoveSource(CameraDefinition? source)
+    {
+        if (source is null) return;
+        Sources.Remove(this, _app, source);
+        LoadFromSettings();
+    }
+
+    private void MoveBackground(int delta)
+    {
+        if (SelectedBackground is not { } bg) return;
+        _app.MoveSource(bg.Id, delta);
+        LoadFromSettings();
+    }
+
+    /// <summary>Shows the Background tab (Add background… in the tray menu).</summary>
+    public void ShowBackgrounds() => _tabs.SelectedIndex = 1;
 
     private void Effects(Action<AppSettings> change)
     {
@@ -487,33 +577,11 @@ public sealed class MainForm : Form
         LoadFromSettings();
     }
 
-    private void ChooseFallback()
-    {
-        using var dlg = new OpenFileDialog
-        {
-            Title = "Choose a fallback background",
-            Filter = "Images and videos|*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.mp4;*.mov;*.mkv|All files|*.*",
-        };
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        _fallback.Text = dlg.FileName;
-        _app.SetFallbackImage(dlg.FileName);
-    }
-
-    // ---- Dialogs ---------------------------------------------------------
-
-    private void ShowCameras()
-    {
-        using var dlg = new CamerasForm(_app);
-        dlg.ShowDialog(this);
-        _app.CamerasChanged();
-        LoadFromSettings();
-    }
-
     public void ShowCleanPlate()
     {
         if (_app.Settings.ForegroundCameraId is null)
         {
-            MessageBox.Show(this, "Choose your foreground camera first.", "Capture empty room", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "Choose a main camera first.", "Capture empty room", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         using var dlg = new CleanPlateForm(_app);
@@ -544,7 +612,7 @@ public sealed class MainForm : Form
         if (plates.Count == 0)
         {
             _plateStatus.ForeColor = SystemColors.ControlText;
-            _plateStatus.Text = "No pictures for this camera yet. Click Add….";
+            _plateStatus.Text = "No pictures for this main camera yet. Click Add….";
         }
         else if (_plateState == CleanPlateState.LooksOutdated)
         {
@@ -590,28 +658,10 @@ public sealed class MainForm : Form
         var when = PlateLibrary.Name(PlateLibrary.Of(DateTime.Now)).ToLowerInvariant();
         return reason switch
         {
-            PlateLibrary.Reason.FirstPicture => "Tip: a picture of the empty room makes background removal cleaner and faster.",
+            PlateLibrary.Reason.FirstPicture => "Tip: a picture of the empty room makes the cut-out cleaner and faster.",
             PlateLibrary.Reason.NewTimeOfDay => $"The room looks different this {when}. Add an empty-room picture for the {when}?",
             _ => "The room doesn't match your empty-room pictures any more. Add one for how it looks now?",
         };
-    }
-
-    private void ShowWyze()
-    {
-        using var dlg = new WyzeAccountForm(_app);
-        dlg.ShowDialog(this);
-        _app.CamerasChanged();
-        LoadFromSettings();
-    }
-
-    private void ShowDiscovery()
-    {
-        using var dlg = new DiscoveryForm(_app);
-        if (dlg.ShowDialog(this) == DialogResult.OK)
-        {
-            _app.CamerasChanged();
-            LoadFromSettings();
-        }
     }
 
     // ---- Virtual camera & status ----------------------------------------
@@ -664,19 +714,24 @@ public sealed class MainForm : Form
 
     private void ShowStatus(PipelineStatus st)
     {
-        _statusFg.Text = $"Camera: {Describe(st.Foreground, st.ForegroundError)}";
+        var s = _app.Settings;
+        _statusFg.Text = s.FindCamera(s.ForegroundCameraId) is { } main
+            ? $"Main camera: {main.Name} · {Describe(st.Foreground, st.ForegroundError)}"
+            : "Main camera: none";
+        var name = s.FindCamera(s.BackgroundCameraId)?.Name;
         _statusBg.Text = st.BackgroundMode switch
         {
-            BackgroundMode.Live when st.ShowingDaylight => "Background: daytime recording (the camera is in night mode)",
-            BackgroundMode.Live => "Background: live",
-            BackgroundMode.Fallback => $"Background: fallback ({Describe(st.Background ?? SourceState.Idle, st.BackgroundError)})",
-            _ => "Background: fallback image",
+            BackgroundMode.Live when st.ShowingDaylight => $"Background: {name} · daytime recording (the camera is in night mode)",
+            BackgroundMode.Live => $"Background: {name} · live",
+            BackgroundMode.Fallback => $"Background: {name} · {Describe(st.Background ?? SourceState.Idle, null)}, showing the backup",
+            _ => $"Background: {s.Backup?.Name ?? Gradient} (backup)",
         };
+        _statusBg.ToolTipText = st.BackgroundError; // the reason, when there is one
         _statusEngine.Text = $"{st.OutputFps:0} fps · " + st.Method switch
         {
             CutoutMethod.EmptyRoomOnly => $"empty room only ({st.ActivePlate})",
             CutoutMethod.AiAndEmptyRoom => $"{st.Segmenter} + empty room ({st.ActivePlate})",
-            CutoutMethod.None => "background removal off",
+            CutoutMethod.None => "cut-out off",
             _ => st.Segmenter,
         } + (st.EffectsDevice is null ? "" : " · effects on GPU");
         if (st.CleanPlate != _plateState || st.ActivePlate != _shownActivePlate)
@@ -685,7 +740,7 @@ public sealed class MainForm : Form
             _shownActivePlate = st.ActivePlate;
             UpdatePlateStatus();
         }
-        _preview.Overlay = st.BackgroundMode == BackgroundMode.Fallback ? "Live background offline — reconnecting…" : null;
+        _preview.Overlay = st.BackgroundMode == BackgroundMode.Fallback ? "Background offline: showing the backup until it's back" : null;
     }
 
     private static string Describe(SourceState s, string? error) => s switch

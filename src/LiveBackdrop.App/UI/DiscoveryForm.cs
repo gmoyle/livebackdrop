@@ -5,19 +5,22 @@ using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 
-/// <summary>Scans the network for ONVIF IP cameras (Wyze cameras come from the Wyze account).</summary>
+/// <summary>"A camera on your network": scans for ONVIF IP cameras and adds the ones ticked as main cameras or backgrounds.</summary>
 public sealed class DiscoveryForm : Form
 {
     private readonly AppController _app;
+    private readonly SourceRole _role;
     private readonly ListView _list = new() { AccessibleName = "Cameras found", View = View.Details, FullRowSelect = true, CheckBoxes = true, Dock = DockStyle.Fill };
     private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(8), AutoEllipsis = true };
     private readonly Button _scan = new() { Text = "Scan again", AutoSize = true };
-    private readonly Button _add = new() { Text = "Add selected", AutoSize = true };
+    private readonly Button _add = new() { AutoSize = true };
 
-    public DiscoveryForm(AppController app)
+    public DiscoveryForm(AppController app, SourceRole role = SourceRole.Background)
     {
         _app = app;
-        Text = "Find cameras";
+        _role = role;
+        Text = role == SourceRole.Main ? "Add a main camera from your network" : "Add backgrounds from your network";
+        _add.Text = role == SourceRole.Main ? "Add as main camera" : "Add as backgrounds";
         Size = new Size(780, 420);
         StartPosition = FormStartPosition.CenterParent;
 
@@ -27,15 +30,8 @@ public sealed class DiscoveryForm : Form
         _list.Columns.Add("Details", 150);
 
         var cancel = new Button { Text = "Close", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var wyze = new Button { Text = "Wyze cameras…", AutoSize = true };
-        wyze.Click += (_, _) =>
-        {
-            using var dlg = new WyzeAccountForm(_app);
-            dlg.ShowDialog(this);
-            if (dlg.Added > 0) { DialogResult = DialogResult.OK; Close(); }
-        };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
-        bar.Controls.AddRange(new Control[] { cancel, _add, _scan, wyze });
+        bar.Controls.AddRange(new Control[] { cancel, _add, _scan });
 
         Controls.Add(_list);
         Controls.Add(_status);
@@ -63,7 +59,7 @@ public sealed class DiscoveryForm : Form
                 _list.Items.Add(item);
             }
             _status.Text = r.Cameras.Count == 0
-                ? "No IP cameras answered. For Wyze cameras click \"Wyze cameras…\". Other cameras need ONVIF turned on, or can be added by their RTSP address."
+                ? "No cameras answered. A camera needs ONVIF turned on to be found; otherwise close this and add it as \"A stream address\". Wyze cameras have their own choice, \"A Wyze camera\"."
                 : $"Found {r.Cameras.Count} camera(s). Tick the ones to add." + (r.Problems.Count > 0 ? "  (" + string.Join("; ", r.Problems) + ")" : "");
         }
         catch (Exception ex) { _status.Text = "The scan stopped early. Check this PC is on the same network as the cameras, then scan again. (" + ex.Message + ")"; }
@@ -100,13 +96,11 @@ public sealed class DiscoveryForm : Form
                 }
             }
             if (_app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) continue;
-            _app.Settings.Cameras.Add(def);
-            _app.Settings.BackgroundCameraId ??= def.Id;
+            _app.AddSource(def, _role);
             added++;
         }
 
-        _app.CamerasChanged();
-        _status.Text = $"Added {added} camera(s).";
+        _status.Text = $"Added {added}.";
         if (added > 0) { DialogResult = DialogResult.OK; Close(); }
     }
 
