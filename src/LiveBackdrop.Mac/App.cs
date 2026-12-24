@@ -97,6 +97,10 @@ internal sealed class App : Application
         else if (!StartMinimized) ShowWindow();
         else Notify("LiveBackdrop is running", "It's in the menu bar.");
 
+        // Opening the app again (Finder, Spotlight) while it's in the menu bar brings its window back.
+        if (this.TryGetFeature<IActivatableLifetime>() is { } activatable)
+            activatable.Activated += (_, e) => { if (e.Kind == ActivationKind.Reopen && _app.Settings.SetupCompleted) ShowWindow(); };
+
         base.OnFrameworkInitializationCompleted();
     }
 

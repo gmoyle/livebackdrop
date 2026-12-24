@@ -236,6 +236,12 @@ public class WyzeTests
         Assert.Equal(1, reads);
     }
 
+    [Theory]
+    [InlineData("[GW_WC_1] session lasted 31s (streamed=false), next attempt in 4s", true)]
+    [InlineData("[GW_WC_1] Stream error: deadman timeout: no stream data for 30s", true)]
+    [InlineData("[KCP] input 1024 bytes", false)]
+    public void Gwell_log_keeps_the_lines_that_explain_a_connection(string line, bool kept) => Assert.Equal(kept, GwellHost.IsTelling(line));
+
     [Fact]
     public async Task Gwell_shim_answers_gwell_proxy()
     {
