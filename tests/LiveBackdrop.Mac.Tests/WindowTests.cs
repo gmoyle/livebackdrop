@@ -252,6 +252,16 @@ public sealed class WindowTests : IDisposable
         w.ShowSettings();                                   // ⌘, from the menu bar
         Dispatch();
         Assert.True(segments[3].IsChecked);
+
+        // VoiceOver reads them as tabs; the keyboard treats them as one tab group.
+        Assert.All(segments, b => Assert.Equal(Avalonia.Automation.Peers.AutomationControlType.TabItem, Avalonia.Automation.AutomationProperties.GetControlTypeOverride(b)));
+        Assert.Equal(new[] { false, false, false, true }, segments.Select(b => b.IsTabStop));
+        segments[3].RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Right });
+        Dispatch();
+        Assert.Equal(0, tabs.SelectedIndex);                // wraps round, as Mac tab groups do
+        segments[0].RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Left });
+        Dispatch();
+        Assert.Equal(3, tabs.SelectedIndex);
         w.Close();
     }
 

@@ -153,11 +153,30 @@ internal static class MacLook
                 Padding = new Thickness(6, 2, 6, 3), MinHeight = 22, CornerRadius = new CornerRadius(5), FontSize = 13, BorderThickness = new Thickness(0),
             };
             Ui.Name(seg, headers[i]);
+            // VoiceOver: a tab in a tab group ("Background, tab, 2 of 4"), not a toggle button.
+            Avalonia.Automation.AutomationProperties.SetControlTypeOverride(seg, Avalonia.Automation.Peers.AutomationControlType.TabItem);
             seg.Click += (_, _) => { tabs.SelectedIndex = index; seg.IsChecked = true; };
             segments.Add(seg);
             row.Children.Add(seg);
         }
-        void Sync() { for (int i = 0; i < segments.Count; i++) segments[i].IsChecked = i == tabs.SelectedIndex; }
+        // Like tabs on a Mac: one Tab stop (the selected segment), the arrow keys move between pages.
+        void Sync()
+        {
+            for (int i = 0; i < segments.Count; i++)
+            {
+                segments[i].IsChecked = i == tabs.SelectedIndex;
+                segments[i].IsTabStop = i == tabs.SelectedIndex;
+            }
+        }
+        row.KeyDown += (_, e) =>
+        {
+            int step = e.Key switch { Avalonia.Input.Key.Left or Avalonia.Input.Key.Up => -1, Avalonia.Input.Key.Right or Avalonia.Input.Key.Down => 1, _ => 0 };
+            if (step == 0 || segments.Count == 0) return;
+            int next = (tabs.SelectedIndex + step + segments.Count) % segments.Count;
+            tabs.SelectedIndex = next;
+            segments[next].Focus(Avalonia.Input.NavigationMethod.Directional);
+            e.Handled = true;
+        };
         tabs.SelectionChanged += (_, _) => Sync();
         Sync();
 
@@ -167,6 +186,8 @@ internal static class MacLook
             Margin = new Thickness(8, 6, 8, 10), Resources = SegmentColours(),
         };
         track.Bind(Border.BackgroundProperty, track.GetResourceObservable("LbSegmentTrack"));
+        Ui.Name(track, "Pages");
+        Avalonia.Automation.AutomationProperties.SetControlTypeOverride(track, Avalonia.Automation.Peers.AutomationControlType.Tab);
         return track;
     }
 
