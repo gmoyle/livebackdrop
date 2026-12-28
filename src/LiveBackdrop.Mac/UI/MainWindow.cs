@@ -216,9 +216,22 @@ internal sealed class MainWindow : Window
         _foreground.SelectionChanged += (_, _) =>
         {
             if (_loading) return;
-            Own(() => _app.SetForeground((_foreground.SelectedItem as Choice)?.Id));
+            var id = (_foreground.SelectedItem as Choice)?.Id;
+            if (id?.StartsWith(Detected) == true)
+            {
+                // A camera on this Mac that isn't saved yet: save it as a main camera, then use it.
+                var found = _detected.First(d => Detected + d.Id == id);
+                var cam = new CameraDefinition { Name = found.Name, Kind = CameraKind.MacCamera, Address = found.Id, Origin = "detected" };
+                Own(() => { _app.AddSource(cam, SourceRole.Main); _app.SetForeground(cam.Id); });
+                Dispatcher.UIThread.Post(LoadFromSettings); // the list now shows it as saved; not mid-selection
+                return;
+            }
+            Own(() => _app.SetForeground(id));
             UpdateSourceButtons();
         };
+        // A camera plugged in while LiveBackdrop is open shows up the next time the list opens.
+        _foreground.DropDownOpened += (_, _) => { if (DetectCameras()) FillMainCameras(); };
+        Activated += (_, _) => { if (DetectCameras()) FillMainCameras(); };
         _backup.SelectionChanged += (_, _) =>
         {
             if (_loading) return;
@@ -346,7 +359,7 @@ internal sealed class MainWindow : Window
         try
         {
             var s = _app.Settings;
-            Fill(_foreground, s.MainCameras.Select(c => new Choice(c.Id, $"{c.Name}  ·  {Sources.KindText(c)}")), s.ForegroundCameraId, "No main camera");
+            FillMainCameras();
             FillBackgrounds();
             var pictures = s.Backgrounds.Where(c => c.Kind == CameraKind.File).Select(c => new Choice(c.Id, c.Name));
             Fill(_backup, pictures, s.Backup?.Id, Texts.Gradient);
@@ -465,6 +478,38 @@ internal sealed class MainWindow : Window
             row.ContextFlyout = menu; // right-click (or Control-click) opens the same menu
         }
         return row;
+    }
+
+    /// <summary>Choice ids for cameras on this Mac that aren't saved yet.</summary>
+    private const string Detected = "detected:";
+    private IReadOnlyList<Platform.MacCameraInfo> _detected = Array.Empty<Platform.MacCameraInfo>();
+
+    /// <summary>Lists this Mac's cameras (no permission needed to list them). True when the list changed.</summary>
+    private bool DetectCameras()
+    {
+        IReadOnlyList<Platform.MacCameraInfo> now;
+        try { now = Platform.MacCameras.List().Where(c => !c.Name.Contains("LiveBackdrop", StringComparison.OrdinalIgnoreCase)).ToList(); }
+        catch (Exception ex) { _app.Log.Warn("Listing cameras failed: " + ex.Message); return false; }
+        bool changed = !now.Select(c => c.Id).SequenceEqual(_detected.Select(c => c.Id));
+        _detected = now;
+        return changed;
+    }
+
+    /// <summary>
+    /// Saved main cameras first, then cameras on this Mac that aren't saved yet ("new"): picking one saves it.
+    /// So a webcam you've just plugged in is one click away, as in setup.
+    /// </summary>
+    private void FillMainCameras()
+    {
+        var s = _app.Settings;
+        if (_detected.Count == 0) DetectCameras();
+        var saved = s.MainCameras.Select(c => new Choice(c.Id, $"{c.Name}  ·  {Sources.KindText(c)}"));
+        var savedAddresses = s.MainCameras.Where(c => c.IsLocal).Select(c => c.Address).ToHashSet();
+        var fresh = _detected.Where(d => !savedAddresses.Contains(d.Id)).Select(d => new Choice(Detected + d.Id, $"{d.Name}  ·  Camera on this Mac  ·  new"));
+        bool was = _loading;
+        _loading = true;
+        try { Fill(_foreground, saved.Concat(fresh), s.ForegroundCameraId, "No main camera"); }
+        finally { _loading = was; }
     }
 
     private CameraDefinition? SelectedMain => _app.Settings.FindCamera((_foreground.SelectedItem as Choice)?.Id);

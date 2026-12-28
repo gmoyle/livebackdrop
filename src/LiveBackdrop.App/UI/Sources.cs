@@ -45,6 +45,35 @@ internal static class Sources
     public static bool IsPicture(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".heic";
 
+    /// <summary>A camera on this PC, as found: what to show, how to open it, and its plain name.</summary>
+    public sealed record LocalCamera(string Display, CameraKind Kind, string Address, string Name);
+
+    /// <summary>
+    /// The cameras on this PC: DirectShow ones (through ffmpeg) and those only Windows' newer camera
+    /// system offers (e.g. network cameras added in Settings). Leaves out virtual cameras such as our own.
+    /// </summary>
+    public static async Task<(List<LocalCamera> Cameras, List<string> Problems)> ListLocalCamerasAsync(AppController app)
+    {
+        var found = new List<LocalCamera>();
+        var problems = new List<string>();
+        var dshow = new List<string>();
+        if (app.FfmpegPath is not null)
+        {
+            try { dshow.AddRange(await LiveBackdrop.Core.Sources.LocalCameraEnumerator.ListAsync(app.FfmpegPath)); }
+            catch (Exception ex) { problems.Add(ex.Message); }
+        }
+        static bool Virtual(string name) => name.Contains("LiveBackdrop", StringComparison.OrdinalIgnoreCase) || name.Contains("OBS Virtual", StringComparison.OrdinalIgnoreCase);
+        foreach (var d in dshow.Where(d => !Virtual(d))) found.Add(new(d, CameraKind.LocalDevice, d, d));
+        try
+        {
+            foreach (var w in await LiveBackdrop.App.Platform.WindowsCameras.ListAsync())
+                if (!Virtual(w.Name) && !dshow.Contains(w.Name, StringComparer.OrdinalIgnoreCase) && !found.Any(l => l.Address == w.Id))
+                    found.Add(new($"{w.Name} (Windows camera)", CameraKind.WindowsCamera, w.Id, w.Name));
+        }
+        catch (Exception ex) { problems.Add(ex.Message); }
+        return (found, problems);
+    }
+
     /// <summary>Asks what kind of source, then adds it in <paramref name="role"/>. Returns the first source added, if any.</summary>
     public static CameraDefinition? Add(IWin32Window owner, AppController app, SourceRole role)
     {

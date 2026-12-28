@@ -101,23 +101,8 @@ public sealed class SourceEditForm : Form
         _local.Clear();
 
         _addressHint.Text = "Looking for cameras…";
-        var problems = new List<string>();
-        var dshow = new List<string>();
-        if (_app.FfmpegPath is not null)
-        {
-            try { dshow.AddRange(await LocalCameraEnumerator.ListAsync(_app.FfmpegPath)); }
-            catch (Exception ex) { problems.Add(ex.Message); }
-        }
-        foreach (var d in dshow) _local.Add((d, CameraKind.LocalDevice, d, d));
-
-        // Cameras only Windows' newer camera system offers (e.g. network cameras added in Settings).
-        try
-        {
-            foreach (var w in await WindowsCameras.ListAsync())
-                if (!dshow.Contains(w.Name, StringComparer.OrdinalIgnoreCase) && !_local.Any(l => l.Address == w.Id))
-                    _local.Add(($"{w.Name} (Windows camera)", CameraKind.WindowsCamera, w.Id, w.Name));
-        }
-        catch (Exception ex) { problems.Add(ex.Message); }
+        var (found, problems) = await Sources.ListLocalCamerasAsync(_app);
+        foreach (var l in found) _local.Add((l.Display, l.Kind, l.Address, l.Name));
 
         if (IsDisposed) return;
         _address.Items.Clear();

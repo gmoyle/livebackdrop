@@ -204,7 +204,17 @@ public sealed class MainForm : Form
         _foreground.SelectedIndexChanged += (_, _) =>
         {
             if (_loading) return;
-            Own(() => _app.SetForeground((_foreground.SelectedItem as Choice)?.Id));
+            var id = (_foreground.SelectedItem as Choice)?.Id;
+            if (id?.StartsWith(Detected) == true)
+            {
+                // A camera on this PC that isn't saved yet: save it as a main camera, then use it.
+                var found = _detected.First(d => Detected + d.Kind + ":" + d.Address == id);
+                var cam = new CameraDefinition { Name = found.Name, Kind = found.Kind, Address = found.Address, Origin = "detected" };
+                Own(() => { _app.AddSource(cam, SourceRole.Main); _app.SetForeground(cam.Id); });
+                BeginInvoke(LoadFromSettings); // the list now shows it as saved; not mid-selection
+                return;
+            }
+            Own(() => _app.SetForeground(id));
             UpdateSourceButtons();
         };
         _backup.SelectedIndexChanged += (_, _) =>
@@ -270,6 +280,9 @@ public sealed class MainForm : Form
             _previewing = Visible;
             if (Visible) _app.FrameReady += _preview.Submit; else _app.FrameReady -= _preview.Submit;
         };
+        Shown += (_, _) => _ = DetectCamerasAsync();
+        Activated += (_, _) => _ = DetectCamerasAsync();
+        _foreground.DropDown += (_, _) => _ = DetectCamerasAsync();
         _app.StatusChanged += ShowStatus;
         _app.SettingsChanged += OnExternalSettingsChange;
         _app.VirtualCameraChanged += _ => { UpdateStartButton(); OnCameraUsage(); };
@@ -393,7 +406,7 @@ public sealed class MainForm : Form
         try
         {
             var s = _app.Settings;
-            Fill(_foreground, s.MainCameras.Select(c => new Choice(c.Id, $"{c.Name}  ·  {Sources.KindText(c)}")), s.ForegroundCameraId, "No main camera");
+            FillMainCameras();
             FillBackgrounds();
             Fill(_backup, s.Backgrounds.Where(c => c.Kind == CameraKind.File).Select(c => new Choice(c.Id, c.Name)), s.Backup?.Id, Gradient);
             UpdateSourceButtons();
@@ -506,6 +519,50 @@ public sealed class MainForm : Form
         use.ContextMenuStrip = menu; // right-click, Shift+F10 or the menu key
         keys.ContextMenuStrip = menu;
         _background.Controls.Add(more, 2, row);
+    }
+
+    /// <summary>Choice ids for cameras on this PC that aren't saved yet.</summary>
+    private const string Detected = "detected:";
+    private List<Sources.LocalCamera> _detected = new();
+    private bool _detecting;
+    private DateTime _detectedAt = DateTime.MinValue;
+
+    /// <summary>
+    /// Looks for this PC's cameras in the background (it runs ffmpeg, so it takes a moment), at most every
+    /// few seconds: when the window opens or comes back to the front, and when the list is opened.
+    /// </summary>
+    private async Task DetectCamerasAsync()
+    {
+        if (_detecting || DateTime.UtcNow - _detectedAt < TimeSpan.FromSeconds(5)) return;
+        _detecting = true;
+        try
+        {
+            var (found, _) = await Sources.ListLocalCamerasAsync(_app);
+            _detectedAt = DateTime.UtcNow;
+            bool changed = !found.Select(f => f.Address).SequenceEqual(_detected.Select(d => d.Address));
+            _detected = found;
+            // Not while the list is open: it would close under the pointer. The next opening shows it.
+            if (changed && !IsDisposed && !_foreground.DroppedDown) FillMainCameras();
+        }
+        catch (Exception ex) { _app.Log.Warn("Listing cameras failed: " + ex.Message); }
+        finally { _detecting = false; }
+    }
+
+    /// <summary>
+    /// Saved main cameras first, then cameras on this PC that aren't saved yet ("new"): picking one saves it.
+    /// So a webcam you've just plugged in is one click away, as in setup.
+    /// </summary>
+    private void FillMainCameras()
+    {
+        var s = _app.Settings;
+        var saved = s.MainCameras.Select(c => new Choice(c.Id, $"{c.Name}  ·  {Sources.KindText(c)}"));
+        var savedAddresses = s.MainCameras.Where(c => c.IsLocal).Select(c => c.Address).ToHashSet();
+        var fresh = _detected.Where(d => !savedAddresses.Contains(d.Address))
+            .Select(d => new Choice(Detected + d.Kind + ":" + d.Address, $"{d.Display}  ·  Camera on this PC  ·  new"));
+        bool was = _loading;
+        _loading = true;
+        try { Fill(_foreground, saved.Concat(fresh), s.ForegroundCameraId, "No main camera"); }
+        finally { _loading = was; }
     }
 
     private CameraDefinition? SelectedMain => _app.Settings.FindCamera((_foreground.SelectedItem as Choice)?.Id);

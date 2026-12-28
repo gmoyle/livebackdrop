@@ -162,6 +162,26 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void Main_camera_list_offers_unsaved_cameras_without_saving_them()
+    {
+        var w = new MainWindow(_app);
+        w.Show();
+        var main = w.GetLogicalDescendants().OfType<ComboBox>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == "Main camera");
+        int saved = _app.Settings.MainCameras.Count;
+        main.IsDropDownOpen = true;   // lists this Mac's cameras again (whatever this machine has)
+        Dispatch();
+        main.IsDropDownOpen = false;
+        Dispatch();
+        Assert.Equal(saved, _app.Settings.MainCameras.Count); // listing saves nothing
+        var items = main.Items.Cast<object>().Select(i => i.ToString()!).ToList();
+        Assert.Equal("No main camera", items[0]);
+        // Anything not saved yet is marked new and comes after the saved ones.
+        var firstNew = items.FindIndex(t => t.EndsWith("·  new"));
+        if (firstNew >= 0) Assert.All(items.Skip(firstNew), t => Assert.EndsWith("·  new", t));
+        w.Close();
+    }
+
+    [AvaloniaFact]
     public void Other_windows_open()
     {
         foreach (var w in new Window[] { new WyzeWindow(_app, SourceRole.Main), new WyzeWindow(_app), new CleanPlateWindow(_app) })
