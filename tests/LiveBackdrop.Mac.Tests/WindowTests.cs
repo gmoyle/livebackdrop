@@ -306,6 +306,44 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void Settings_panel_opens_at_its_saved_width_with_a_drag_handle()
+    {
+        _app.Settings.SettingsPanelWidth = 640;
+        var w = new MainWindow(_app);
+        w.Width = 1400;
+        w.Show();
+        Dispatch();
+        var handle = w.GetLogicalDescendants().OfType<GridSplitter>().Single();
+        Assert.Equal("Settings panel width", Avalonia.Automation.AutomationProperties.GetName(handle));
+        var grid = (Grid)handle.Parent!;
+        Assert.Equal(640, grid.ColumnDefinitions[2].Width.Value);
+        Assert.Equal(380, grid.ColumnDefinitions[2].MinWidth);  // never narrower than the controls need
+        Assert.Equal(320, grid.ColumnDefinitions[0].MinWidth);  // the preview keeps a usable size
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public void Nothing_in_settings_is_cut_off_at_the_narrowest_panel()
+    {
+        _app.Settings.SettingsPanelWidth = AppSettings.MinSettingsPanelWidth;
+        var w = new MainWindow(_app) { Width = 1200, Height = 900 };
+        w.Show();
+        var tabs = w.GetLogicalDescendants().OfType<TabControl>().First();
+        for (int t = 0; t < tabs.ItemCount; t++)
+        {
+            tabs.SelectedIndex = t;
+            Dispatch();
+            foreach (var e in w.GetLogicalDescendants().OfType<Expander>()) e.IsExpanded = true;
+            Dispatch(); Dispatch();
+            foreach (var row in w.GetLogicalDescendants().OfType<WrapPanel>().Where(r => r.IsEffectivelyVisible && r.Bounds.Width > 0))
+                foreach (var c in row.Children.Where(c => c.IsVisible))
+                    Assert.True(c.Bounds.Right <= row.Bounds.Width + 0.5,
+                        $"Tab {t}: {c.GetType().Name} '{(c as TextBlock)?.Text ?? (c as ContentControl)?.Content}' ends at {c.Bounds.Right:0} in a {row.Bounds.Width:0}-wide row");
+        }
+        w.Close();
+    }
+
+    [AvaloniaFact]
     public void Other_windows_open()
     {
         foreach (var w in new Window[] { new WyzeWindow(_app, SourceRole.Main), new WyzeWindow(_app), new CleanPlateWindow(_app) })

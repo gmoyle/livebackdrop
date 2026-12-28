@@ -97,6 +97,18 @@ public class SettingsTests
         Assert.Null(s.BackgroundCameraId);
     }
 
+    [Theory]
+    [InlineData(0, 420)]      // missing in older settings: the default
+    [InlineData(100, 380)]    // too narrow for the controls
+    [InlineData(700, 700)]
+    [InlineData(5000, 1200)]
+    public void Settings_panel_width_is_kept_in_range(int saved, int expected)
+    {
+        var s = new AppSettings { SettingsPanelWidth = saved };
+        s.Normalize();
+        Assert.Equal(expected, s.SettingsPanelWidth);
+    }
+
     [Fact]
     public void Corrupt_file_yields_defaults_and_keeps_a_backup()
     {

@@ -190,7 +190,7 @@ internal sealed class MainWindow : Window
             },
         };
 
-        var right = new DockPanel { Width = 420, Margin = new Thickness(0, 8, 8, 8) };
+        var right = new DockPanel { Margin = new Thickness(0, 8, 8, 8) };
         // The cut-out is the product's main switch after the camera itself, so it sits with Start.
         ToolTip.SetTip(_removal, Texts.CutOutHint);
         var cutOut = new DockPanel { Children = { new TextBlock { Text = "⌃⌥R", Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, [DockPanel.DockProperty] = Dock.Right }, _removal } };
@@ -218,14 +218,38 @@ internal sealed class MainWindow : Window
             status.Children.Add(t);
         }
 
+        // The preview and the settings panel share the width; drag the edge between them to make the
+        // panel wider (the preview scales to what's left). The width is remembered.
+        var split = new Grid();
+        _panelColumn = new ColumnDefinition(new GridLength(_app.Settings.SettingsPanelWidth))
+        {
+            MinWidth = AppSettings.MinSettingsPanelWidth, MaxWidth = AppSettings.MaxSettingsPanelWidth,
+        };
+        split.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star) { MinWidth = 320 });
+        split.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+        split.ColumnDefinitions.Add(_panelColumn);
+        var previewBox = new Border { Margin = new Thickness(8), Child = _preview, ClipToBounds = true };
+        var handle = new GridSplitter
+        {
+            Width = 6, Background = Brushes.Transparent, ResizeDirection = GridResizeDirection.Columns,
+            Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.SizeWestEast),
+        };
+        Ui.Name(handle, "Settings panel width");
+        ToolTip.SetTip(handle, "Drag to make the settings wider or narrower");
+        handle.DragCompleted += (_, _) => RememberPanelWidth();
+        handle.DoubleTapped += (_, _) => { _panelColumn.Width = new GridLength(AppSettings.DefaultSettingsPanelWidth); RememberPanelWidth(); };
+        Grid.SetColumn(handle, 1);
+        Grid.SetColumn(right, 2);
+        split.Children.Add(previewBox);
+        split.Children.Add(handle);
+        split.Children.Add(right);
+
         var body = new DockPanel();
         DockPanel.SetDock(_banner, Dock.Top);
         DockPanel.SetDock(status, Dock.Bottom);
-        DockPanel.SetDock(right, Dock.Right);
         body.Children.Add(_banner);
         body.Children.Add(status);
-        body.Children.Add(right);
-        body.Children.Add(new Border { Margin = new Thickness(8), Child = _preview, ClipToBounds = true });
+        body.Children.Add(split);
         Content = body;
         ActualThemeVariantChanged += (_, _) => StyleBanner();
         StyleBanner();
@@ -425,6 +449,18 @@ internal sealed class MainWindow : Window
         list.AddRange(items);
         box.ItemsSource = list;
         box.SelectedItem = list.FirstOrDefault(c => c.Id == selectedId) ?? list[0];
+    }
+
+    private ColumnDefinition _panelColumn = null!;
+
+    /// <summary>Saves the settings panel's width after its edge is dragged (double-click resets it).</summary>
+    private void RememberPanelWidth()
+    {
+        int w = (int)Math.Round(_panelColumn.ActualWidth > 0 ? _panelColumn.ActualWidth : _panelColumn.Width.Value);
+        if (w == _app.Settings.SettingsPanelWidth) return;
+        _app.Settings.SettingsPanelWidth = w;
+        _app.Settings.Normalize();
+        _app.SaveNow();
     }
 
     /// <summary>A thin theme-coloured frame, like a list's, around rows that aren't a ListBox.</summary>
