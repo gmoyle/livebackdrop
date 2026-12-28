@@ -19,7 +19,8 @@ public sealed class SourceEditForm : Form
     private readonly TextBox _user = new() { AccessibleName = "User name", Width = 170 };
     private readonly TextBox _pass = new() { AccessibleName = "Password", Width = 170, UseSystemPasswordChar = true };
     private readonly CheckBox _tcp = new() { Text = "RTSP over TCP (recommended)", AutoSize = true };
-    private readonly PictureBox _snapshot = new() { Width = 360, Height = 203, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black };
+    // Hidden until a Test brings back a picture: an empty black box before then says nothing.
+    private readonly PictureBox _snapshot = new() { Width = 360, Height = 203, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black, Visible = false };
     private readonly Label _testResult = new() { AutoSize = true, MaximumSize = new Size(360, 0) };
     private readonly Button _test = new() { Text = "Test", AutoSize = true };
     private CancellationTokenSource? _testCts;
@@ -207,7 +208,7 @@ public sealed class SourceEditForm : Form
             _testResult.Text = r.Success ? r.Message : SourceProblems.Explain(r.Message, "Options › Open log folder") ?? r.Message;
             if (!r.Success) _app.Log.Info($"Test of {c.Name}: {r.Message}"); // the raw reason, for the log
             _testResult.ForeColor = r.Success ? Color.ForestGreen : Color.Firebrick;
-            if (r.FirstFrame is { } f) { _snapshot.Image?.Dispose(); _snapshot.Image = FrameBitmap.From(f); }
+            if (r.FirstFrame is { } f) { _snapshot.Image?.Dispose(); _snapshot.Image = FrameBitmap.From(f); _snapshot.Visible = true; }
         }
         finally
         {

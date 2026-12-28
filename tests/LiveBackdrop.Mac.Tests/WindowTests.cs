@@ -267,6 +267,33 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void Look_folds_colour_away_unless_it_was_changed()
+    {
+        Expander Colour(Window w, string name) => w.GetLogicalDescendants().OfType<Expander>().First(e => Avalonia.Automation.AutomationProperties.GetName(e) == name);
+        var w = new MainWindow(_app);
+        w.Show();
+        Assert.False(Colour(w, "Background colour").IsExpanded);
+        Assert.False(Colour(w, "Your colour").IsExpanded);
+        w.Close();
+
+        _app.Settings.BackgroundColor = new LiveBackdrop.Core.Imaging.ColorAdjustment(Warmth: 20);
+        var again = new MainWindow(_app);
+        again.Show();
+        Assert.True(Colour(again, "Background colour").IsExpanded);   // a change is never hidden
+        Assert.False(Colour(again, "Your colour").IsExpanded);
+        again.Close();
+    }
+
+    [AvaloniaFact]
+    public void Test_preview_appears_only_with_a_picture()
+    {
+        var w = new SourceEditWindow(_app, new CameraDefinition { Kind = CameraKind.Rtsp }, SourceRole.Background, isNew: true);
+        w.Show();
+        Assert.False(w.GetLogicalDescendants().OfType<PreviewView>().Single().IsVisible);
+        w.Close();
+    }
+
+    [AvaloniaFact]
     public void Other_windows_open()
     {
         foreach (var w in new Window[] { new WyzeWindow(_app, SourceRole.Main), new WyzeWindow(_app), new CleanPlateWindow(_app) })

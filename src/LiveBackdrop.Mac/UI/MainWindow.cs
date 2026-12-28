@@ -61,6 +61,9 @@ internal sealed class MainWindow : Window
     private readonly TextBox _awayMessage = new() { Watermark = "Optional message, e.g. Back in 5 minutes" };
     private readonly DispatcherTimer _awayTyping = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly Button _start = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, Height = 40, FontWeight = FontWeight.Bold, Foreground = Brushes.White };
+    // The colour sliders, folded away until wanted (opened by themselves when one isn't at 0).
+    private readonly Expander _bgColour = new() { Header = "Colour", HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly Expander _fgColour = new() { Header = "Colour", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Expander _accuracy = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 10, 0, 0) };
     private readonly Button _plateRename = new() { Content = "Rename…", IsEnabled = false };
     private readonly Button _plateRemove = new() { Content = "Remove", IsEnabled = false };
@@ -147,10 +150,14 @@ internal sealed class MainWindow : Window
             _daylight);
 
         // ---- Look ---------------------------------------------------------
+        _bgColour.Content = new StackPanel { Margin = new Thickness(16, 2, 0, 0), Children = { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth } };
+        _fgColour.Content = new StackPanel { Margin = new Thickness(16, 2, 0, 0), Children = { _fgBrightness, _fgSaturation } };
+        Ui.Name(_bgColour, "Background colour");
+        Ui.Name(_fgColour, "Your colour");
         _undoReset.Click += (_, _) => UndoReset();
         var look = Ui.Column(
-            Ui.Caption("Background"), _blur, _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth,
-            Ui.Caption("You"), _fgBrightness, _fgSaturation, _relight,
+            Ui.Caption("Background"), _blur, _bgColour,
+            Ui.Caption("You"), _fgColour, _relight,
             Ui.Hint("Nudges your brightness and colour towards the scene behind you, so you look like you're really there."),
             _parallax,
             Ui.Hint("The scene shifts a little when you move your head, as if seen through a window."),
@@ -187,7 +194,8 @@ internal sealed class MainWindow : Window
         // The cut-out is the product's main switch after the camera itself, so it sits with Start.
         ToolTip.SetTip(_removal, Texts.CutOutHint);
         var cutOut = new DockPanel { Children = { new TextBlock { Text = "⌃⌥R", Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, [DockPanel.DockProperty] = Dock.Right }, _removal } };
-        var bottom = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 0), Children = { cutOut, _awayButton, _start } };
+        // Inside the same edges as the segmented control above the tabs.
+        var bottom = new StackPanel { Spacing = 6, Margin = new Thickness(8, 6, 8, 0), Children = { cutOut, _awayButton, _start } };
         DockPanel.SetDock(bottom, Dock.Bottom);
         right.Children.Add(bottom);
         var segments = MacLook.Segmented(tabs);
@@ -399,6 +407,9 @@ internal sealed class MainWindow : Window
             _bgWarmth.Value = s.BackgroundColor.Warmth;
             _fgBrightness.Value = s.ForegroundColor.Brightness;
             _fgSaturation.Value = s.ForegroundColor.Saturation;
+            // Don't hide a change: a section with a slider moved off 0 starts open.
+            if (s.BackgroundColor != new ColorAdjustment()) _bgColour.IsExpanded = true;
+            if (s.ForegroundColor != new ColorAdjustment()) _fgColour.IsExpanded = true;
             _relight.Value = s.RelightStrength;
             _parallax.Value = s.ParallaxStrength;
             UpdateDaylight();

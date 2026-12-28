@@ -176,7 +176,8 @@ internal sealed class SourceEditWindow : Window
     private readonly TextBox _pass = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Password", Width = 185, Watermark = "Password", PasswordChar = '•' };
     private readonly CheckBox _tcp = Ui.Check("RTSP over TCP (recommended)");
     private readonly CheckBox _backup = Ui.Check("Use as the backup: shown with ⌃⌥0 and whenever another background drops");
-    private readonly PreviewView _snapshot = new() { Width = 380, Height = 214 };
+    // Hidden until a Test brings back a picture: an empty black box before then says nothing.
+    private readonly PreviewView _snapshot = new() { Width = 380, Height = 214, IsVisible = false };
     private readonly TextBlock _testResult = Ui.Text();
     private readonly Button _test = new() { Content = "Test" };
     private CancellationTokenSource? _testCts;
@@ -346,7 +347,7 @@ internal sealed class SourceEditWindow : Window
             _testResult.Text = r.Success ? r.Message : SourceProblems.Explain(r.Message) ?? r.Message;
             if (!r.Success) _app.Log.Info($"Test of {c.Name}: {r.Message}"); // the raw reason, for the log
             _testResult.Foreground = r.Success ? Ui.Success : Ui.Problem;
-            if (r.FirstFrame is { } f) _snapshot.ShowStill(f);
+            if (r.FirstFrame is { } f) { _snapshot.ShowStill(f); _snapshot.IsVisible = true; }
         }
         finally
         {

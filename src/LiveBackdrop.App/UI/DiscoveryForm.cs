@@ -11,7 +11,8 @@ public sealed class DiscoveryForm : Form
     private readonly AppController _app;
     private readonly SourceRole _role;
     private readonly ListView _list = new() { AccessibleName = "Cameras found", View = View.Details, FullRowSelect = true, CheckBoxes = true, Dock = DockStyle.Fill };
-    private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(8), AutoEllipsis = true };
+    private readonly Label _status = new() { Dock = DockStyle.Top, Height = 44, Padding = new Padding(8), AutoEllipsis = true };
+    private readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = 6, Style = ProgressBarStyle.Marquee, Visible = false, AccessibleName = "Scanning" };
     private readonly Button _scan = new() { Text = "Scan again", AutoSize = true };
     private readonly Button _add = new() { AutoSize = true };
 
@@ -33,7 +34,9 @@ public sealed class DiscoveryForm : Form
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
         bar.Controls.AddRange(new Control[] { cancel, _add, _scan });
 
+        // What's happening goes at the top, where the eye starts; the list fills the rest.
         Controls.Add(_list);
+        Controls.Add(_progress);
         Controls.Add(_status);
         Controls.Add(bar);
         CancelButton = cancel;
@@ -47,7 +50,8 @@ public sealed class DiscoveryForm : Form
     {
         _scan.Enabled = _add.Enabled = false;
         _list.Items.Clear();
-        _status.Text = "Scanning the local network for IP cameras (ONVIF)…";
+        _status.Text = "Looking for cameras on your network (ONVIF). This takes a few seconds…";
+        _progress.Visible = true;
         try
         {
             var r = await new CameraDiscoveryService(_app.Log).DiscoverAsync();
@@ -63,7 +67,7 @@ public sealed class DiscoveryForm : Form
                 : $"Found {r.Cameras.Count} camera(s). Tick the ones to add." + (r.Problems.Count > 0 ? "  (" + string.Join("; ", r.Problems) + ")" : "");
         }
         catch (Exception ex) { _status.Text = "The scan stopped early. Check this PC is on the same network as the cameras, then scan again. (" + ex.Message + ")"; }
-        finally { _scan.Enabled = _add.Enabled = true; }
+        finally { _scan.Enabled = _add.Enabled = true; _progress.Visible = false; }
     }
 
     private async Task AddSelectedAsync()
@@ -71,7 +75,7 @@ public sealed class DiscoveryForm : Form
         var chosen = _list.CheckedItems.Cast<ListViewItem>().Select(i => (DiscoveredCamera)i.Tag!).ToList();
         if (chosen.Count == 0) { _status.Text = "Tick at least one camera."; return; }
 
-        int added = 0;
+        int added = 0, already = 0;
         foreach (var cam in chosen)
         {
             var def = cam.ToDefinition();
@@ -95,13 +99,13 @@ public sealed class DiscoveryForm : Form
                     continue;
                 }
             }
-            if (_app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) continue;
+            if (_app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) { already++; continue; }
             _app.AddSource(def, _role);
             added++;
         }
 
-        _status.Text = $"Added {added}.";
-        if (added > 0) { DialogResult = DialogResult.OK; Close(); }
+        _status.Text = $"Added {added}." + (already > 0 ? $" {already} {(already == 1 ? "was" : "were")} already added, so left as {(already == 1 ? "it was" : "they were")}." : "");
+        if (added > 0 && already == 0) { DialogResult = DialogResult.OK; Close(); } // stay open to say what was skipped
     }
 
     private static string StripUserInfo(string url) =>

@@ -156,9 +156,18 @@ public sealed class MainForm : Form
 
         var look = Ui.Column();
         look.Controls.Add(Ui.Caption("Background"));
-        look.Controls.AddRange(new Control[] { _blur, _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth });
+        // The colour sliders, folded away until wanted (shown by themselves when one isn't at 0).
+        look.Controls.Add(_blur);
+        look.Controls.Add(_bgColourLink);
+        look.Controls.AddRange(_bgColourSliders);
         look.Controls.Add(Ui.Caption("You"));
-        look.Controls.AddRange(new Control[] { _fgBrightness, _fgSaturation, _relight });
+        look.Controls.Add(_fgColourLink);
+        look.Controls.AddRange(_fgColourSliders);
+        look.Controls.Add(_relight);
+        _bgColourLink.LinkClicked += (_, _) => ShowColour(_bgColourLink, _bgColourSliders, !_bgColourSliders[0].Visible);
+        _fgColourLink.LinkClicked += (_, _) => ShowColour(_fgColourLink, _fgColourSliders, !_fgColourSliders[0].Visible);
+        ShowColour(_bgColourLink, _bgColourSliders, false);
+        ShowColour(_fgColourLink, _fgColourSliders, false);
         look.Controls.Add(Ui.Hint("Nudges your brightness and colour towards the scene behind you, so you look like you're really there."));
         look.Controls.Add(_parallax);
         look.Controls.Add(Ui.Hint("The scene shifts a little when you move your head, as if seen through a window."));
@@ -444,6 +453,9 @@ public sealed class MainForm : Form
             _bgWarmth.Value = s.BackgroundColor.Warmth;
             _fgBrightness.Value = s.ForegroundColor.Brightness;
             _fgSaturation.Value = s.ForegroundColor.Saturation;
+            // Don't hide a change: colour sliders moved off 0 are shown.
+            if (s.BackgroundColor != new ColorAdjustment()) ShowColour(_bgColourLink, _bgColourSliders, true);
+            if (s.ForegroundColor != new ColorAdjustment()) ShowColour(_fgColourLink, _fgColourSliders, true);
             _relight.Value = s.RelightStrength;
             _parallax.Value = s.ParallaxStrength;
             _options.LoadFromSettings();
@@ -462,6 +474,16 @@ public sealed class MainForm : Form
     }
 
     private const string Gradient = "Built-in gradient";
+    private readonly LinkLabel _bgColourLink = new() { AutoSize = true, Margin = new Padding(0, 4, 0, 4), AccessibleName = "Background colour" };
+    private readonly LinkLabel _fgColourLink = new() { AutoSize = true, Margin = new Padding(0, 4, 0, 4), AccessibleName = "Your colour" };
+    private Control[] _bgColourSliders => new Control[] { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth };
+    private Control[] _fgColourSliders => new Control[] { _fgBrightness, _fgSaturation };
+
+    private static void ShowColour(LinkLabel link, Control[] sliders, bool show)
+    {
+        foreach (var c in sliders) c.Visible = show;
+        link.Text = show ? "Hide colour settings" : "Show colour settings";
+    }
     private readonly List<ContextMenuStrip> _rowMenus = new();
     private readonly ToolTip _rowTips = new();
     private TabControl _tabs = null!;

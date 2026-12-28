@@ -42,6 +42,11 @@ internal static class MacLook
             ["ExpanderContentDownBorderThickness"] = new Thickness(0),
             ["ExpanderHeaderPadding"] = new Thickness(0, 0, 8, 0),
             ["ExpanderContentPadding"] = new Thickness(0),
+            // The Mac slider: a thin track and a round knob.
+            ["SliderTrackThemeHeight"] = 4.0,
+            ["SliderHorizontalThumbWidth"] = 18.0,
+            ["SliderHorizontalThumbHeight"] = 18.0,
+            ["SliderThumbCornerRadius"] = new CornerRadius(9),
         };
         shared.ThemeDictionaries[ThemeVariant.Light] = Colours(dark: false);
         shared.ThemeDictionaries[ThemeVariant.Dark] = Colours(dark: true);
@@ -89,6 +94,19 @@ internal static class MacLook
             d["ExpanderHeaderBackground" + state] = Brushes.Transparent;
             d["ExpanderHeaderBorderBrush" + state] = Brushes.Transparent;
         }
+        // Slider: a white (Dark: light grey) knob, the accent left of it, a grey track right of it.
+        uint knob = dark ? 0xFFD0D0D5u : 0xFFFFFFFFu;
+        foreach (var state in new[] { "", "PointerOver", "Pressed" })
+        {
+            d["SliderThumbBackground" + state] = B(state == "Pressed" ? (dark ? 0xFFBDBDC2u : 0xFFF0F0F0u) : knob);
+            d["SliderTrackFill" + state] = B(dark ? 0xFF48484Au : 0xFFD1D1D6u);
+        }
+        // Check box: a white (Dark: grey) field with a thin border until ticked; ticked keeps the accent.
+        foreach (var state in new[] { "", "PointerOver", "Pressed" })
+        {
+            d["CheckBoxCheckBackgroundFillUnchecked" + state] = B(dark ? 0xFF3A3A3Cu : 0xFFFFFFFFu);
+            d["CheckBoxCheckBackgroundStrokeUnchecked" + state] = B(dark ? 0xFF6A6A6Eu : 0xFFB5B5B5u);
+        }
         d["ExpanderContentBackground"] = Brushes.Transparent;
         d["ExpanderContentBorderBrush"] = Brushes.Transparent;
         return d;
@@ -99,6 +117,11 @@ internal static class MacLook
         // 13 points is the Mac's body size; Fluent's is 14.
         new Style(x => x.Is<Window>()) { Setters = { new Setter(TemplatedControl.FontSizeProperty, 13.0) } },
         new Style(x => x.OfType<Button>()) { Setters = { new Setter(Layoutable.MinHeightProperty, 24.0) } },
+        // The knob gets the hairline edge a Mac slider knob has, so a white knob shows on a light window.
+        new Style(x => x.OfType<Slider>().Template().OfType<Thumb>())
+        {
+            Setters = { new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(1)), new Setter(TemplatedControl.BorderBrushProperty, B(0x33000000)) },
+        },
         // Sections open like a Mac disclosure: a small triangle before the title, no box, no chevron on the right.
         new Style(x => x.OfType<Expander>().Template().OfType<ToggleButton>().Template().Name("ExpandCollapseChevronBorder"))
         {
