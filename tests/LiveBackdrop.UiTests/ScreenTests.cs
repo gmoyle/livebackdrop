@@ -117,7 +117,10 @@ public sealed class ScreenTests : IDisposable
         bool ok = WaitUntil(() =>
         {
             if (_app!.HasExited) throw new Xunit.Sdk.XunitException("The app exited. Log: " + Log());
-            found = _app.GetAllTopLevelWindows(automation).FirstOrDefault(w => w.Title == title);
+            var top = _app.GetAllTopLevelWindows(automation);
+            // A dialog that belongs to a window is listed under that window, not on its own.
+            found = top.FirstOrDefault(w => w.Title == title)
+                ?? top.SelectMany(w => w.FindAllChildren(cf => cf.ByControlType(ControlType.Window))).Select(e => e.AsWindow()).FirstOrDefault(w => w.Title == title);
             return found is not null;
         }, timeout);
         if (!ok && shotIfMissing is not null)
