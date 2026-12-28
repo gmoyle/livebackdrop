@@ -21,7 +21,10 @@ internal static class Texts
     public static string Shorten(string s) => s.Length > 70 ? s[..70] + "…" : s;
 
     /// <summary>The checkbox and menu item that turn the cut-out on (⌃⌥R).</summary>
-    public const string CutOut = "Cut me out and show the background behind me";
+    public const string CutOut = "Cut me out";
+
+    /// <summary>What the cut-out switch does, for its tooltip.</summary>
+    public const string CutOutHint = "Puts the background behind you. Off: meeting apps see your main camera as it is. ⌃⌥R switches it during a meeting.";
 
     /// <summary>What's shown when there is no backup picture.</summary>
     public const string Gradient = "Built-in gradient";

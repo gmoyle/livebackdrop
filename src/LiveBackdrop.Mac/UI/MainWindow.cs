@@ -120,8 +120,7 @@ internal sealed class MainWindow : Window
             Ui.Hint("The camera pointed at you."),
             _foreground,
             Ui.Row(Ui.Button("Add main camera…", () => _ = AddAsync(SourceRole.Main)), _mainEdit, _mainRemove),
-            Ui.Caption("You"), _removal,
-            Ui.Hint("Off: meeting apps see your main camera as it is. ⌃⌥R switches it during a meeting."),
+            Ui.Caption("You"),
             _mirror, _hideOthers,
             Ui.Hint("Someone who sits down next to you on purpose appears after a few seconds."),
             _accuracy);
@@ -185,7 +184,10 @@ internal sealed class MainWindow : Window
         };
 
         var right = new DockPanel { Width = 420, Margin = new Thickness(0, 8, 8, 8) };
-        var bottom = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 0), Children = { _awayButton, _start } };
+        // The cut-out is the product's main switch after the camera itself, so it sits with Start.
+        ToolTip.SetTip(_removal, Texts.CutOutHint);
+        var cutOut = new DockPanel { Children = { new TextBlock { Text = "⌃⌥R", Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, [DockPanel.DockProperty] = Dock.Right }, _removal } };
+        var bottom = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 0), Children = { cutOut, _awayButton, _start } };
         DockPanel.SetDock(bottom, Dock.Bottom);
         right.Children.Add(bottom);
         right.Children.Add(tabs);

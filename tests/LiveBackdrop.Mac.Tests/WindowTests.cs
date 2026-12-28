@@ -202,6 +202,41 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void Backup_is_offered_only_when_adding_and_kept_when_editing()
+    {
+        var file = Path.Combine(_dir, "Beach.jpg");
+        File.WriteAllBytes(file, new byte[] { 1 });
+        bool Offered(Window win) => win.GetLogicalDescendants().OfType<CheckBox>()
+            .Any(c => c.IsVisible && Avalonia.Automation.AutomationProperties.GetName(c)!.StartsWith("Use as the backup"));
+
+        var add = new SourceEditWindow(_app, new CameraDefinition { Kind = CameraKind.File }, SourceRole.Background, isNew: true);
+        add.Show();
+        Assert.True(Offered(add));
+        add.Close();
+
+        var beach = new CameraDefinition { Name = "Beach", Kind = CameraKind.File, Address = file, IsBackup = true };
+        _app.AddSource(beach, SourceRole.Background);
+        var edit = new SourceEditWindow(_app, beach, SourceRole.Background, isNew: false);
+        edit.Show();
+        Assert.False(Offered(edit));                 // the Backup list is the one place to change it
+        Click(FindButton(edit, "Save"));
+        Dispatch();
+        Assert.True(beach.IsBackup);                 // saving an edit keeps it the backup
+        edit.Close();
+    }
+
+    [AvaloniaFact]
+    public void Cut_out_switch_sits_with_start_not_in_a_tab()
+    {
+        var w = new MainWindow(_app);
+        w.Show();
+        var cutOut = w.GetLogicalDescendants().OfType<CheckBox>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == "Cut me out");
+        Assert.DoesNotContain(cutOut.GetLogicalAncestors(), a => a is TabControl);
+        Assert.Equal(_app.Settings.BackgroundRemoval, cutOut.IsChecked);
+        w.Close();
+    }
+
+    [AvaloniaFact]
     public void Other_windows_open()
     {
         foreach (var w in new Window[] { new WyzeWindow(_app, SourceRole.Main), new WyzeWindow(_app), new CleanPlateWindow(_app) })

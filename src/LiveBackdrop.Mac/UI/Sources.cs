@@ -211,7 +211,8 @@ internal sealed class SourceEditWindow : Window
         _local.IsVisible = local;
         _address.IsVisible = !local;
         _browse.IsVisible = file;
-        _backup.IsVisible = file && role == SourceRole.Background;
+        // Only when adding: after that, the Background tab's Backup list is the one place to change it.
+        _backup.IsVisible = isNew && file && role == SourceRole.Background;
         _address.Watermark = stream ? "rtsp://… or http://…" : null;
 
         var panel = new StackPanel
@@ -243,7 +244,7 @@ internal sealed class SourceEditWindow : Window
         _pass.Text = string.IsNullOrEmpty(source.ProtectedPassword) ? "" : app.Secrets.Unprotect(source.ProtectedPassword);
         _tcp.IsChecked = source.RtspOverTcp;
         // A first picture or video becomes the backup unless there already is one.
-        _backup.IsChecked = isNew ? app.Settings.Backup is null : source.IsBackup;
+        _backup.IsChecked = app.Settings.Backup is null;
         if (local) ListMacCameras();
     }
 
@@ -324,7 +325,7 @@ internal sealed class SourceEditWindow : Window
         }
         _source.Name = c.Name; _source.Kind = c.Kind; _source.Address = c.Address;
         _source.Username = c.Username; _source.ProtectedPassword = c.ProtectedPassword; _source.RtspOverTcp = c.RtspOverTcp;
-        _source.IsBackup = _backup.IsVisible && _backup.IsChecked == true;
+        if (_backup.IsVisible) _source.IsBackup = _backup.IsChecked == true; // editing keeps it as it is
         _source.Origin ??= "manual";
         return true;
     }

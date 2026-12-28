@@ -66,7 +66,8 @@ public sealed class SourceEditForm : Form
         }
         col.Controls.Add(Ui.Caption("Name"));
         col.Controls.Add(_name);
-        _backup.Visible = file && role == SourceRole.Background;
+        // Only when adding: after that, the Background tab's Backup list is the one place to change it.
+        _backup.Visible = isNew && file && role == SourceRole.Background;
         col.Controls.Add(_backup);
         col.Controls.Add(Ui.Row(_test));
         col.Controls.Add(_snapshot);
@@ -89,7 +90,7 @@ public sealed class SourceEditForm : Form
         _pass.Text = string.IsNullOrEmpty(camera.ProtectedPassword) ? "" : app.Secrets.Unprotect(camera.ProtectedPassword);
         _tcp.Checked = camera.RtspOverTcp;
         // A first picture or video becomes the backup unless there already is one.
-        _backup.Checked = isNew ? app.Settings.Backup is null : camera.IsBackup;
+        _backup.Checked = app.Settings.Backup is null;
         _addressHint.Text = kindHint;
         _address.DropDownStyle = local ? ComboBoxStyle.DropDownList : ComboBoxStyle.DropDown;
         if (local) Shown += async (_, _) => await ListLocalCamerasAsync();
@@ -182,7 +183,7 @@ public sealed class SourceEditForm : Form
         }
         _camera.Name = c.Name; _camera.Kind = c.Kind; _camera.Address = c.Address;
         _camera.Username = c.Username; _camera.ProtectedPassword = c.ProtectedPassword; _camera.RtspOverTcp = c.RtspOverTcp;
-        _camera.IsBackup = _backup.Visible && _backup.Checked;
+        if (_backup.Visible) _camera.IsBackup = _backup.Checked; // editing keeps it as it is
         _camera.Origin ??= "manual";
         return true;
     }

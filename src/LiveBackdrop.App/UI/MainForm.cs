@@ -32,7 +32,7 @@ public sealed class MainForm : Form
     private readonly ComboBox _backup = new() { AccessibleName = "Backup", DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly Button _mainEdit = new() { Text = "Edit…", AutoSize = true }, _mainRemove = new() { Text = "Remove", AutoSize = true };
     private readonly LabeledSlider _blur = new("Blur", 0, 100, "%");
-    private readonly CheckBox _removal = new() { Text = "Cut me out and show the background behind me", AutoSize = true };
+    private readonly CheckBox _removal = new() { Text = "Cut me out    (Ctrl+Alt+R)", Dock = DockStyle.Bottom, Height = 30, Padding = new Padding(4, 0, 0, 0) };
     private readonly CheckBox _recovery = new() { Text = "Reconnect a background that drops, by itself", AutoSize = true };
     private readonly CheckBox _alwaysDay = new() { Text = "Always daylight", AutoSize = true };
     private readonly Button _awayButton = new() { Text = "Be right back", Height = 32, Dock = DockStyle.Bottom };
@@ -108,8 +108,6 @@ public sealed class MainForm : Form
         addMain.Click += (_, _) => AddSource(SourceRole.Main);
         main.Controls.Add(Ui.Row(addMain, _mainEdit, _mainRemove));
         main.Controls.Add(Ui.Caption("You"));
-        main.Controls.Add(_removal);
-        main.Controls.Add(Ui.Hint("Off: meeting apps see your main camera as it is. Ctrl+Alt+R switches it during a meeting."));
         main.Controls.Add(_mirror);
         main.Controls.Add(_hideOthers);
         main.Controls.Add(Ui.Hint("Someone who sits down next to you on purpose appears after a few seconds."));
@@ -185,6 +183,9 @@ public sealed class MainForm : Form
 
         var right = new Panel { Dock = DockStyle.Right, Width = 410, Padding = new Padding(6) };
         right.Controls.Add(tabs);
+        // The cut-out is the product's main switch after the camera itself, so it sits with Start.
+        _rowTips.SetToolTip(_removal, "Puts the background behind you. Off: meeting apps see your main camera as it is. Ctrl+Alt+R switches it during a meeting.");
+        right.Controls.Add(_removal);
         right.Controls.Add(_start);
         right.Controls.Add(_awayButton);
 
