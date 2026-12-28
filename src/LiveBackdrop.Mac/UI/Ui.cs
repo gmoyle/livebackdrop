@@ -29,10 +29,16 @@ internal static class Ui
         return p;
     }
 
-    public static StackPanel Row(params Control[] children)
+    /// <summary>Controls side by side; when the panel is too narrow they move onto the next line instead of being cut off.</summary>
+    public static WrapPanel Row(params Control[] children)
     {
-        var p = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 2) };
-        p.Children.AddRange(children);
+        var p = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 6, LineSpacing = 4, Margin = new Thickness(0, 2) };
+        foreach (var c in children)
+        {
+            // A text in a row is a label beside a control: centre it on the control's line.
+            if (c is TextBlock t && t.VerticalAlignment == VerticalAlignment.Stretch) t.VerticalAlignment = VerticalAlignment.Center;
+            p.Children.Add(c);
+        }
         return p;
     }
 

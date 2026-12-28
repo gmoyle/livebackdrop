@@ -63,8 +63,7 @@ internal sealed class CleanPlateWindow : Window
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { _start, _use, cancel } },
             },
         };
-        foreach (var c in ((StackPanel)((StackPanel)Content).Children[2]).Children)
-            if (c is TextBlock t) t.VerticalAlignment = VerticalAlignment.Center;
+        // (Ui.Row centres the labels on the controls' line.)
 
         _app.FrameReady += _preview.Submit;
         Opened += (_, _) => _app.AcquirePreview();

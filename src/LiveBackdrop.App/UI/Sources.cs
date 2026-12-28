@@ -38,7 +38,7 @@ internal static class Sources
         CameraKind.Wyze => "Wyze camera",
         CameraKind.Rtsp when string.Equals(c.Origin, "ONVIF", StringComparison.OrdinalIgnoreCase) => "Network camera",
         CameraKind.Rtsp or CameraKind.Http => "Stream",
-        CameraKind.File => IsPicture(c.Address) ? "Picture" : "Video",
+        CameraKind.File => (IsPicture(c.Address) ? "Picture" : "Video") + (File.Exists(c.Address) ? "" : " · file missing"),
         _ => c.Kind.ToString(),
     };
 

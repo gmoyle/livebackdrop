@@ -190,7 +190,7 @@ public sealed class MainForm : Form
         tabs.TabPages.Add(new TabPage("Look") { Controls = { look } });
         tabs.TabPages.Add(new TabPage("Options") { Controls = { _options } });
 
-        var right = new Panel { Dock = DockStyle.Right, Width = 410, Padding = new Padding(6) };
+        var right = new Panel { Dock = DockStyle.Right, Width = _app.Settings.SettingsPanelWidth, Padding = new Padding(6) };
         right.Controls.Add(tabs);
         // The cut-out is the product's main switch after the camera itself, so it sits with Start.
         _rowTips.SetToolTip(_removal, "Puts the background behind you. Off: meeting apps see your main camera as it is. Ctrl+Alt+R switches it during a meeting.");
@@ -214,7 +214,18 @@ public sealed class MainForm : Form
         var left = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8) };
         left.Controls.Add(_preview);
 
+        // Drag the edge between the preview and the settings to make the settings wider; the preview
+        // scales to what's left. The width is remembered (double-click the edge to reset it).
+        var splitter = new Splitter
+        {
+            Dock = DockStyle.Right, Width = 6, MinSize = AppSettings.MinSettingsPanelWidth, MinExtra = 320,
+            AccessibleName = "Settings panel width", Cursor = Cursors.SizeWE,
+        };
+        _rowTips.SetToolTip(splitter, "Drag to make the settings wider or narrower");
+        splitter.SplitterMoved += (_, _) => RememberPanelWidth(right.Width);
+        splitter.DoubleClick += (_, _) => { right.Width = AppSettings.DefaultSettingsPanelWidth; RememberPanelWidth(right.Width); };
         Controls.Add(left);
+        Controls.Add(splitter); // docks just inside the settings panel (controls dock last-added first)
         Controls.Add(right);
         Controls.Add(_modelBanner);
         Controls.Add(_plateBanner);
@@ -474,6 +485,14 @@ public sealed class MainForm : Form
     }
 
     private const string Gradient = "Built-in gradient";
+
+    private void RememberPanelWidth(int width)
+    {
+        int w = Math.Clamp(width, AppSettings.MinSettingsPanelWidth, AppSettings.MaxSettingsPanelWidth);
+        if (w == _app.Settings.SettingsPanelWidth) return;
+        _app.Settings.SettingsPanelWidth = w;
+        _app.SaveNow();
+    }
     private readonly LinkLabel _bgColourLink = new() { AutoSize = true, Margin = new Padding(0, 4, 0, 4), AccessibleName = "Background colour" };
     private readonly LinkLabel _fgColourLink = new() { AutoSize = true, Margin = new Padding(0, 4, 0, 4), AccessibleName = "Your colour" };
     private Control[] _bgColourSliders => new Control[] { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth };
@@ -844,10 +863,7 @@ public sealed class MainForm : Form
     internal static string? BackgroundProblem(PipelineStatus st, AppSettings s)
     {
         if (st.BackgroundMode != BackgroundMode.Fallback || s.FindCamera(s.BackgroundCameraId) is not { } bg) return null;
-        var what = st.Background == SourceState.Failed ? $"{bg.Name} is offline." : $"{bg.Name} isn't connecting.";
-        var why = SourceProblems.Explain(st.BackgroundError, "Options › Open log folder") is { } plain ? " " + plain : "";
-        var then = s.AutomaticRecovery ? " The backup is shown until it's back." : " The backup is shown; reconnecting by itself is off.";
-        return what + why + then;
+        return SourceProblems.Describe(bg.Name, bg.Kind, st.Background == SourceState.Failed, st.BackgroundError, s.AutomaticRecovery, "Options › Open log folder");
     }
 
     /// <summary>Says on the Background tab why the background in use dropped, with Reconnect now and a way to fix it.</summary>

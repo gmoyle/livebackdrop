@@ -107,6 +107,13 @@ public sealed class AppSettings
     /// </summary>
     public bool CameraOnDemand { get; set; } = true;
     public bool StartMinimized { get; set; }
+    /// <summary>
+    /// How wide the main window's settings panel is, dragged by its edge (Mac: points; Windows:
+    /// pixels). The preview takes the rest of the window.
+    /// </summary>
+    public int SettingsPanelWidth { get; set; } = DefaultSettingsPanelWidth;
+    public const int DefaultSettingsPanelWidth = 420, MinSettingsPanelWidth = 380, MaxSettingsPanelWidth = 1200;
+
     /// <summary>The first-run setup has been shown (finished, skipped or closed).</summary>
     public bool SetupCompleted { get; set; }
     public bool RunAtStartup { get; set; }
@@ -146,6 +153,7 @@ public sealed class AppSettings
         StallTimeoutSeconds = Math.Clamp(StallTimeoutSeconds, 2, 120);
         SegmentationWidth = Math.Clamp(SegmentationWidth, 128, 1920);
         BuiltInQuality = Math.Clamp(BuiltInQuality, 0, 2);
+        SettingsPanelWidth = SettingsPanelWidth <= 0 ? DefaultSettingsPanelWidth : Math.Clamp(SettingsPanelWidth, MinSettingsPanelWidth, MaxSettingsPanelWidth);
         BackgroundColor ??= new();
         ForegroundColor ??= new();
         Cameras ??= new();

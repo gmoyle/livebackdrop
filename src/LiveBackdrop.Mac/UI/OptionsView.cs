@@ -29,7 +29,7 @@ internal sealed class OptionsView : UserControl
     private readonly CheckBox _focus = Ui.Check("Run the AI only around you (faster)");
     private readonly CheckBox _still = Ui.Check("Skip the AI while nothing moves (faster)");
     private readonly NumericUpDown _stall = new() { Minimum = 2, Maximum = 120, Increment = 1, Width = 120, FormatString = "0" };
-    private readonly TextBox _ffmpeg = new() { Width = 300, Watermark = "Auto-detect" };
+    private readonly TextBox _ffmpeg = new() { Width = 240, Watermark = "Auto-detect" };
     private readonly TextBlock _ffmpegFound = Ui.Hint("");
     private readonly TextBlock _wyzeStatus = Ui.Text();
     private readonly CheckBox _login = Ui.Check("Open LiveBackdrop when you log in");

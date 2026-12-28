@@ -56,10 +56,7 @@ internal static class Texts
     public static string? BackgroundProblem(PipelineStatus st, AppSettings s)
     {
         if (st.BackgroundMode != BackgroundMode.Fallback || s.FindCamera(s.BackgroundCameraId) is not { } bg) return null;
-        var what = st.Background == SourceState.Failed ? $"{bg.Name} is offline." : $"{bg.Name} isn't connecting.";
-        var why = SourceProblems.Explain(st.BackgroundError) is { } plain ? " " + plain : "";
-        var then = s.AutomaticRecovery ? " The backup is shown until it's back." : " The backup is shown; reconnecting by itself is off.";
-        return what + why + then;
+        return SourceProblems.Describe(bg.Name, bg.Kind, st.Background == SourceState.Failed, st.BackgroundError, s.AutomaticRecovery);
     }
 
     public static string Engine(PipelineStatus st) => $"{st.OutputFps:0} fps · " + st.Method switch
