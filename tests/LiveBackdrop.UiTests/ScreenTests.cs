@@ -52,18 +52,52 @@ public sealed class ScreenTests : IDisposable
             next.Invoke();
         }
 
-        // Then the main window.
+        // Then the main window: the navigation pane, the command bar, the preview and Look.
         var main = WaitForWindow(automation, "LiveBackdrop", TimeSpan.FromSeconds(30));
         Thread.Sleep(800);
-        Check(main, "main-main-camera");
-        foreach (var tab in new[] { "Background", "Look", "Options" })
+        Check(main, "main-window");
+        foreach (var name in new[] { "Add a main camera", "Add a background", "Cut me out", "Turn camera on", "Look", "Settings" })
+            Assert.True(main.FindFirstDescendant(cf => cf.ByName(name)) is not null, $"No '{name}' in the main window.");
+
+        // Look hides from the command bar, and comes back.
+        var look = main.FindFirstDescendant(cf => cf.ByName("Look").And(cf.ByControlType(ControlType.CheckBox).Or(cf.ByControlType(ControlType.Button))));
+        Assert.True(look is not null, "No 'Look' toggle.");
+        look!.Click();
+        Thread.Sleep(500);
+        Check(main, "main-look-hidden");
+        look.Click();
+        Thread.Sleep(500);
+
+        // The Add chooser: tiles for the kinds, and what it finds on the network.
+        // Clicked with the mouse: pressing it through UI Automation would wait inside the app until the
+        // modal chooser closed, and the app couldn't answer anything else meanwhile.
+        var addButton = main.FindFirstDescendant(cf => cf.ByName("Add a background").And(cf.ByControlType(ControlType.Button)));
+        Assert.True(addButton is not null, "No 'Add a background' button.");
+        addButton!.Click();
+        var add = WaitForWindow(automation, "Add a background", TimeSpan.FromSeconds(15), "add-not-shown");
+        Assert.True(WaitUntil(() => add.FindFirstDescendant(cf => cf.ByName("A video or picture")) is not null), "The Add chooser has no tiles.");
+        Thread.Sleep(3500); // the network scan takes a few seconds
+        Check(add, "add-background");
+        Button(add, "Cancel").Click();
+        Assert.True(WaitUntil(() => _app!.GetAllTopLevelWindows(automation).All(w => w.Title != "Add a background")), "The Add chooser didn't close.");
+
+        // Settings, in its own window: every page fits.
+        main.Focus();
+        var settingsButton = main.FindFirstDescendant(cf => cf.ByName("Settings").And(cf.ByControlType(ControlType.Button)));
+        Assert.True(settingsButton is not null, "No 'Settings' button.");
+        settingsButton!.Click();
+        var settings = WaitForWindow(automation, "LiveBackdrop settings", TimeSpan.FromSeconds(15), "settings-not-shown");
+        foreach (var page in new[] { "General", "Camera", "Accounts", "Advanced" })
         {
-            var item = main.FindFirstDescendant(cf => cf.ByControlType(ControlType.TabItem).And(cf.ByName(tab)));
-            Assert.True(item is not null, $"No '{tab}' tab.");
-            item!.AsTabItem().Select();
+            var item = settings.FindFirstDescendant(cf => cf.ByName(page).And(cf.ByControlType(ControlType.RadioButton).Or(cf.ByControlType(ControlType.TabItem))));
+            Assert.True(item is not null, $"No '{page}' page in Settings.");
+            item!.Click();
             Thread.Sleep(500);
-            Check(main, "main-" + tab.ToLowerInvariant());
+            Assert.True(settings.FindFirstDescendant(cf => cf.ByName(page).And(cf.ByControlType(ControlType.Text))) is not null, $"Settings didn't show the {page} page.");
+            Check(settings, "settings-" + page.ToLowerInvariant());
         }
+        settings.Close();
+        main.Focus();
 
         // Be right back toggles.
         Button(main, "Be right back").Invoke();
@@ -78,16 +112,30 @@ public sealed class ScreenTests : IDisposable
         Assert.True(_problems.Count == 0, "Layout problems:\n" + string.Join("\n", _problems));
     }
 
-    private Window WaitForWindow(UIA3Automation automation, string title, TimeSpan timeout)
+    private Window WaitForWindow(UIA3Automation automation, string title, TimeSpan timeout, string? shotIfMissing = null)
     {
         Window? found = null;
         bool ok = WaitUntil(() =>
         {
             if (_app!.HasExited) throw new Xunit.Sdk.XunitException("The app exited. Log: " + Log());
-            found = _app.GetAllTopLevelWindows(automation).FirstOrDefault(w => w.Title == title);
+            // A dialog that belongs to a window is listed under that window in UI Automation, so look
+            // on the desktop and one level under each of its windows, by title.
+            var desktop = automation.GetDesktop();
+            found = desktop.FindFirstChild(cf => cf.ByControlType(ControlType.Window).And(cf.ByName(title)))?.AsWindow()
+                ?? desktop.FindAllChildren(cf => cf.ByControlType(ControlType.Window))
+                    .Select(w => w.FindFirstChild(cf => cf.ByControlType(ControlType.Window).And(cf.ByName(title))))
+                    .FirstOrDefault(w => w is not null)?.AsWindow();
             return found is not null;
         }, timeout);
-        Assert.True(ok, $"Window '{title}' didn't appear. Log: {Log()}");
+        if (!ok && shotIfMissing is not null)
+        {
+            // What was on the screen instead, and which windows the app had.
+            try { Capture.Screen().ToFile(Path.Combine(_shots, shotIfMissing + ".png")); } catch { }
+        }
+        string seen = "";
+        if (!ok)
+            try { seen = string.Join(", ", automation.GetDesktop().FindAllChildren(cf => cf.ByControlType(ControlType.Window)).Select(w => $"'{w.Name}'")); } catch (Exception ex) { seen = ex.Message; }
+        Assert.True(ok, $"Window '{title}' didn't appear. Windows on screen: {seen}. Log: {Log()}");
         found!.Focus();
         return found;
     }

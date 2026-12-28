@@ -32,7 +32,6 @@ internal sealed class MainWindow : Window
     private readonly TextBlock _backupMissing = Ui.Hint("");
     private readonly ComboBox _backup = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Button _mainEdit = new() { Content = "Edit…" }, _mainRemove = new() { Content = "Remove" };
-    private readonly Expander _daylight = new() { Header = "Daylight", HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 10, 0, 0) };
     private readonly LabeledSlider _blur = new("Blur", 0, 100, "%");
     private readonly CheckBox _removal = Ui.Check(Texts.CutOut);
     private readonly CheckBox _recovery = Ui.Check("Reconnect a background that drops, by itself");
@@ -65,11 +64,14 @@ internal sealed class MainWindow : Window
     // The colour sliders, folded away until wanted (opened by themselves when one isn't at 0).
     private readonly Expander _bgColour = new() { Header = "Colour", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Expander _fgColour = new() { Header = "Colour", HorizontalAlignment = HorizontalAlignment.Stretch };
-    private readonly Expander _accuracy = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 10, 0, 0) };
     private readonly Button _plateRename = new() { Content = "Rename…", IsEnabled = false };
     private readonly Button _plateRemove = new() { Content = "Remove", IsEnabled = false };
     private readonly Button _undoReset = new() { Content = "Undo reset", IsVisible = false };
-    private TabControl _tabs = null!;
+    private readonly StackPanel _mainRows = new();
+    private readonly Border _sidebar = new(), _inspector = new();
+    private readonly GridSplitter _handle = new();
+    private readonly Avalonia.Controls.Primitives.ToggleButton _inspectorToggle = new() { Padding = new Thickness(8, 0) };
+    private SettingsWindow? _settingsWindow;
     private AppSettings? _beforeReset;
     private readonly Button _awayButton = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
     private readonly TextBlock _statusFg = new(), _statusBg = new(), _statusCam = new(), _statusEngine = new() { HorizontalAlignment = HorizontalAlignment.Right };
@@ -101,79 +103,35 @@ internal sealed class MainWindow : Window
         MinWidth = 900;
         MinHeight = 600;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        MinWidth = 960;
+        // A unified title bar and toolbar, with the sidebar showing the desktop through it, as Mac apps have.
+        ExtendClientAreaToDecorationsHint = true;
+        ExtendClientAreaChromeHints = Avalonia.Platform.ExtendClientAreaChromeHints.SystemChrome | Avalonia.Platform.ExtendClientAreaChromeHints.OSXThickTitleBar;
+        ExtendClientAreaTitleBarHeightHint = 52;
+        TransparencyLevelHint = new[] { WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.None };
         _options = new OptionsView(app, this);
 
-        // ---- Main camera ------------------------------------------------------
-        // The camera pointed at you, and what belongs to it: mirroring, the cut-out and the empty room.
-        var emptyRoom = Ui.Column(
-            Ui.Hint("Photograph the room with nobody in it and LiveBackdrop knows exactly what to remove, like a green screen. Add a picture for each time of day or lighting; the best match is used automatically."),
-            _plateList,
-            Ui.Row(Ui.Button("Add…", () => _ = ShowCleanPlateAsync()), _plateRename, _plateRemove),
-            _coverage, _plateStatus, _suggestPlates,
-            Ui.Caption("Cut-out method"), _cutoutMode,
-            Ui.Hint("Automatic uses the empty room alone when it matches the AI closely (much faster), both together when it doesn't, and the AI alone when the room no longer matches any picture."),
-            Ui.Caption("Empty-room matching"),
-            Ui.Hint("Trust: how much the empty-room picture may overrule the AI. Tolerance: raise it if bits of the room show through, lower it if parts of you disappear."),
-            _plateStrength, _plateTolerance);
-        emptyRoom.Margin = new Thickness(0, 4, 0, 0);
-        _accuracy.Content = emptyRoom;
-        _accuracy.Header = "Empty room";
-
-        var mainTab = Ui.Column(
-            Ui.Caption("Main camera"),
-            Ui.Hint("The camera pointed at you."),
-            _foreground,
-            Ui.Row(Ui.Button("Add main camera…", () => _ = AddAsync(SourceRole.Main)), _mainEdit, _mainRemove),
-            Ui.Caption("You"),
-            _mirror, _hideOthers,
-            Ui.Hint("Someone who sits down next to you on purpose appears after a few seconds."),
-            _accuracy);
-
-        // ---- Background ---------------------------------------------------------
-        // What appears behind you. Choosing one in the list switches to it, as the menu bar does.
-        var daylight = Ui.Column(
-            _alwaysDay,
-            Ui.Hint("When a background camera switches to night vision, show a daytime recording of it instead. LiveBackdrop records one by itself when the light is good."),
-            _dayStatus, _dayForget);
-        daylight.Margin = new Thickness(0, 4, 0, 0);
-        _daylight.Content = daylight;
-
-        var backgroundTab = Ui.Column(
-            Ui.Caption("Background"),
-            Ui.Hint("What appears behind you. Click one to use it; its shortcut does the same during a meeting. The … button edits, moves or removes it."),
-            Framed(_background),
-            _bgProblem,
-            Ui.Row(Ui.Button("Add background…", () => _ = AddAsync(SourceRole.Background))),
-            Ui.Caption("Backup"),
-            Ui.Hint("Shown with ⌃⌥0, and whenever a background drops, until it's back. Any picture or video in your backgrounds can be the backup."),
-            _backup,
-            _backupMissing,
-            _recovery,
-            _daylight);
-
-        // ---- Look ---------------------------------------------------------
+        // ---- Look: the inspector at the right, shown and hidden from the toolbar ----
         _bgColour.Content = new StackPanel { Margin = new Thickness(16, 2, 0, 0), Children = { _bgBrightness, _bgContrast, _bgSaturation, _bgWarmth } };
         _fgColour.Content = new StackPanel { Margin = new Thickness(16, 2, 0, 0), Children = { _fgBrightness, _fgSaturation } };
         Ui.Name(_bgColour, "Background colour");
         Ui.Name(_fgColour, "Your colour");
         _undoReset.Click += (_, _) => UndoReset();
-        var look = Ui.Column(
-            Ui.Caption("Background"), _blur, _bgColour,
-            Ui.Caption("You"), _fgColour, _relight,
-            Ui.Hint("Nudges your brightness and colour towards the scene behind you, so you look like you're really there."),
-            _parallax,
-            Ui.Hint("The scene shifts a little when you move your head, as if seen through a window."),
-            Ui.Caption("Cut-out edges"), _smoothing, _feather,
-            Ui.Caption("Be right back"),
-            Ui.Hint("⌃⌥B (or the button under the tabs) hides you when you step away. Press it again when you're back."),
-            _awayStyle, _awayMessage,
-            Ui.Row(Ui.Button("Reset look", ResetLook), _undoReset));
+        var look = new StackPanel { Margin = new Thickness(14, 14, 14, 10) };
+        look.Children.Add(new TextBlock { Text = "Look", FontSize = 15, FontWeight = FontWeight.SemiBold, Margin = new Thickness(4, 0, 0, 12) });
+        look.Children.Add(Ui.Group("Background", null, _blur, _bgColour));
+        look.Children.Add(Ui.Group("You",
+            "Matching the light nudges your brightness and colour towards the scene behind you. Window depth shifts the scene a little when you move your head, as if seen through a window.",
+            _mirror, _hideOthers, _relight, _parallax, _fgColour));
+        look.Children.Add(Ui.Group("Edges", null, _smoothing, _feather));
+        look.Children.Add(Ui.Group("Be right back", "⌃⌥B, or Be Right Back in the toolbar, hides you when you step away. Press it again when you're back.",
+            Ui.LabeledRow("Show", _awayStyle), _awayMessage));
+        look.Children.Add(Ui.Row(Ui.Button("Reset Look", ResetLook), _undoReset));
+        _awayStyle.HorizontalAlignment = HorizontalAlignment.Right;
+        _awayStyle.MaxWidth = 250;
 
         Ui.Name(_foreground, "Main camera");
         Ui.Name(_background, "Backgrounds");
-        Ui.Name(_backup, "Backup");
-        Ui.Name(_cutoutMode, "Cut-out method");
-        Ui.Name(_plateList, "Empty-room pictures");
         Ui.Name(_awayStyle, "Be right back style");
         Ui.Name(_awayMessage, "Be right back message");
         Ui.Name(_preview, "Preview");
@@ -181,80 +139,167 @@ internal sealed class MainWindow : Window
         _plateRemove.Click += (_, _) => _ = RemovePlateAsync();
         _plateList.SelectionChanged += (_, _) => _plateRename.IsEnabled = _plateRemove.IsEnabled = SelectedPlate is not null;
 
-        var tabs = _tabs = new TabControl
+        // ---- Set once, so in Settings › Camera: the empty room, the cut-out method, the backup, daylight ----
+        _cutoutMode.HorizontalAlignment = _backup.HorizontalAlignment = HorizontalAlignment.Right;
+        _cutoutMode.MinWidth = _backup.MinWidth = 240;
+        _options.Camera.Children.Add(Ui.Group("The empty room",
+            "Photograph the room with nobody in it and LiveBackdrop knows exactly what to remove, like a green screen. Add a picture for each time of day or lighting; the best match is used automatically.",
+            _plateList, Ui.Row(Ui.Button("Add…", () => _ = ShowCleanPlateAsync()), _plateRename, _plateRemove), _coverage, _plateStatus, _suggestPlates));
+        _options.Camera.Children.Add(Ui.Group("Cutting you out",
+            "Automatic uses the empty room alone when it matches the AI closely (much faster), both together when it doesn't, and the AI alone when the room no longer matches any picture. Trust is how much the empty room may overrule the AI; raise the tolerance if bits of the room show through, lower it if parts of you disappear.",
+            Ui.LabeledRow("Method", _cutoutMode), _plateStrength, _plateTolerance));
+        _options.Camera.Children.Add(Ui.Group("Backgrounds",
+            "The backup is shown with ⌃⌥0, and whenever a background drops, until it's back. Any picture or video in your backgrounds can be the backup.",
+            Ui.LabeledRow("Backup", _backup), _backupMissing, _recovery));
+        _options.Camera.Children.Add(Ui.Group("Daylight",
+            "When a background camera switches to night vision, show a daytime recording of it instead. LiveBackdrop records one by itself when the light is good.",
+            _alwaysDay, _dayStatus, _dayForget));
+        Ui.Name(_backup, "Backup");
+        Ui.Name(_cutoutMode, "Cut-out method");
+        Ui.Name(_plateList, "Empty-room pictures");
+
+        // ---- The sidebar: what's in front of the camera, and what's behind you ----
+        _bgProblem.Margin = new Thickness(16, 8, 12, 4);
+        var sideList = new StackPanel
         {
-            ItemsSource = new[]
+            Margin = new Thickness(0, 0, 0, 12),
+            Children =
             {
-                Tab("Main camera", mainTab),
-                Tab("Background", backgroundTab),
-                Tab("Look", look),
-                Tab("Settings", _options),
+                SectionHeader("Main camera", "Add a main camera", () => _ = AddAsync(SourceRole.Main)),
+                _mainRows,
+                SectionHeader("Backgrounds", "Add a background", () => _ = AddAsync(SourceRole.Background)),
+                _background, _bgProblem,
             },
         };
+        var sideTop = new Border { Height = 52, Background = Brushes.Transparent };
+        DockPanel.SetDock(sideTop, Dock.Top);
+        _sidebar.Width = 236;
+        _sidebar.BorderThickness = new Thickness(0, 0, 0.5, 0);
+        _sidebar.Bind(Border.BorderBrushProperty, _sidebar.GetResourceObservable("LbHairline"));
+        _sidebar.Child = new DockPanel { Children = { sideTop, new ScrollViewer { Content = sideList, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled } } };
+        Ui.Name(_sidebar, "Sources");
+        MakeDraggable(sideTop);
 
-        var right = new DockPanel { Margin = new Thickness(0, 8, 8, 8) };
-        // The cut-out is the product's main switch after the camera itself, so it sits with Start.
-        ToolTip.SetTip(_removal, Texts.CutOutHint);
-        var cutOut = new DockPanel { Children = { new TextBlock { Text = "⌃⌥R", Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, [DockPanel.DockProperty] = Dock.Right }, _removal } };
-        // Inside the same edges as the segmented control above the tabs.
-        var bottom = new StackPanel { Spacing = 6, Margin = new Thickness(8, 6, 8, 0), Children = { cutOut, _awayButton, _start } };
-        DockPanel.SetDock(bottom, Dock.Bottom);
-        right.Children.Add(bottom);
-        var segments = MacLook.Segmented(tabs);
-        DockPanel.SetDock(segments, Dock.Top);
-        right.Children.Add(segments);
-        right.Children.Add(tabs);
+        // ---- The toolbar, in the title bar: the title and the camera's state, then the actions ----
+        ToolTip.SetTip(_removal, Texts.CutOutHint + " (⌃⌥R)");
+        _removal.Theme = FindToggleTheme();
+        _removal.Content = Labelled("person.crop.rectangle", "Cut Me Out");
+        _inspectorToggle.Content = new SymbolIcon("sidebar.right", 15);
+        _inspectorToggle.IsChecked = true; // the saved choice is applied once the layout exists
+        Ui.Name(_inspectorToggle, "Hide the Look inspector");
+        ToolTip.SetTip(_inspectorToggle, "Show or hide Look");
+        _inspectorToggle.IsCheckedChanged += (_, _) =>
+        {
+            bool show = _inspectorToggle.IsChecked == true;
+            ShowInspector(show);
+            if (_app.Settings.LookPanelVisible == show) return;
+            _app.Settings.LookPanelVisible = show; // remembered, like the panel's width
+            _app.SaveNow();
+        };
+        foreach (var b in new Control[] { _removal, _awayButton, _start, _inspectorToggle })
+        {
+            b.Height = 28;
+            b.VerticalAlignment = VerticalAlignment.Center;
+        }
+        _awayButton.HorizontalAlignment = _start.HorizontalAlignment = HorizontalAlignment.Left;
+        _start.Height = 28;
+        _start.FontWeight = FontWeight.Normal;
+        _start.ClearValue(ForegroundProperty);
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center,
+            Resources = MacLook.ToolbarToggleColours(),
+            Children = { _removal, _awayButton, _start, new Border { Width = 0.5, Height = 20, Margin = new Thickness(4, 0) }, _inspectorToggle },
+        };
+        ((Border)actions.Children[3]).Bind(Border.BackgroundProperty, actions.GetResourceObservable("LbHairline"));
+        DockPanel.SetDock(actions, Dock.Right);
+        _statusCam.FontSize = 11;
+        _statusCam.Margin = new Thickness(0);
+        _statusCam.Bind(TextBlock.ForegroundProperty, _statusCam.GetResourceObservable("LbSecondaryText"));
+        var title = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 12, 0),
+            Children = { new TextBlock { Text = "LiveBackdrop", FontSize = 13, FontWeight = FontWeight.SemiBold }, _statusCam },
+        };
+        var toolbar = new DockPanel { Height = 52, Background = Brushes.Transparent, Children = { actions, title } };
+        MakeDraggable(toolbar);
 
+        // ---- The stage: the preview, as large as the window allows ----
         var bannerRow = new DockPanel { Children = { _bannerButtons, _bannerText } };
         DockPanel.SetDock(_bannerButtons, Dock.Right);
         _banner.Child = bannerRow;
+        _banner.Margin = new Thickness(16, 4, 16, 0);
+        _banner.CornerRadius = new CornerRadius(8);
 
-        var status = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*"), Margin = new Thickness(10, 4) };
-        var sep = new Thickness(0, 0, 18, 0);
-        _statusFg.Margin = _statusBg.Margin = _statusCam.Margin = sep;
-        foreach (var (t, i) in new[] { (_statusFg, 0), (_statusBg, 1), (_statusCam, 2), (_statusEngine, 3) })
+        var status = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"), Margin = new Thickness(18, 0, 18, 10) };
+        _statusFg.Margin = _statusBg.Margin = new Thickness(0, 0, 18, 0);
+        foreach (var (t, i) in new[] { (_statusFg, 0), (_statusBg, 1), (_statusEngine, 2) })
         {
-            t.FontSize = 11.5;
-            t.Opacity = 0.8;
+            t.FontSize = 11;
+            t.Bind(TextBlock.ForegroundProperty, t.GetResourceObservable("LbSecondaryText"));
+            t.TextTrimming = TextTrimming.CharacterEllipsis;
             Grid.SetColumn(t, i);
             status.Children.Add(t);
         }
+        var previewBox = new Border { Margin = new Thickness(16, 10, 16, 10), CornerRadius = new CornerRadius(10), Child = _preview, ClipToBounds = true };
+        var stage = new DockPanel();
+        DockPanel.SetDock(_banner, Dock.Top);
+        DockPanel.SetDock(status, Dock.Bottom);
+        stage.Children.Add(_banner);
+        stage.Children.Add(status);
+        stage.Children.Add(previewBox);
+        stage.Bind(Panel.BackgroundProperty, stage.GetResourceObservable("LbStage"));
 
-        // The preview and the settings panel share the width; drag the edge between them to make the
-        // panel wider (the preview scales to what's left). The width is remembered.
-        var split = new Grid();
+        // The inspector's width: drag its edge (the preview scales to what's left); double-click resets it. Remembered.
+        _inspector.Child = new ScrollViewer { Content = look, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        _inspector.BorderThickness = new Thickness(0.5, 0, 0, 0);
+        _inspector.Bind(Border.BorderBrushProperty, _inspector.GetResourceObservable("LbHairline"));
+        _inspector.Bind(Border.BackgroundProperty, _inspector.GetResourceObservable("LbInspector"));
+        Ui.Name(_inspector, "Look");
         _panelColumn = new ColumnDefinition(new GridLength(_app.Settings.SettingsPanelWidth))
         {
             MinWidth = AppSettings.MinSettingsPanelWidth, MaxWidth = AppSettings.MaxSettingsPanelWidth,
         };
-        split.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star) { MinWidth = 320 });
-        split.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
-        split.ColumnDefinitions.Add(_panelColumn);
-        var previewBox = new Border { Margin = new Thickness(8), Child = _preview, ClipToBounds = true };
-        var handle = new GridSplitter
-        {
-            Width = 6, Background = Brushes.Transparent, ResizeDirection = GridResizeDirection.Columns,
-            Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.SizeWestEast),
-        };
-        Ui.Name(handle, "Settings panel width");
-        ToolTip.SetTip(handle, "Drag to make the settings wider or narrower");
-        handle.DragCompleted += (_, _) => RememberPanelWidth();
-        handle.DoubleTapped += (_, _) => { _panelColumn.Width = new GridLength(AppSettings.DefaultSettingsPanelWidth); RememberPanelWidth(); };
-        Grid.SetColumn(handle, 1);
-        Grid.SetColumn(right, 2);
-        split.Children.Add(previewBox);
-        split.Children.Add(handle);
-        split.Children.Add(right);
+        _handle.Width = 5;
+        _handle.Background = Brushes.Transparent;
+        _handle.ResizeDirection = GridResizeDirection.Columns;
+        _handle.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.SizeWestEast);
+        Ui.Name(_handle, "Look inspector width");
+        ToolTip.SetTip(_handle, "Drag to make Look wider or narrower");
+        _handle.DragCompleted += (_, _) => RememberPanelWidth();
+        _handle.DoubleTapped += (_, _) => { _panelColumn.Width = new GridLength(AppSettings.DefaultSettingsPanelWidth); RememberPanelWidth(); };
+
+        // Sidebar | stage | edge | inspector; the toolbar spans everything right of the sidebar.
+        var content = new Grid { RowDefinitions = new RowDefinitions("52,*") };
+        content.Bind(Panel.BackgroundProperty, content.GetResourceObservable("LbStage"));
+        content.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star) { MinWidth = 320 });
+        content.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+        content.ColumnDefinitions.Add(_panelColumn);
+        Grid.SetColumnSpan(toolbar, 3);
+        Grid.SetRow(stage, 1);
+        Grid.SetRow(_handle, 1);
+        Grid.SetColumn(_handle, 1);
+        Grid.SetRow(_inspector, 1);
+        Grid.SetColumn(_inspector, 2);
+        content.Children.Add(toolbar);
+        content.Children.Add(stage);
+        content.Children.Add(_handle);
+        content.Children.Add(_inspector);
+        var toolbarRule = new Border { Height = 0.5, VerticalAlignment = VerticalAlignment.Bottom };
+        toolbarRule.Bind(Border.BackgroundProperty, toolbarRule.GetResourceObservable("LbHairline"));
+        Grid.SetColumnSpan(toolbarRule, 3);
+        content.Children.Add(toolbarRule);
+        if (!_app.Settings.LookPanelVisible) _inspectorToggle.IsChecked = false; // as it was left
 
         var body = new DockPanel();
-        DockPanel.SetDock(_banner, Dock.Top);
-        DockPanel.SetDock(status, Dock.Bottom);
-        body.Children.Add(_banner);
-        body.Children.Add(status);
-        body.Children.Add(split);
+        DockPanel.SetDock(_sidebar, Dock.Left);
+        body.Children.Add(_sidebar);
+        body.Children.Add(content);
         Content = body;
-        ActualThemeVariantChanged += (_, _) => StyleBanner();
+        ActualThemeVariantChanged += (_, _) => { StyleBanner(); ApplyMaterial(); };
+        PropertyChanged += (_, e) => { if (e.Property == ActualTransparencyLevelProperty) ApplyMaterial(); };
         StyleBanner();
+        ApplyMaterial();
 
         // ---- Wiring ---------------------------------------------------------
         _foreground.SelectionChanged += (_, _) =>
@@ -470,16 +515,106 @@ internal sealed class MainWindow : Window
         _app.SaveNow();
     }
 
-    /// <summary>A thin theme-coloured frame, like a list's, around rows that aren't a ListBox.</summary>
-    private static Border Framed(Control content)
+    /// <summary>A sidebar section's heading, with its + button at the trailing edge, as in Finder and Music.</summary>
+    private static Control SectionHeader(string text, string addName, Action add)
     {
-        var frame = new Border { Child = content, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 2) };
-        frame.Bind(Border.BorderBrushProperty, frame.GetResourceObservable("SystemControlForegroundBaseLowBrush"));
-        return frame;
+        var plus = new Button
+        {
+            Content = new SymbolIcon("plus", 12, 4), Width = 24, Height = 22, Padding = new Thickness(0),
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+        };
+        Ui.Name(plus, addName);
+        ToolTip.SetTip(plus, addName + "…");
+        plus.Click += (_, _) => add();
+        DockPanel.SetDock(plus, Dock.Right);
+        var label = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("LbSecondaryText"));
+        return new DockPanel { Margin = new Thickness(16, 14, 10, 4), Children = { plus, label } };
     }
 
-    /// <summary>A page of the main window; its header is drawn by the segmented control above the tabs.</summary>
-    private static TabItem Tab(string header, Control content) => new() { Header = header, Content = Ui.Scroll(content) };
+    /// <summary>An SF Symbol and a label, for toolbar buttons.</summary>
+    private static Control Labelled(string symbol, string text) => new StackPanel
+    {
+        Orientation = Orientation.Horizontal, Spacing = 6,
+        Children = { new SymbolIcon(symbol, 14) { VerticalAlignment = VerticalAlignment.Center }, new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center } },
+    };
+
+    /// <summary>The theme's toggle-button look, so the Cut Me Out check box draws as a toolbar toggle.</summary>
+    private static Avalonia.Styling.ControlTheme? FindToggleTheme() =>
+        Application.Current?.TryFindResource(typeof(Avalonia.Controls.Primitives.ToggleButton), out var theme) == true ? theme as Avalonia.Styling.ControlTheme : null;
+
+    /// <summary>Lets an empty part of the title bar move the window, as the real title bar does; a double-click zooms it.</summary>
+    private void MakeDraggable(Control area)
+    {
+        area.PointerPressed += (_, e) =>
+        {
+            if (e.Source != area || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+            if (e.ClickCount == 2) WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            else BeginMoveDrag(e);
+        };
+    }
+
+    /// <summary>The sidebar shows the desktop through it where macOS allows it; otherwise it is solid.</summary>
+    private void ApplyMaterial()
+    {
+        bool glass = ActualTransparencyLevel == WindowTransparencyLevel.AcrylicBlur;
+        Background = glass ? Brushes.Transparent : null;
+        if (glass) _sidebar.Bind(Border.BackgroundProperty, _sidebar.GetResourceObservable("LbSidebar"));
+        else _sidebar.Bind(Border.BackgroundProperty, _sidebar.GetResourceObservable("LbInspector"));
+    }
+
+    private void ShowInspector(bool show)
+    {
+        _inspector.IsVisible = _handle.IsVisible = show;
+        _panelColumn.MinWidth = show ? AppSettings.MinSettingsPanelWidth : 0;
+        _panelColumn.Width = show ? new GridLength(_app.Settings.SettingsPanelWidth) : new GridLength(0);
+        Ui.Name(_inspectorToggle, show ? "Hide the Look inspector" : "Show the Look inspector");
+    }
+
+    /// <summary>The main cameras in the sidebar: saved ones, then this Mac's cameras not saved yet ("New": choosing one saves it).</summary>
+    private void FillMainRows()
+    {
+        _mainRows.Children.Clear();
+        var choices = (_foreground.ItemsSource as IEnumerable<Choice>)?.Where(c => c.Id is not null).ToList() ?? new();
+        foreach (var choice in choices)
+        {
+            var saved = _app.Settings.FindCamera(choice.Id);
+            var found = saved is null ? _detected.FirstOrDefault(d => Detected + d.Id == choice.Id) : null;
+            var name = saved?.Name ?? found?.Name ?? choice.Text;
+            var trailing = new List<Control>();
+            if (saved is null) trailing.Add(SidebarRow.Badge("New"));
+            var row = new SidebarRow("main", SidebarRow.Tile(saved is null ? "web.camera" : SidebarRow.SymbolFor(saved)), name,
+                saved is null ? "Camera on this Mac" : Sources.KindText(saved), trailing.ToArray())
+            {
+                IsChecked = ReferenceEquals(_foreground.SelectedItem, choice),
+            };
+            Ui.Name(row, saved is null ? $"{name}, camera on this Mac, not added yet" : $"{name}, main camera");
+            row.IsCheckedChanged += (_, _) =>
+            {
+                if (_loading || row.IsChecked != true) return;
+                _foreground.SelectedItem = choice;
+            };
+            if (saved is not null)
+            {
+                var menu = new MenuFlyout();
+                var edit = new MenuItem { Header = "Edit…" };
+                edit.Click += (_, _) => _ = EditAsync(saved);
+                var remove = new MenuItem { Header = "Remove…" };
+                remove.Click += (_, _) => _ = RemoveAsync(saved);
+                menu.Items.Add(edit);
+                menu.Items.Add(remove);
+                row.ContextFlyout = menu;
+            }
+            _mainRows.Children.Add(row);
+        }
+        if (choices.Count == 0)
+        {
+            var none = Ui.Hint("No camera yet. Use + to add the camera pointed at you.");
+            none.Margin = new Thickness(16, 2, 12, 6);
+            _mainRows.Children.Add(none);
+        }
+    }
 
     /// <summary>
     /// The backgrounds in shortcut order, the backup (⌃⌥0) last. The radio button shows and sets the one
@@ -495,30 +630,19 @@ internal sealed class MainWindow : Window
         _background.Children.Add(BackgroundRow(s.Backup, "⌃⌥0", s.BackgroundCameraId is null, -1, order.Count));
     }
 
-    /// <summary>One background: "Garden · Stream   ⌃⌥1   …". A null source is the built-in gradient.</summary>
+    /// <summary>
+    /// One background in the sidebar: its picture, its name and kind, and its shortcut (the backup is
+    /// badged). A null source is the built-in gradient. Choosing a row uses it; right-click, or the
+    /// "…" that appears on the row, edits, moves or removes it without switching.
+    /// </summary>
     private Control BackgroundRow(CameraDefinition? source, string shortcut, bool inUse, int index, int count)
     {
         bool backup = source is null || source.IsBackup;
+        var name = source?.Name ?? Texts.Gradient;
         var label = source is null ? $"{Texts.Gradient}  ·  backup"
             : $"{source.Name}  ·  {Sources.KindText(source)}{(backup ? "  ·  backup" : "")}";
-        var use = new RadioButton
-        {
-            GroupName = "background", IsChecked = inUse, VerticalAlignment = VerticalAlignment.Center,
-            Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis },
-        };
-        Ui.Name(use, $"{label}, {shortcut}");
-        use.IsCheckedChanged += (_, _) =>
-        {
-            if (_loading || use.IsChecked != true) return;
-            // The backup row (or the built-in gradient) means "no other background".
-            Own(() => _app.SetBackground(backup ? null : source!.Id));
-            UpdateDaylight();
-        };
-        var keys = new TextBlock { Text = shortcut, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0) };
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), MinHeight = 32 };
-        Grid.SetColumn(keys, 1);
-        row.Children.Add(use);
-        row.Children.Add(keys);
+        var trailing = new List<Control>();
+        Button? more = null;
         if (source is not null)
         {
             var menu = new MenuFlyout();
@@ -531,16 +655,39 @@ internal sealed class MainWindow : Window
             Item("Edit…", true, () => _ = EditAsync(source));
             if (!backup)
             {
-                Item("Move up", index > 0, () => MoveBackground(source, -1));
-                Item("Move down", index < count - 1, () => MoveBackground(source, +1));
+                Item("Move Up", index > 0, () => MoveBackground(source, -1));
+                Item("Move Down", index < count - 1, () => MoveBackground(source, +1));
             }
             Item("Remove…", true, () => _ = RemoveAsync(source));
-            var more = new Button { Content = "…", Flyout = menu, Padding = new Thickness(10, 2), VerticalAlignment = VerticalAlignment.Center };
+            more = new Button
+            {
+                Content = new SymbolIcon("ellipsis.circle", 14), Flyout = menu, Padding = new Thickness(2), Width = 22, Height = 22,
+                Background = Brushes.Transparent, BorderThickness = new Thickness(0), IsVisible = false,
+            };
             Ui.Name(more, $"More for {source.Name}");
             ToolTip.SetTip(more, "Edit, move or remove");
-            Grid.SetColumn(more, 2);
-            row.Children.Add(more);
-            row.ContextFlyout = menu; // right-click (or Control-click) opens the same menu
+            trailing.Add(more);
+        }
+        if (backup) trailing.Add(SidebarRow.Badge("Backup"));
+        trailing.Add(new TextBlock { Text = shortcut, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, MinWidth = 26, TextAlignment = TextAlignment.Right });
+        var kind = source is null ? "Built in" : Sources.KindText(source);
+        var row = new SidebarRow("background", SidebarRow.Tile(SidebarRow.SymbolFor(source), SidebarRow.Thumbnail(source)), name, kind, trailing.ToArray())
+        {
+            IsChecked = inUse,
+        };
+        Ui.Name(row, $"{label}, {shortcut}");
+        row.IsCheckedChanged += (_, _) =>
+        {
+            if (_loading || row.IsChecked != true) return;
+            // The backup row (or the built-in gradient) means "no other background".
+            Own(() => _app.SetBackground(backup ? null : source!.Id));
+            UpdateDaylight();
+        };
+        if (more is not null)
+        {
+            row.PointerEntered += (_, _) => more.IsVisible = true;
+            row.PointerExited += (_, _) => more.IsVisible = more.Flyout?.IsOpen == true;
+            row.ContextFlyout = more.Flyout; // right-click (or Control-click) opens the same menu
         }
         return row;
     }
@@ -573,7 +720,7 @@ internal sealed class MainWindow : Window
         var fresh = _detected.Where(d => !savedAddresses.Contains(d.Id)).Select(d => new Choice(Detected + d.Id, $"{d.Name}  ·  Camera on this Mac  ·  new"));
         bool was = _loading;
         _loading = true;
-        try { Fill(_foreground, saved.Concat(fresh), s.ForegroundCameraId, "No main camera"); }
+        try { Fill(_foreground, saved.Concat(fresh), s.ForegroundCameraId, "No main camera"); FillMainRows(); }
         finally { _loading = was; }
     }
 
@@ -675,38 +822,52 @@ internal sealed class MainWindow : Window
         LoadFromSettings();
     }
 
-    /// <summary>Shows the Background tab (Add background… in the menu bar).</summary>
-    public void ShowBackgrounds() => ShowTab(1);
-
-    /// <summary>Shows the Settings tab (⌘, here or in the menu bar).</summary>
-    public void ShowSettings() => ShowTab(3);
-
-    private void ShowTab(int index)
+    /// <summary>Opens the window and the "Add a background" sheet (Add Background… in the menu bar).</summary>
+    public void AddBackground()
     {
-        _tabs.SelectedIndex = index;
+        Reveal();
+        _ = AddAsync(SourceRole.Background);
+    }
+
+    /// <summary>Opens the window and the "Add a main camera" sheet (Add Main Camera… in the menu bar).</summary>
+    public void AddMainCamera()
+    {
+        Reveal();
+        _ = AddAsync(SourceRole.Main);
+    }
+
+    /// <summary>Opens the Settings window on its last pane (⌘, here or in the menu bar).</summary>
+    public void ShowSettings() => Settings.Open();
+
+    /// <summary>The Settings window, made the first time it's wanted and kept (closing it hides it).</summary>
+    internal SettingsWindow Settings => _settingsWindow ??= new SettingsWindow(_options);
+
+    private void Reveal()
+    {
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
     }
 
-
     // ---- Status ---------------------------------------------------------------
 
     private void UpdateAwayButton()
     {
-        _awayButton.Content = _app.Away ? "I'm back" : "Be right back";
-        // Not away: the theme's own push-button colour (setting null would leave it with no fill at all).
+        _awayButton.Content = Labelled("cup.and.saucer", _app.Away ? "I'm Back" : "Be Right Back");
+        ToolTip.SetTip(_awayButton, _app.Away ? "Show yourself again (⌃⌥B)" : "Hide yourself while you step away (⌃⌥B)");
+        Ui.Name(_awayButton, _app.Away ? "I'm back" : "Be right back");
+        // While away the button stays orange, so it's plain you're hidden. Dark text on it in both themes.
         if (_app.Away) _awayButton.Background = new SolidColorBrush(Color.FromRgb(230, 160, 30)); else _awayButton.ClearValue(BackgroundProperty);
-        // Dark text on the orange in both themes: white on it is hard to read.
         if (_app.Away) _awayButton.Foreground = Brushes.Black; else _awayButton.ClearValue(ForegroundProperty);
     }
 
     private void UpdateStartButton()
     {
         bool on = _app.VirtualCameraOn;
-        _start.Content = on ? "Stop virtual camera" : "Start virtual camera";
-        // Both at least 4.5:1 against the white label.
-        _start.Background = new SolidColorBrush(on ? Color.FromRgb(196, 36, 36) : Color.FromRgb(0, 98, 204));
+        _start.Content = Labelled(on ? "video.slash" : "video", on ? "Turn Camera Off" : "Turn Camera On");
+        Ui.Name(_start, on ? "Turn camera off" : "Turn camera on");
+        // Off, turning it on is the one thing to do, so it's the accent button; on, it's an ordinary one.
+        _start.Classes.Set("accent", !on);
     }
 
     private void UpdateDaylight()
@@ -858,8 +1019,6 @@ internal sealed class MainWindow : Window
         _coverage.Text = plates.Count == 0 ? "" :
             "Times of day: " + string.Join("  ", PlateLibrary.All.Select(t => (covered.Contains(t) ? "✓ " : "· ") + PlateLibrary.Name(t)));
         _plateStatus.Foreground = _plateState == CleanPlateState.LooksOutdated ? Ui.Problem : null;
-        _accuracy.Header = plates.Count == 0 ? "Empty room" : $"Empty room · {plates.Count} picture{(plates.Count == 1 ? "" : "s")}";
-        if (_plateState == CleanPlateState.LooksOutdated) _accuracy.IsExpanded = true; // don't hide a problem
         _plateRename.IsEnabled = _plateRemove.IsEnabled = SelectedPlate is not null;
         _plateStatus.Text = plates.Count == 0 ? "No pictures for this main camera yet. Click Add…."
             : _plateState == CleanPlateState.LooksOutdated

@@ -24,7 +24,7 @@ public static class SourceProblems
     }
 
     /// <param name="raw">The source's own message, or null.</param>
-    /// <param name="logPlace">Where the log is opened ("Settings › Help › Show log folder" on the Mac, "Options › Open log folder" on Windows).</param>
+    /// <param name="logPlace">Where the log is opened ("Settings › Help › Show log folder" on the Mac, "Settings › General › Open log folder" on Windows).</param>
     public static string? Explain(string? raw, string logPlace = "Settings › Help › Show log folder")
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;

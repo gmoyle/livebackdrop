@@ -17,7 +17,8 @@ public sealed class TrayAppContext : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly ToolStripMenuItem _backgroundMenu = new("&Background");
     private readonly ToolStripMenuItem _removalItem = new("Cut me &out");
-    private readonly ToolStripMenuItem _mainItem = new("Main camera: none") { Enabled = false };
+    private readonly ToolStripMenuItem _mainItem = new("&Main camera");
+    private readonly ToolStripMenuItem _statusItem = new() { Enabled = false };
     private readonly ToolStripMenuItem _cameraItem = new();
     private readonly ToolStripMenuItem _awayItem = new("Be right &back");
     private readonly ToolStripMenuItem _updateItem = new() { Visible = false };
@@ -33,14 +34,17 @@ public sealed class TrayAppContext : ApplicationContext
         if (justUpdated) startMinimized = true;
 
         var menu = new ContextMenuStrip();
+        // Windows order: the default action (bold) first, then what you do in a meeting, then the app itself.
         menu.Items.Add(new ToolStripMenuItem("&Open LiveBackdrop", null, (_, _) => ShowWindow()) { Font = new Font(menu.Font, FontStyle.Bold) });
-        menu.Items.Add(_cameraItem);
+        menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_backgroundMenu);
         menu.Items.Add(_mainItem);
         menu.Items.Add(_removalItem);
         menu.Items.Add(_awayItem);
+        menu.Items.Add(_cameraItem);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("&Settings…", null, (_, _) => ShowSettings()));
         menu.Items.Add(_updateItem);
         menu.Items.Add(new ToolStripMenuItem("E&xit", null, (_, _) => Exit()));
         menu.Opening += (_, _) => RefreshMenu();
@@ -88,14 +92,25 @@ public sealed class TrayAppContext : ApplicationContext
 
     private void RefreshMenu()
     {
-        _cameraItem.Text = _app.VirtualCameraOn ? "&Stop virtual camera" : "&Start virtual camera";
+        _cameraItem.Text = _app.VirtualCameraOn ? "&Turn camera off" : "&Turn camera on";
+        _statusItem.Text = _app.Away ? "Be right back is showing"
+            : !_app.VirtualCameraOn ? "Camera off"
+            : _app.VirtualCameraInUse == true ? "In use by " + (_app.VirtualCameraUser ?? "an app")
+            : _app.VirtualCameraOnStandby ? "Camera ready, starts when an app uses it"
+            : "Camera on, not in use";
         _removalItem.Checked = _app.Settings.BackgroundRemoval;
         _awayItem.Checked = _app.Away;
         _awayItem.ShortcutKeyDisplayString = _app.Settings.EnableHotkeys ? "Ctrl+Alt+B" : null;
 
         _removalItem.ShortcutKeyDisplayString = _app.Settings.EnableHotkeys ? "Ctrl+Alt+R" : null;
-        // Shown, not a menu: switching the main camera mid-meeting is rare, and it's one click in the window.
-        _mainItem.Text = "Main camera: " + (_app.Settings.FindCamera(_app.Settings.ForegroundCameraId)?.Name ?? "none");
+        _mainItem.DropDownItems.Clear();
+        foreach (var cam in _app.Settings.MainCameras)
+        {
+            var id = cam.Id;
+            _mainItem.DropDownItems.Add(new ToolStripMenuItem(cam.Name, null, (_, _) => _app.SetForeground(id)) { Checked = id == _app.Settings.ForegroundCameraId });
+        }
+        if (_mainItem.DropDownItems.Count > 0) _mainItem.DropDownItems.Add(new ToolStripSeparator());
+        _mainItem.DropDownItems.Add(new ToolStripMenuItem("&Add main camera…", null, (_, _) => { ShowWindow(); _form!.AddMainCamera(); }));
 
         _backgroundMenu.DropDownItems.Clear();
         int n = 1;
@@ -116,7 +131,7 @@ public sealed class TrayAppContext : ApplicationContext
             ShortcutKeyDisplayString = _app.Settings.EnableHotkeys ? "Ctrl+Alt+0" : null,
         });
         _backgroundMenu.DropDownItems.Add(new ToolStripSeparator());
-        _backgroundMenu.DropDownItems.Add(new ToolStripMenuItem("&Add background…", null, (_, _) => { ShowWindow(); _form!.ShowBackgrounds(); }));
+        _backgroundMenu.DropDownItems.Add(new ToolStripMenuItem("&Add background…", null, (_, _) => { ShowWindow(); _form!.AddBackground(); }));
     }
 
     /// <summary>The backup's name, or the built-in gradient when there's no backup.</summary>
@@ -250,6 +265,13 @@ public sealed class TrayAppContext : ApplicationContext
     {
         using (var wizard = new SetupWizardForm(_app)) wizard.ShowDialog();
         ShowWindow();
+    }
+
+    /// <summary>Opens Settings by itself, without the main window.</summary>
+    private void ShowSettings()
+    {
+        if (_form is null || _form.IsDisposed) _form = new MainForm(_app);
+        _form.ShowSettings();
     }
 
     private void ShowWindow()

@@ -220,9 +220,9 @@ public sealed class SetupWizardForm : Form
             if (sel >= 0) list.SelectedIndex = sel;
         }
         Refill();
-        other.Click += (_, _) =>
+        other.Click += async (_, _) =>
         {
-            var added = Sources.Add(this, _app, SourceRole.Main);
+            var added = await Sources.AddAsync(this, _app, SourceRole.Main);
             if (added is null) return;
             _app.SetForeground(added.Id);
             entries.Add((added.Name, () => added));
@@ -318,10 +318,10 @@ public sealed class SetupWizardForm : Form
             var c = choices[list.SelectedIndex];
             _app.SetBackground(c.IsBackup ? null : c.Id);
         };
-        add.Click += (_, _) =>
+        add.Click += async (_, _) =>
         {
             // Pick what was just added, which is almost always what you meant.
-            var added = Sources.Add(this, _app, SourceRole.Background);
+            var added = await Sources.AddAsync(this, _app, SourceRole.Background);
             if (added is not null && !added.IsBackup) _app.SetBackground(added.Id);
             Refill();
         };

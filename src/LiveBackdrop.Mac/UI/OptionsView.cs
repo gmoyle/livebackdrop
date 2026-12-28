@@ -45,6 +45,12 @@ internal sealed class OptionsView : UserControl
     private readonly TextBlock _engineNote = Ui.Hint("");
     private Button _wyzeForget = null!;
 
+    /// <summary>The Settings window's panes. The main window adds its camera and reconnect controls to Camera and Advanced.</summary>
+    public StackPanel General { get; } = new() { Margin = new Avalonia.Thickness(20, 16, 20, 6) };
+    public StackPanel Camera { get; } = new() { Margin = new Avalonia.Thickness(20, 16, 20, 6) };
+    public StackPanel Accounts { get; } = new() { Margin = new Avalonia.Thickness(20, 16, 20, 6) };
+    public StackPanel Advanced { get; } = new() { Margin = new Avalonia.Thickness(20, 16, 20, 6) };
+
     /// <summary>Raised when hotkey enablement changes, so the menu bar can re-register.</summary>
     public static event Action? HotkeysToggled;
 
@@ -83,43 +89,38 @@ internal sealed class OptionsView : UserControl
         var browse = Ui.Button("Choose…", () => _ = BrowseFfmpegAsync());
         _wyzeForget = Ui.Button("Forget Wyze account", () => _ = ForgetWyzeAsync());
 
-        var advanced = new Expander
-        {
-            Header = "Advanced",
-            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
-            Content = Ui.Column(
-                Ui.Caption("Reconnecting"),
-                Ui.Row(Ui.Text("Reconnect a background after"), _stall, Ui.Text("seconds without a picture")),
-                Ui.Caption("Video tool (ffmpeg)"),
-                Ui.Hint("Opens network cameras, streams and video files. LiveBackdrop includes it; choose another copy only if you need to."),
-                Ui.Row(_ffmpeg, browse), _ffmpegFound),
-        };
         Ui.Name(_stall, "Seconds without a picture before reconnecting");
         Ui.Name(_ffmpeg, "ffmpeg location");
         Ui.Name(_fps, "Frame rate");
         Ui.Name(_finder, "How LiveBackdrop finds you");
         Ui.Name(_quality, "Quality");
 
-        var col = Ui.Column(
-            Ui.Caption("Virtual camera"), _cameraStatus, Ui.Row(_cameraInstall, _cameraRemove),
-            Ui.Caption("Behaviour"), _login, _minimized, _autoCam, _onDemand, _hotkeys,
-            Ui.Caption("Picture"),
-            Ui.Row(_fps, Ui.Hint("1280 × 720, the size LiveBackdrop Camera offers.")),
-            Ui.Caption("Finding you in the picture"), _finder,
-            Ui.Hint("The macOS option runs on this Mac's Neural Engine and needs no download. The model is the one the Windows version uses; try it if the edges look better to you."),
-            Ui.Caption("Quality"), _quality, _modelStatus, _modelDownload,
-            _focus, _still,
-            _engineNote,
-            Ui.Caption("Source accounts"), _wyzeStatus, _wyzeForget,
-            Ui.Caption("Updates"), _checkUpdates, _updateStatus, _updateButton,
-            Ui.Hint("Asks GitHub for the latest release; nothing about you or your cameras is sent."),
-            advanced,
-            Ui.Caption("Help"),
-            Ui.Row(Ui.Button("Run setup again", () => _ = RunSetupAsync()),
-                Ui.Button("Show log folder", () => Reveal(_app.Log.CurrentFile)),
-                Ui.Button("Copy diagnostics", () => _ = CopyDiagnosticsAsync())),
-            Ui.Hint($"LiveBackdrop {MacUpdater.Current.ToString(3)}. All video processing happens on this Mac; nothing is sent to the cloud."));
-        Content = Ui.Scroll(col);
+        // The Settings window's panes (General, Camera, Accounts, Advanced), each a column of grouped boxes.
+        General.Children.Add(Ui.Group(null, null, _login, _minimized, _autoCam, _hotkeys));
+        General.Children.Add(Ui.Group("LiveBackdrop Camera", "Running only while an app watches saves power: LiveBackdrop rests between meetings.",
+            new StackPanel { Spacing = 6, Children = { _cameraStatus, Ui.Row(_cameraInstall, _cameraRemove) } },
+            _onDemand,
+            Ui.LabeledRow("Frame rate (1280 × 720)", _fps)));
+        General.Children.Add(Ui.Group("Updates", "Asks GitHub for the latest release; nothing about you or your cameras is sent.",
+            _checkUpdates, new StackPanel { Spacing = 6, Children = { _updateStatus, _updateButton } }));
+        General.Children.Add(Ui.Group("Help", $"LiveBackdrop {MacUpdater.Current.ToString(3)}. All video processing happens on this Mac; nothing is sent to the cloud.",
+            Ui.Row(Ui.Button("Run Setup Again", () => _ = RunSetupAsync()),
+                Ui.Button("Show Log Folder", () => Reveal(_app.Log.CurrentFile)),
+                Ui.Button("Copy Diagnostics", () => _ = CopyDiagnosticsAsync()))));
+
+        Camera.Children.Add(Ui.Group("Finding you in the picture",
+            "Built into macOS runs on this Mac's Neural Engine and needs no download. The model is the one the Windows version uses; try it if the edges look better to you.",
+            Ui.LabeledRow("Method", _finder), Ui.LabeledRow("Quality", _quality),
+            new StackPanel { Spacing = 6, Children = { _modelStatus, _modelDownload } },
+            _focus, _still, _engineNote));
+
+        Accounts.Children.Add(Ui.Group("Wyze", "LiveBackdrop signs in only to find your cameras and refresh their addresses. Video stays on your network.",
+            _wyzeStatus, _wyzeForget));
+
+        Advanced.Children.Add(Ui.Group("Reconnecting", null,
+            Ui.Row(Ui.Text("Reconnect a background after"), _stall, Ui.Text("seconds without a picture"))));
+        Advanced.Children.Add(Ui.Group("Video tool (ffmpeg)", "Opens network cameras, streams and video files. LiveBackdrop includes it; choose another copy only if you need to.",
+            Ui.Row(_ffmpeg, browse), _ffmpegFound));
 
         _minimized.OnChecked(v => Save(s => s.StartMinimized = v));
         _autoCam.OnChecked(v => Save(s => s.StartVirtualCameraOnLaunch = v));

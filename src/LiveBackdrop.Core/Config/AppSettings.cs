@@ -113,6 +113,8 @@ public sealed class AppSettings
     /// </summary>
     public int SettingsPanelWidth { get; set; } = DefaultSettingsPanelWidth;
     public const int DefaultSettingsPanelWidth = 420, MinSettingsPanelWidth = 380, MaxSettingsPanelWidth = 1200;
+    /// <summary>The main window's Look panel is showing (hidden from the toolbar to give the preview the room).</summary>
+    public bool LookPanelVisible { get; set; } = true;
 
     /// <summary>The first-run setup has been shown (finished, skipped or closed).</summary>
     public bool SetupCompleted { get; set; }

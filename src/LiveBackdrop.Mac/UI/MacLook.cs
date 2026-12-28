@@ -67,6 +67,16 @@ internal static class MacLook
         uint field = dark ? 0xFF2A2A2Cu : 0xFFFFFFFFu;
         var d = new ResourceDictionary
         {
+            // Grouped settings boxes and their dividers (System Settings style), the sidebar and the inspector.
+            ["LbGroupFill"] = B(dark ? 0xFF2C2C2Eu : 0xFFFFFFFFu),
+            ["LbHairline"] = B(dark ? 0x1FFFFFFFu : 0x1A000000u),
+            ["LbSidebar"] = B(dark ? 0xC82C2C30u : 0xC8E8E8EBu),
+            ["LbInspector"] = B(dark ? 0xFF232325u : 0xFFF2F2F4u),
+            ["LbStage"] = B(dark ? 0xFF1E1E20u : 0xFFFAFAFAu),
+            ["LbSelection"] = B(dark ? 0xFF0A5AD6u : 0xFF0A64DCu),
+            ["LbRowHover"] = B(dark ? 0x14FFFFFFu : 0x0F000000u),
+            ["LbSecondaryText"] = B(dark ? 0xFF98989Du : 0xFF6E6E73u),
+            ["LbAccent"] = B(dark ? 0xFF0A84FFu : 0xFF007AFFu),
             ["SystemRegionBrush"] = B(window),
             ["SystemRegionColor"] = Color.FromUInt32(window),
         };
@@ -121,6 +131,15 @@ internal static class MacLook
         new Style(x => x.OfType<Slider>().Template().OfType<Thumb>())
         {
             Setters = { new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(1)), new Setter(TemplatedControl.BorderBrushProperty, B(0x33000000)) },
+        },
+        // Fluent's knob template ignores the Thumb's border, so the edge and a soft shadow go on the knob itself.
+        new Style(x => x.OfType<Slider>().Template().OfType<Thumb>().Template().OfType<Border>())
+        {
+            Setters =
+            {
+                new Setter(Border.BorderThicknessProperty, new Thickness(0.5)), new Setter(Border.BorderBrushProperty, B(0x40000000)),
+                new Setter(Border.BoxShadowProperty, BoxShadows.Parse("0 1 2 0 #40000000")),
+            },
         },
         // Sections open like a Mac disclosure: a small triangle before the title, no box, no chevron on the right.
         new Style(x => x.OfType<Expander>().Template().OfType<ToggleButton>().Template().Name("ExpandCollapseChevronBorder"))
@@ -212,6 +231,32 @@ internal static class MacLook
         Ui.Name(track, "Pages");
         Avalonia.Automation.AutomationProperties.SetControlTypeOverride(track, Avalonia.Automation.Peers.AutomationControlType.Tab);
         return track;
+    }
+
+    /// <summary>
+    /// Toggle buttons in a toolbar (Settings panes, Cut me out, Look): no fill when off; a subtle
+    /// fill and the accent colour when on, as in Mac toolbars, instead of Fluent's solid accent.
+    /// </summary>
+    public static ResourceDictionary ToolbarToggleColours()
+    {
+        var r = new ResourceDictionary();
+        foreach (var (variant, dark) in new[] { (ThemeVariant.Light, false), (ThemeVariant.Dark, true) })
+        {
+            uint on = dark ? 0x26FFFFFFu : 0x14000000u, hover = dark ? 0x14FFFFFFu : 0x0C000000u;
+            uint text = dark ? 0xFFE5E5EAu : 0xFF3A3A3Cu, accent = dark ? 0xFF4DA3FFu : 0xFF0A64DCu;
+            var d = new ResourceDictionary();
+            foreach (var state in new[] { "", "PointerOver", "Pressed" })
+            {
+                d["ToggleButtonBackground" + state] = state == "" ? Brushes.Transparent : B(hover);
+                d["ToggleButtonBackgroundChecked" + state] = B(on);
+                d["ToggleButtonForeground" + state] = B(text);
+                d["ToggleButtonForegroundChecked" + state] = B(accent);
+                d["ToggleButtonBorderBrush" + state] = Brushes.Transparent;
+                d["ToggleButtonBorderBrushChecked" + state] = Brushes.Transparent;
+            }
+            r.ThemeDictionaries[variant] = d;
+        }
+        return r;
     }
 
     private static ResourceDictionary SegmentColours()

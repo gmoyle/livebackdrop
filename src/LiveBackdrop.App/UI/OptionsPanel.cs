@@ -6,8 +6,11 @@ using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 
-/// <summary>Less frequently changed settings. Engine changes apply by themselves, shortly after the last change (they restart the pipeline).</summary>
-public sealed class OptionsPanel : UserControl
+/// <summary>
+/// The Settings window's pages: General, Camera, Accounts and Advanced, each a column of cards as in
+/// Windows Settings. Engine changes apply by themselves, shortly after the last change (they restart the pipeline).
+/// </summary>
+public sealed class OptionsPanel : IDisposable
 {
     private static readonly (string Text, int W, int H)[] Resolutions = { ("640 × 360", 640, 360), ("1280 × 720 (HD)", 1280, 720), ("1920 × 1080 (Full HD)", 1920, 1080) };
     private static readonly int[] FrameRates = { 15, 24, 30 };
@@ -21,19 +24,19 @@ public sealed class OptionsPanel : UserControl
     private readonly CheckBox _focus = new() { Text = "Run the AI only around you (faster)", AutoSize = true };
     private readonly CheckBox _npu = new() { Text = "Use the NPU if this PC has one (saves battery)", AutoSize = true };
     private readonly CheckBox _still = new() { Text = "Skip the AI while nothing moves (faster)", AutoSize = true };
-    private readonly TextBox _ffmpeg = new() { Width = 230, PlaceholderText = "Auto-detect" };
-    private readonly Label _driverStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
+    private readonly TextBox _ffmpeg = new() { Width = 260, PlaceholderText = "Auto-detect" };
+    private readonly Label _driverStatus = new() { AutoSize = true, MaximumSize = new Size(560, 0), Margin = new Padding(0, 2, 0, 4) };
     private readonly Button _driverInstall = new() { AutoSize = true };
     private readonly Button _driverRemove = new() { Text = "Remove", AutoSize = true };
     private Button? _wyzeForget;
-    private readonly Label _wyzeStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
+    private readonly Label _wyzeStatus = new() { AutoSize = true, MaximumSize = new Size(560, 0), Margin = new Padding(0, 2, 0, 4) };
     private readonly CheckBox _startup = new() { Text = "Start with Windows", AutoSize = true };
     private readonly CheckBox _minimized = new() { Text = "Start minimised to the tray", AutoSize = true };
-    private readonly CheckBox _autoCam = new() { Text = "Turn the virtual camera on at launch", AutoSize = true };
+    private readonly CheckBox _autoCam = new() { Text = "Turn the camera on at launch", AutoSize = true };
     private readonly CheckBox _onDemand = new() { Text = "Only work while an app is showing the camera (saves power)", AutoSize = true };
-    private readonly CheckBox _hotkeys = new() { Text = "Global hotkeys (Ctrl+Alt+0…9, R, B)", AutoSize = true };
+    private readonly CheckBox _hotkeys = new() { Text = "Keyboard shortcuts everywhere (Ctrl+Alt+0…9, R, B)", AutoSize = true };
     private readonly CheckBox _checkUpdates = new() { Text = "Check for new versions once a day", AutoSize = true };
-    private readonly Label _updateStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
+    private readonly Label _updateStatus = new() { AutoSize = true, MaximumSize = new Size(560, 0), Margin = new Padding(0, 2, 0, 4) };
     private readonly Button _updateButton = new() { AutoSize = true };
     private readonly NumericUpDown _stall = new() { Minimum = 2, Maximum = 120, Width = 60 };
     private bool _loading;
@@ -44,85 +47,56 @@ public sealed class OptionsPanel : UserControl
     /// <summary>Raised when hotkey enablement changes, so the tray can re-register.</summary>
     public static event Action? HotkeysToggled;
 
+    /// <summary>The pages. The main window adds its own cards to <see cref="Camera"/> (the empty room, backgrounds, daylight).</summary>
+    public FlowLayoutPanel General { get; } = Page();
+    public FlowLayoutPanel Camera { get; } = Page();
+    public FlowLayoutPanel Accounts { get; } = Page();
+    public FlowLayoutPanel Advanced { get; } = Page();
+
+    /// <summary>The window the pages are shown in, for the questions they ask.</summary>
+    public IWin32Window? Owner { get; set; }
+
+    private static FlowLayoutPanel Page() => new()
+    {
+        FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        Margin = new Padding(0), Padding = new Padding(0), BackColor = Fluent.Content,
+    };
+
     public OptionsPanel(AppController app)
     {
         _app = app;
-        var col = Ui.Column();
 
-        col.Controls.Add(Ui.Caption("Virtual camera"));
-        col.Controls.Add(_driverStatus);
-        col.Controls.Add(Ui.Row(_driverInstall, _driverRemove));
         _driverInstall.Click += async (_, _) => await DriverAsync(install: true);
         _driverRemove.Click += async (_, _) =>
         {
-            if (MessageBox.Show(this, "Remove the LiveBackdrop Camera from Windows? Meeting apps will no longer see it.", "LiveBackdrop",
+            if (MessageBox.Show(Owner, "Remove the LiveBackdrop Camera from Windows? Meeting apps will no longer see it.", "LiveBackdrop",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 await DriverAsync(install: false);
         };
-        col.Controls.Add(Ui.Caption("Output size"));
-        col.Controls.Add(Ui.Row(_resolution, _fps));
-        col.Controls.Add(Ui.Caption("Cut-out quality"));
-        col.Controls.Add(_quality);
-        col.Controls.Add(_gpu);
-        col.Controls.Add(_npu);
-        col.Controls.Add(_focus);
-        col.Controls.Add(_still);
-        col.Controls.Add(_engineNote);
 
-        // Rarely needed: behind "Advanced".
-        var advanced = Ui.Column();
-        advanced.Dock = DockStyle.None;
-        advanced.AutoSize = true;
-        advanced.AutoScroll = false;
-        advanced.Padding = new Padding(12, 0, 0, 0);
-        advanced.Visible = false;
-        advanced.Controls.Add(Ui.Caption("Reconnecting"));
-        advanced.Controls.Add(Ui.Row(new Label { Text = "Reconnect a background after", AutoSize = true, Margin = new Padding(0, 6, 4, 0) }, _stall,
-            new Label { Text = "seconds without a picture", AutoSize = true, Margin = new Padding(4, 6, 0, 0) }));
-        advanced.Controls.Add(Ui.Caption("Video tool (ffmpeg)"));
-        advanced.Controls.Add(Ui.Hint("Opens network cameras, streams and video files. Choose another copy only if you need to."));
-        var browse = new Button { Text = "…", Width = 30, AccessibleName = "Choose ffmpeg" };
+        var browse = new Button { Text = "Browse…", AutoSize = true, AccessibleName = "Choose ffmpeg" };
         browse.Click += (_, _) =>
         {
             using var dlg = new OpenFileDialog { Filter = "ffmpeg.exe|ffmpeg.exe|Programs|*.exe" };
-            if (dlg.ShowDialog(this) == DialogResult.OK) { _ffmpeg.Text = dlg.FileName; EngineChanged(); }
-        };
-        advanced.Controls.Add(Ui.Row(_ffmpeg, browse));
-        advanced.Controls.Add(_ffmpegFound);
-        var showAdvanced = new LinkLabel { Text = "Show advanced settings", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
-        showAdvanced.LinkClicked += (_, _) =>
-        {
-            advanced.Visible = !advanced.Visible;
-            showAdvanced.Text = advanced.Visible ? "Hide advanced settings" : "Show advanced settings";
+            if (dlg.ShowDialog(Owner) == DialogResult.OK) { _ffmpeg.Text = dlg.FileName; EngineChanged(); }
         };
 
-        col.Controls.Add(Ui.Caption("Source accounts"));
-        col.Controls.Add(_wyzeStatus);
         var forget = _wyzeForget = new Button { Text = "Forget Wyze account", AutoSize = true };
         forget.Click += (_, _) =>
         {
             if (_app.Settings.Wyze is null) return;
-            if (MessageBox.Show(this, "Sign out of Wyze on this PC? Your Wyze cameras stay in the list, but their addresses won't be refreshed until you sign in again.",
+            if (MessageBox.Show(Owner, "Sign out of Wyze on this PC? Your Wyze cameras stay in the list, but their addresses won't be refreshed until you sign in again.",
                     "Forget Wyze account", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             _app.Settings.Wyze = null;
             _app.WyzeAccountChanged();
             _app.SaveNow();
             UpdateStatusLabels();
         };
-        col.Controls.Add(Ui.Row(forget));
 
-        col.Controls.Add(Ui.Caption("Behaviour"));
-        col.Controls.AddRange(new Control[] { _startup, _minimized, _autoCam, _onDemand, _hotkeys });
-
-        col.Controls.Add(Ui.Caption("Updates"));
-        col.Controls.Add(_checkUpdates);
-        col.Controls.Add(_updateStatus);
-        col.Controls.Add(_updateButton);
-        col.Controls.Add(Ui.Hint("Asks GitHub for the latest release; nothing about you or your cameras is sent."));
         _checkUpdates.CheckedChanged += (_, _) => Save(s => s.CheckForUpdates = _checkUpdates.Checked);
         _updateButton.Click += async (_, _) =>
         {
-            if (Updater.Shared.Available is not null) { await Updater.Shared.InstallAsync(FindForm()); return; }
+            if (Updater.Shared.Available is not null) { await Updater.Shared.InstallAsync((Owner as Control)?.FindForm()); return; }
             _updateButton.Enabled = false;
             _updateStatus.Text = "Checking…";
             await Updater.Shared.CheckAsync(force: true);
@@ -130,34 +104,49 @@ public sealed class OptionsPanel : UserControl
             UpdateUpdateStatus();
         };
         Updater.Shared.Changed += UpdateUpdateStatus;
-        Disposed += (_, _) => Updater.Shared.Changed -= UpdateUpdateStatus;
         UpdateUpdateStatus();
 
-        col.Controls.Add(showAdvanced);
-        col.Controls.Add(advanced);
-
-        var setup = new LinkLabel { Text = "Run the setup again", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
-        setup.LinkClicked += (_, _) => { using var w = new SetupWizardForm(_app); w.ShowDialog(FindForm()); LoadFromSettings(); };
-        col.Controls.Add(setup);
-        var logs = new LinkLabel { Text = "Open log folder", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
+        var setup = new LinkLabel { Text = "Run the setup again", AutoSize = true };
+        setup.LinkClicked += (_, _) => { using var w = new SetupWizardForm(_app); w.ShowDialog(Owner); LoadFromSettings(); };
+        var logs = new LinkLabel { Text = "Open log folder", AutoSize = true };
         logs.LinkClicked += (_, _) => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_app.Log.CurrentFile}\"") { UseShellExecute = true });
-        col.Controls.Add(logs);
-        var diag = new LinkLabel { Text = "Copy diagnostics (for a bug report)", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+        var diag = new LinkLabel { Text = "Copy diagnostics (for a bug report)", AutoSize = true };
         diag.LinkClicked += (_, _) =>
         {
             try
             {
                 var file = DiagnosticsReport.CopyAndSave(_app);
-                if (MessageBox.Show(this, "A report is on the clipboard and saved as\n" + file + "\n\nPaste it into a GitHub issue or an email. Passwords, keys, "
+                if (MessageBox.Show(Owner, "A report is on the clipboard and saved as\n" + file + "\n\nPaste it into a GitHub issue or an email. Passwords, keys, "
                         + "sign-in names and stream credentials are removed, but please look it over first.\n\nShow the file?",
                         "Diagnostics", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
                     Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\"") { UseShellExecute = true });
             }
-            catch (Exception ex) { MessageBox.Show(this, "The report couldn't be made: " + ex.Message, "Diagnostics", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { MessageBox.Show(Owner, "The report couldn't be made: " + ex.Message, "Diagnostics", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         };
-        col.Controls.Add(diag);
-        col.Controls.Add(Ui.Hint($"LiveBackdrop {Application.ProductVersion}. All video processing happens on this PC; nothing is sent to the cloud."));
-        Controls.Add(col);
+
+        // ---- General ----
+        General.Controls.Add(Card.Group(null, null, _startup, _minimized, _autoCam, _hotkeys));
+        General.Controls.Add(Card.Group("LiveBackdrop Camera", "Running only while an app watches saves power: LiveBackdrop rests between meetings.",
+            _driverStatus, Ui.Row(_driverInstall, _driverRemove), _onDemand, Ui.Labeled("Output", _resolution, _fps)));
+        General.Controls.Add(Card.Group("Updates", "Asks GitHub for the latest release; nothing about you or your cameras is sent.",
+            _checkUpdates, _updateStatus, Ui.Row(_updateButton)));
+        General.Controls.Add(Card.Group("Help", $"LiveBackdrop {Application.ProductVersion}. All video processing happens on this PC; nothing is sent to the cloud.",
+            setup, logs, diag));
+
+        // ---- Camera: how you're found in the picture (the main window adds the empty room and backgrounds) ----
+        Camera.Controls.Add(Card.Group("Finding you in the picture", null,
+            Ui.Labeled("Quality", _quality), _gpu, _npu, _focus, _still, _engineNote));
+
+        // ---- Accounts ----
+        Accounts.Controls.Add(Card.Group("Wyze", "LiveBackdrop signs in only to find your cameras and refresh their addresses. Video stays on your network.",
+            _wyzeStatus, Ui.Row(forget)));
+
+        // ---- Advanced ----
+        Advanced.Controls.Add(Card.Group("Reconnecting", null,
+            Ui.Row(new Label { Text = "Reconnect a background after", AutoSize = true, Margin = new Padding(0, 6, 4, 0) }, _stall,
+                new Label { Text = "seconds without a picture", AutoSize = true, Margin = new Padding(4, 6, 0, 0) })));
+        Advanced.Controls.Add(Card.Group("Video tool (ffmpeg)", "Opens network cameras, streams and video files. LiveBackdrop includes it; choose another copy only if you need to.",
+            Ui.Row(_ffmpeg, browse), _ffmpegFound));
 
         foreach (var (t, _, _) in Resolutions) _resolution.Items.Add(t);
         foreach (var f in FrameRates) _fps.Items.Add($"{f} fps");
@@ -172,7 +161,6 @@ public sealed class OptionsPanel : UserControl
         foreach (var check in new[] { _gpu, _focus, _npu, _still }) check.CheckedChanged += (_, _) => EngineChanged();
         _ffmpeg.Leave += (_, _) => { if (NullIfEmpty(_ffmpeg.Text) != _app.Settings.FfmpegPath) EngineChanged(); };
         _engineTimer.Tick += (_, _) => { _engineTimer.Stop(); ApplyEngine(); };
-        Disposed += (_, _) => _engineTimer.Dispose();
         _resolution.AccessibleName = "Output size";
         _fps.AccessibleName = "Frame rate";
         _quality.AccessibleName = "Cut-out quality";
@@ -182,7 +170,7 @@ public sealed class OptionsPanel : UserControl
         {
             if (_loading) return;
             try { StartupManager.SetEnabled(_startup.Checked); Save(s => s.RunAtStartup = _startup.Checked); }
-            catch (Exception ex) { MessageBox.Show(this, "Windows didn't allow it: " + ex.Message, "Start with Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { MessageBox.Show(Owner, "Windows didn't allow it: " + ex.Message, "Start with Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         };
     }
 
@@ -250,7 +238,7 @@ public sealed class OptionsPanel : UserControl
         try
         {
             var err = install ? await _app.InstallCameraDriverAsync() : await _app.UninstallCameraDriverAsync();
-            if (err is not null) MessageBox.Show(this, err, "LiveBackdrop Camera", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (err is not null) MessageBox.Show(Owner, err, "LiveBackdrop Camera", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
@@ -303,4 +291,10 @@ public sealed class OptionsPanel : UserControl
     }
 
     private static string? NullIfEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    public void Dispose()
+    {
+        _engineTimer.Dispose();
+        Updater.Shared.Changed -= UpdateUpdateStatus;
+    }
 }

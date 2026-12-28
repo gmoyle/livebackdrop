@@ -52,18 +52,16 @@ public sealed class WindowTests : IDisposable
     private static void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     [AvaloniaFact]
-    public void Main_window_opens_and_every_tab_shows()
+    public void Main_window_opens_with_sidebar_stage_and_inspector()
     {
         _app.Settings.SetupCompleted = true; // the install banner waits until setup is done
         var w = new MainWindow(_app);
         w.Show();
-        var tabs = w.GetLogicalDescendants().OfType<TabControl>().First();
-        for (int i = 0; i < tabs.ItemCount; i++)
-        {
-            tabs.SelectedIndex = i;
-            Dispatch();
-        }
+        Dispatch();
         Assert.True(w.IsVisible);
+        Assert.Empty(w.GetLogicalDescendants().OfType<TabControl>());   // no tabs: sidebar, preview and Look
+        Assert.Contains(w.GetLogicalDescendants().OfType<Border>(), b => Avalonia.Automation.AutomationProperties.GetName(b) == "Sources");
+        Assert.Contains(w.GetLogicalDescendants().OfType<Border>(), b => Avalonia.Automation.AutomationProperties.GetName(b) == "Look");
         // Off a Mac there's no camera extension, Vision or bundled ffmpeg, so a banner says what's missing.
         Assert.Contains(w.GetLogicalDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible
             && (t.Text?.Contains("ffmpeg is missing") == true || t.Text?.Contains("15 MB download") == true || t.Text?.Contains("isn't installed yet") == true));
@@ -134,12 +132,11 @@ public sealed class WindowTests : IDisposable
         _app.AddSource(new CameraDefinition { Name = "FaceTime HD", Kind = CameraKind.Rtsp, Address = "rtsp://192.0.2.2/me" }, SourceRole.Main);
         var w = new MainWindow(_app);
         w.Show();
-        var tabs = w.GetLogicalDescendants().OfType<TabControl>().First();
-        Assert.Equal(new[] { "Main camera", "Background", "Look", "Settings" }, tabs.Items.OfType<TabItem>().Select(t => t.Header as string));
-        var main = w.GetLogicalDescendants().OfType<ComboBox>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == "Main camera");
-        Assert.DoesNotContain(main.Items.Cast<object>(), i => i.ToString()!.StartsWith("Garden"));
-        tabs.SelectedIndex = 1;
         Dispatch();
+        var mains = w.GetLogicalDescendants().OfType<RadioButton>().Where(r => r.GroupName == "main")
+            .Select(r => Avalonia.Automation.AutomationProperties.GetName(r)!).ToList();
+        Assert.Equal("FaceTime HD, main camera", mains[0]);
+        Assert.DoesNotContain(mains, n => n.StartsWith("Garden"));
         var rows = w.GetLogicalDescendants().OfType<RadioButton>().Where(r => r.GroupName == "background").ToList();
         var names = rows.Select(r => Avalonia.Automation.AutomationProperties.GetName(r)!).ToList();
         Assert.StartsWith("Garden", names[0]);
@@ -165,25 +162,23 @@ public sealed class WindowTests : IDisposable
     [AvaloniaFact]
     public void Main_camera_list_offers_unsaved_cameras_without_saving_them()
     {
-        var w = new MainWindow(_app);
-        w.Show();
-        var main = w.GetLogicalDescendants().OfType<ComboBox>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == "Main camera");
+        _app.AddSource(new CameraDefinition { Name = "Desk", Kind = CameraKind.Rtsp, Address = "rtsp://192.0.2.3/me" }, SourceRole.Main);
         int saved = _app.Settings.MainCameras.Count;
-        main.IsDropDownOpen = true;   // lists this Mac's cameras again (whatever this machine has)
-        Dispatch();
-        main.IsDropDownOpen = false;
+        var w = new MainWindow(_app);
+        w.Show();   // lists this Mac's cameras (whatever this machine has)
         Dispatch();
         Assert.Equal(saved, _app.Settings.MainCameras.Count); // listing saves nothing
-        var items = main.Items.Cast<object>().Select(i => i.ToString()!).ToList();
-        Assert.Equal("No main camera", items[0]);
+        var rows = w.GetLogicalDescendants().OfType<RadioButton>().Where(r => r.GroupName == "main")
+            .Select(r => Avalonia.Automation.AutomationProperties.GetName(r)!).ToList();
+        Assert.Equal("Desk, main camera", rows[0]);
         // Anything not saved yet is marked new and comes after the saved ones.
-        var firstNew = items.FindIndex(t => t.EndsWith("·  new"));
-        if (firstNew >= 0) Assert.All(items.Skip(firstNew), t => Assert.EndsWith("·  new", t));
+        var firstNew = rows.FindIndex(t => t.EndsWith("not added yet"));
+        if (firstNew >= 0) Assert.All(rows.Skip(firstNew), t => Assert.EndsWith("not added yet", t));
         w.Close();
     }
 
     [AvaloniaFact]
-    public void Background_tab_says_why_the_background_dropped()
+    public void Sidebar_says_why_the_background_dropped()
     {
         var garden = _app.Settings.Backgrounds.First(c => c.Name == "Garden");
         _app.SetBackground(garden.Id);
@@ -226,7 +221,7 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void Cut_out_switch_sits_with_start_not_in_a_tab()
+    public void Cut_out_switch_sits_in_the_toolbar()
     {
         var w = new MainWindow(_app);
         w.Show();
@@ -237,32 +232,37 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void Segmented_control_switches_the_page()
+    public void Settings_window_has_a_toolbar_of_panes()
     {
         var w = new MainWindow(_app);
         w.Show();
-        var tabs = w.GetLogicalDescendants().OfType<TabControl>().First();
-        var segments = w.GetLogicalDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
-            .Where(b => b is not CheckBox and not RadioButton).ToList();
-        Assert.Equal(new[] { "Main camera", "Background", "Look", "Settings" }, segments.Select(b => b.Content as string));
-        Assert.True(segments[0].IsChecked);
-        Click(segments[2]);
+        w.ShowSettings();                                   // ⌘, here or in the menu bar
         Dispatch();
-        Assert.Equal(2, tabs.SelectedIndex);
-        Assert.Equal(new bool?[] { false, false, true, false }, segments.Select(b => b.IsChecked));
-        w.ShowSettings();                                   // ⌘, from the menu bar
+        var set = w.Settings;
+        Assert.True(set.IsVisible);
+        Assert.False(set.CanMinimize);                      // Apple: a settings window has no minimise or zoom
+        Assert.False(set.CanMaximize);
+        var panes = set.GetLogicalDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+            .Where(b => b is not CheckBox and not RadioButton && Avalonia.Automation.AutomationProperties.GetControlTypeOverride(b) == Avalonia.Automation.Peers.AutomationControlType.TabItem).ToList();
+        Assert.Equal(new[] { "General", "Camera", "Accounts", "Advanced" }, panes.Select(b => Avalonia.Automation.AutomationProperties.GetName(b)));
+        Assert.Equal("General", set.Title);                 // the title names the pane
+        Click(panes[1]);
         Dispatch();
-        Assert.True(segments[3].IsChecked);
-
-        // VoiceOver reads them as tabs; the keyboard treats them as one tab group.
-        Assert.All(segments, b => Assert.Equal(Avalonia.Automation.Peers.AutomationControlType.TabItem, Avalonia.Automation.AutomationProperties.GetControlTypeOverride(b)));
-        Assert.Equal(new[] { false, false, false, true }, segments.Select(b => b.IsTabStop));
-        segments[3].RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Right });
+        Assert.Equal("Camera", set.Title);
+        Assert.Equal(new bool?[] { false, true, false, false }, panes.Select(b => b.IsChecked));
+        Assert.Equal(new[] { false, true, false, false }, panes.Select(b => b.IsTabStop));
+        // The empty room and the cut-out method are set once, so they're in Settings › Camera, not the main window.
+        Assert.Contains(set.GetLogicalDescendants().OfType<ListBox>(), l => Avalonia.Automation.AutomationProperties.GetName(l) == "Empty-room pictures");
+        panes[1].RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Left });
+        panes[0].RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Left });
         Dispatch();
-        Assert.Equal(0, tabs.SelectedIndex);                // wraps round, as Mac tab groups do
-        segments[0].RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Left });
+        Assert.Equal("Advanced", set.Title);                // wraps round, as Mac tab groups do
+        set.Close();                                        // hides; the last pane comes back next time
+        Assert.False(set.IsVisible);
+        w.ShowSettings();
         Dispatch();
-        Assert.Equal(3, tabs.SelectedIndex);
+        Assert.Equal("Advanced", set.Title);
+        set.Hide();
         w.Close();
     }
 
@@ -306,7 +306,7 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void Settings_panel_opens_at_its_saved_width_with_a_drag_handle()
+    public void Look_inspector_opens_at_its_saved_width_with_a_drag_handle()
     {
         _app.Settings.SettingsPanelWidth = 640;
         var w = new MainWindow(_app);
@@ -314,7 +314,7 @@ public sealed class WindowTests : IDisposable
         w.Show();
         Dispatch();
         var handle = w.GetLogicalDescendants().OfType<GridSplitter>().Single();
-        Assert.Equal("Settings panel width", Avalonia.Automation.AutomationProperties.GetName(handle));
+        Assert.Equal("Look inspector width", Avalonia.Automation.AutomationProperties.GetName(handle));
         var grid = (Grid)handle.Parent!;
         Assert.Equal(640, grid.ColumnDefinitions[2].Width.Value);
         Assert.Equal(380, grid.ColumnDefinitions[2].MinWidth);  // never narrower than the controls need
@@ -323,23 +323,83 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void Nothing_in_settings_is_cut_off_at_the_narrowest_panel()
+    public void Nothing_is_cut_off_in_the_narrowest_inspector_or_any_settings_pane()
     {
         _app.Settings.SettingsPanelWidth = AppSettings.MinSettingsPanelWidth;
         var w = new MainWindow(_app) { Width = 1200, Height = 900 };
         w.Show();
-        var tabs = w.GetLogicalDescendants().OfType<TabControl>().First();
-        for (int t = 0; t < tabs.ItemCount; t++)
+        void Check(Window win, string where)
         {
-            tabs.SelectedIndex = t;
-            Dispatch();
-            foreach (var e in w.GetLogicalDescendants().OfType<Expander>()) e.IsExpanded = true;
+            foreach (var e in win.GetLogicalDescendants().OfType<Expander>()) e.IsExpanded = true;
             Dispatch(); Dispatch();
-            foreach (var row in w.GetLogicalDescendants().OfType<WrapPanel>().Where(r => r.IsEffectivelyVisible && r.Bounds.Width > 0))
+            foreach (var row in win.GetLogicalDescendants().OfType<WrapPanel>().Where(r => r.IsEffectivelyVisible && r.Bounds.Width > 0))
                 foreach (var c in row.Children.Where(c => c.IsVisible))
                     Assert.True(c.Bounds.Right <= row.Bounds.Width + 0.5,
-                        $"Tab {t}: {c.GetType().Name} '{(c as TextBlock)?.Text ?? (c as ContentControl)?.Content}' ends at {c.Bounds.Right:0} in a {row.Bounds.Width:0}-wide row");
+                        $"{where}: {c.GetType().Name} '{(c as TextBlock)?.Text ?? (c as ContentControl)?.Content}' ends at {c.Bounds.Right:0} in a {row.Bounds.Width:0}-wide row");
         }
+        Check(w, "Look");
+        var set = w.Settings;
+        set.Show();
+        for (int p = 0; p < 4; p++)
+        {
+            set.Show(p);
+            Dispatch();
+            Check(set, set.Title!);
+        }
+        set.Hide();
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public void Look_inspector_hides_from_the_toolbar()
+    {
+        var w = new MainWindow(_app);
+        w.Show();
+        var toggle = w.GetLogicalDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+            .First(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Hide the Look inspector");
+        var look = w.GetLogicalDescendants().OfType<Border>().First(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Look");
+        toggle.IsChecked = false;
+        Dispatch();
+        Assert.False(look.IsVisible);
+        Assert.Equal("Show the Look inspector", Avalonia.Automation.AutomationProperties.GetName(toggle));
+        Assert.False(_app.Settings.LookPanelVisible);
+        w.Close();
+
+        // Hidden is remembered: the next window opens without it.
+        var again = new MainWindow(_app);
+        again.Show();
+        Dispatch();
+        var look2 = again.GetLogicalDescendants().OfType<Border>().First(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Look");
+        Assert.False(look2.IsVisible);
+        var toggle2 = again.GetLogicalDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+            .First(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Show the Look inspector");
+        toggle2.IsChecked = true;
+        Dispatch();
+        Assert.True(look2.IsVisible);
+        Assert.True(_app.Settings.LookPanelVisible);
+        again.Close();
+    }
+
+    [AvaloniaFact]
+    public void Add_picker_lists_cameras_found_on_the_network()
+    {
+        var garden = new LiveBackdrop.Core.Discovery.DiscoveredCamera("Garden camera", "192.0.2.41", "ONVIF", OnvifServiceUrl: "http://192.0.2.41/onvif/device_service", Details: "Reolink");
+        var saved = new LiveBackdrop.Core.Discovery.DiscoveredCamera("Driveway", "192.0.2.52", "ONVIF", StreamUrl: "rtsp://192.0.2.52/live");
+        var w = new AddSourceWindow(SourceRole.Background,
+            _ => Task.FromResult<IReadOnlyList<LiveBackdrop.Core.Discovery.DiscoveredCamera>>(new[] { garden, saved }),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "rtsp://192.0.2.52/live" });
+        w.Show();
+        Dispatch();
+        var rows = w.GetLogicalDescendants().OfType<SidebarRow>().ToList();
+        var row = Assert.Single(rows); // the one already saved isn't offered again
+        Assert.Equal("Garden camera, found on your network", Avalonia.Automation.AutomationProperties.GetName(row));
+        row.IsChecked = true;
+        Dispatch();
+        Assert.Contains(w.GetLogicalDescendants().OfType<Button>(), b => b.Content as string == "Add Garden camera");
+        // Choosing a kind again puts the button back.
+        w.GetLogicalDescendants().OfType<KindTile>().First().IsChecked = true;
+        Dispatch();
+        Assert.Contains(w.GetLogicalDescendants().OfType<Button>(), b => b.Content as string == "Continue");
         w.Close();
     }
 

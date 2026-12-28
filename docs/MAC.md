@@ -35,11 +35,11 @@ What's different from Windows
 | | Mac |
 |---|---|
 | Main camera | Any camera macOS sees: built-in, USB, capture cards, and your iPhone as a Continuity Camera. A network or Wyze camera works too. |
-| Finding you | **Built into macOS** (Vision, on the Neural Engine; nothing to download), or the same downloadable model as on Windows, run through Core ML. Choose in Options. |
+| Finding you | **Built into macOS** (Vision, on the Neural Engine; nothing to download), or the same downloadable model as on Windows, run through Core ML. Choose in Settings › Camera. |
 | Output | 1280 × 720 at 15, 24 or 30 fps. |
 | Hotkeys | **⌃⌥1…9** background, **⌃⌥0** the backup, **⌃⌥R** cut-out on or off, **⌃⌥B** be right back. No Accessibility permission is needed. |
 | Passwords | Encrypted with a key kept in your login Keychain. |
-| Start at login | Options › "Open LiveBackdrop when you log in" (System Settings › Login Items shows it). |
+| Start at login | Settings › General › "Open LiveBackdrop when you log in" (System Settings › Login Items shows it). |
 | Which app is watching | macOS doesn't say which app has the camera open, only that one does. On-demand start and stop work the same way. |
 
 How it's built
@@ -157,4 +157,4 @@ The Mac version is new. CI builds it, tests the windows and the Swift layer
 (Vision, cameras, hotkeys) on a real Mac, and checks the app starts. The camera
 extension itself can only be tried on a Mac with a signed build, so the first
 signed release is its first real test. Please report anything odd with
-Options › "Copy diagnostics".
+Settings › General › "Copy Diagnostics".
