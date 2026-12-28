@@ -177,6 +177,18 @@ internal sealed class Card : FlowLayoutPanel
         DoubleBuffered = true;
     }
 
+    /// <summary>A status line in a card shows only while it has something to say, so it leaves no gap.</summary>
+    protected override void OnControlAdded(ControlEventArgs e)
+    {
+        base.OnControlAdded(e);
+        if (e.Control is Label label and not LinkLabel)
+        {
+            void Fit() => label.Visible = !string.IsNullOrWhiteSpace(label.Text);
+            label.TextChanged += (_, _) => Fit();
+            Fit();
+        }
+    }
+
     /// <summary>A titled card: the title sits on the page above the box, as in Windows Settings.</summary>
     public static Control Group(string? title, string? note, params Control[] rows)
     {

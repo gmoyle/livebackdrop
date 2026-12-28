@@ -80,9 +80,10 @@ public sealed class MainForm : Form
     private readonly FluentToggle _lookToggle = new("Look", Fluent.Pane) { IconOnly = true };
     private readonly FluentButton _settingsButton = new("Settings", Fluent.Settings) { IconOnly = true };
     private readonly ToolStripStatusLabel _statusFg = new();
-    private readonly ToolStripStatusLabel _statusBg = new();
+    // Takes what's left of the line and is cut short there, so a narrow window doesn't push it off the edge.
+    private readonly ToolStripStatusLabel _statusBg = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Label _statusCam = new() { AutoSize = true, ForeColor = Fluent.SecondaryText, Location = new Point(16, 30) };
-    private readonly ToolStripStatusLabel _statusEngine = new() { Spring = true, TextAlign = ContentAlignment.MiddleRight };
+    private readonly ToolStripStatusLabel _statusEngine = new() { TextAlign = ContentAlignment.MiddleRight };
     private readonly Panel _modelBanner = new() { Dock = DockStyle.Top, Height = 40, Visible = false, BackColor = Color.FromArgb(255, 244, 206), Padding = new Padding(8) };
     private readonly Label _modelText = new() { AutoSize = true, MaximumSize = new Size(560, 0), Text = "The cut-out needs a one-time 15 MB AI model download (runs locally — no video leaves this PC).", Margin = new Padding(0, 6, 8, 0) };
     private readonly Button _modelButton = new() { Text = "Download", AutoSize = true };
@@ -373,10 +374,10 @@ public sealed class MainForm : Form
     private void UpdateDaylight()
     {
         var at = _app.DaylightRecordedAt;
-        _dayStatus.Visible = _alwaysDay.Checked;
         _dayStatus.Text = _app.Settings.BackgroundCameraId is null ? "Choose a background first: the backup has no daytime recording."
             : at is { } t ? $"Daytime recording from {t:ddd d MMM, HH:mm}. It's refreshed weekly."
             : "No daytime recording yet: one is made automatically the first time the light is good while LiveBackdrop is running.";
+        _dayStatus.Visible = _alwaysDay.Checked; // after the text: a card shows a line when its text changes
         _dayForget.Visible = _alwaysDay.Checked && at is not null;
     }
 
