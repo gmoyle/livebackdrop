@@ -78,34 +78,48 @@ public sealed class DiscoveryForm : Form
         int added = 0, already = 0;
         foreach (var cam in chosen)
         {
-            var def = cam.ToDefinition();
-            if (cam.NeedsStreamResolution)
+            switch (await AddOneAsync(this, _app, cam, _role, text => _status.Text = text))
             {
-                // ONVIF: ask for credentials and resolve the RTSP address.
-                using var login = new CredentialsPrompt(cam.Name);
-                if (login.ShowDialog(this) != DialogResult.OK) continue;
-                _status.Text = $"Asking {cam.Name} for its stream address…";
-                try
-                {
-                    var url = await new OnvifClient(AppController.Http).GetStreamUriAsync(cam.OnvifServiceUrl!, login.User, login.Password);
-                    // Store credentials separately (encrypted), not inside the URL.
-                    def.Address = StripUserInfo(url);
-                    def.Username = login.User;
-                    def.ProtectedPassword = string.IsNullOrEmpty(login.Password) ? null : _app.Secrets.Protect(login.Password);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(this, $"{cam.Name}: {ex.Message}", "Couldn't get the stream address", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    continue;
-                }
+                case AddOutcome.Added: added++; break;
+                case AddOutcome.AlreadyAdded: already++; break;
             }
-            if (_app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) { already++; continue; }
-            _app.AddSource(def, _role);
-            added++;
         }
 
         _status.Text = $"Added {added}." + (already > 0 ? $" {already} {(already == 1 ? "was" : "were")} already added, so left as {(already == 1 ? "it was" : "they were")}." : "");
         if (added > 0 && already == 0) { DialogResult = DialogResult.OK; Close(); } // stay open to say what was skipped
+    }
+
+    internal enum AddOutcome { Added, AlreadyAdded, Skipped }
+
+    /// <summary>
+    /// Saves one camera found on the network in <paramref name="role"/>. An ONVIF camera first asks for its own
+    /// sign-in, then for its stream address. Used here and by the "Found on your network" list in the Add chooser.
+    /// </summary>
+    internal static async Task<AddOutcome> AddOneAsync(IWin32Window owner, AppController app, DiscoveredCamera cam, SourceRole role, Action<string>? say = null)
+    {
+        var def = cam.ToDefinition();
+        if (cam.NeedsStreamResolution)
+        {
+            using var login = new CredentialsPrompt(cam.Name);
+            if (login.ShowDialog(owner) != DialogResult.OK) return AddOutcome.Skipped;
+            say?.Invoke($"Asking {cam.Name} for its stream address…");
+            try
+            {
+                var url = await new OnvifClient(AppController.Http).GetStreamUriAsync(cam.OnvifServiceUrl!, login.User, login.Password);
+                // Store credentials separately (encrypted), not inside the URL.
+                def.Address = StripUserInfo(url);
+                def.Username = login.User;
+                def.ProtectedPassword = string.IsNullOrEmpty(login.Password) ? null : app.Secrets.Protect(login.Password);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(owner, $"{cam.Name}: {ex.Message}", "Couldn't get the stream address", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return AddOutcome.Skipped;
+            }
+        }
+        if (app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) return AddOutcome.AlreadyAdded;
+        app.AddSource(def, role);
+        return AddOutcome.Added;
     }
 
     private static string StripUserInfo(string url) =>

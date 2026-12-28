@@ -40,6 +40,13 @@ internal static class Ui
         return f.ShowDialog(owner) == DialogResult.OK ? box.Text : null;
     }
 
+    /// <summary>A card row: a name, then the controls it names ("Quality  [Balanced ▾]").</summary>
+    public static FlowLayoutPanel Labeled(string label, params Control[] controls)
+    {
+        var name = new Label { Text = label, AutoSize = true, MinimumSize = new Size(90, 0), Margin = new Padding(0, 6, 12, 0) };
+        return Row(new Control[] { name }.Concat(controls).ToArray());
+    }
+
     public static FlowLayoutPanel Row(params Control[] controls)
     {
         // GrowAndShrink: the default (GrowOnly) keeps a flow panel at least its 100 px default height.
@@ -82,6 +89,13 @@ internal sealed class LabeledSlider : UserControl
         int labelHeight = _label.PreferredHeight;
         _bar.Location = new Point(0, 4 + labelHeight);
         Size = new Size(_bar.Width, 4 + labelHeight + _bar.Height);
+    }
+
+    /// <summary>The slider stretches with the row (a card makes its rows as wide as itself).</summary>
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (_bar is not null && _bar.Width != Width) _bar.Width = Width;
     }
 
     public int Value

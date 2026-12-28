@@ -13,13 +13,15 @@ One download, nothing else to install: no OBS, no Docker, no Wyze bridge, and
 no cloud processing. Every frame stays on your computer.
 
 ```
- Main camera   Built-in webcam · Camera on this PC   ▾
-               [ Add main camera… ]
- Background    Front porch · Wyze camera     Ctrl+Alt+1
-               Street · Stream               Ctrl+Alt+2
-               Beach · Picture · backup      Ctrl+Alt+0
-               [ Add background… ]
-               [ Start virtual camera ]
+ LiveBackdrop                       [Cut me out] [Be right back] [Turn camera on]  ▣  ⚙
+ Camera off
+ ───────────────────────────┬──────────────────────────────────────┬───────────────────
+ Main camera             +  │                                      │ Look
+   Built-in webcam          │                                      │  Background
+ Backgrounds             +  │            (live preview)            │  You
+   Front porch   Ctrl+Alt+1 │                                      │  Edges
+   Street        Ctrl+Alt+2 │                                      │  Be right back
+   Beach  BACKUP Ctrl+Alt+0 │                                      │
 ```
 
 * Platforms: Windows 10 (2004+) / Windows 11, x64; **macOS 13+ on Apple Silicon** (see [docs/MAC.md](docs/MAC.md))
@@ -44,16 +46,16 @@ Features
 | **Switch mid-meeting** | Tray menu or global hotkeys: **Ctrl+Alt+1…9** pick a background, **Ctrl+Alt+0** the backup, **Ctrl+Alt+R** turns the cut-out on or off, **Ctrl+Alt+B** is "be right back". |
 | **Automatic recovery** | Dropped or frozen streams are detected (stall watchdog) and reconnected with exponential backoff, independently for your camera and the background. |
 | **Backup** | While a background is down, the backup (a picture or video you choose, or a neutral gradient) is shown instead, and you're notified when it drops and comes back. |
-| **Light on your PC** | The AI looks only at the area around you, at a size that keeps the detail on you, and skips frames where nothing moved. Sitting at a desk, that's typically half the work or less. Blur, colour and blending run on the GPU, and the AI can use the NPU on Copilot+ PCs (Options). |
+| **Light on your PC** | The AI looks only at the area around you, at a size that keeps the detail on you, and skips frames where nothing moved. Sitting at a desk, that's typically half the work or less. Blur, colour and blending run on the GPU, and the AI can use the NPU on Copilot+ PCs (Settings). |
 | **Lit like you're there** | Your brightness and colour follow the scene behind you a little (warmer in front of a sunset, dimmer at dusk), eased in so passing clouds don't flicker. |
 | **Window depth** | The scene shifts a little when you move your head, so it reads as a real view behind you rather than a flat picture. |
 | **Always daylight** | When your background camera switches to night vision, LiveBackdrop plays a daytime recording of it instead, looped seamlessly. It records one the first time the camera shows good daylight, re-records when the light is clearly better, and refreshes weekly. It works from how the picture looks, not the clock, so any camera and time zone works. It switches back to live in the morning. |
 | **Privacy guard** | Someone walking past behind you, or brushing past you, is kept out of the picture. Someone who sits down next to you on purpose appears after a few seconds. |
-| **Be right back** | **Ctrl+Alt+B** (or the tray menu) hides you behind a "Be right back" card over the live background, with your own message if you like, or freezes the picture instead (Look tab). Press it again when you're back. |
+| **Be right back** | **Ctrl+Alt+B** (or the tray menu) hides you behind a "Be right back" card over the live background, with your own message if you like, or freezes the picture instead (Look). Press it again when you're back. |
 | **Camera on demand** | The virtual camera waits on standby and starts working the moment Zoom, Teams or a browser opens it, then idles again a few seconds after they let go. No button to remember, and no CPU, GPU or network used while nobody is watching. |
 | **Tray app** | Runs in the system tray; can start with Windows and start minimised. |
-| **Updates itself** | Once a day it asks GitHub for the latest release. When there's a new one it offers it once (never mid-meeting); it downloads it, checks its SHA-256 and restarts, keeping your settings. Turn it off in Options. |
-| **Diagnostics** | Options → "Copy diagnostics" puts a report on the clipboard (versions, GPU/NPU, driver, status, settings, recent log) with passwords, keys, sign-in names and stream credentials removed. |
+| **Updates itself** | Once a day it asks GitHub for the latest release. When there's a new one it offers it once (never mid-meeting); it downloads it, checks its SHA-256 and restarts, keeping your settings. Turn it off in Settings. |
+| **Diagnostics** | Settings › General → "Copy diagnostics" puts a report on the clipboard (versions, GPU/NPU, driver, status, settings, recent log) with passwords, keys, sign-in names and stream credentials removed. |
 | **Private** | No cloud video processing. Camera passwords are encrypted with Windows DPAPI. The only request LiveBackdrop makes on its own is the daily update check: an anonymous request to GitHub. |
 
 Getting started
@@ -64,23 +66,23 @@ On a Mac, see [docs/MAC.md](docs/MAC.md). On Windows:
 1. Download the latest zip from [Releases](https://github.com/gmoyle/livebackdrop/releases/latest), unzip it, and run `LiveBackdrop.exe`.
    The first time, a short setup walks you through the steps below and ends
    with a preview of how you'll look in a meeting. You can run it again from
-   **Options**. To do it by hand instead:
-2. Click **Start Virtual Camera**. The first time, LiveBackdrop offers to add
+   **Settings › General**. To do it by hand instead:
+2. Click **Turn camera on**. The first time, LiveBackdrop offers to add
    **LiveBackdrop Camera** to Windows; approve the administrator prompt once.
 3. The first time you use the cut-out it offers a one-time 15 MB model
    download (checked against a pinned SHA-256).
-4. Choose the **main camera**, the one pointed at you, on the **Main camera**
-   tab. Then, on the **Background** tab, click **Add background…** and say
+4. Choose the **main camera**, the one pointed at you, under **Main camera**
+   at the left. Then click **+** next to **Backgrounds** and say
    what kind it is: a camera on your network, a Wyze camera, a stream address,
    a video or picture, or another camera on this PC.
 5. Click the background to use. In your meeting
    app, choose **LiveBackdrop Camera**. From then on LiveBackdrop starts by
-   itself whenever an app opens the camera (turn this off under **Options**
+   itself whenever an app opens the camera (turn this off under **Settings**
    to keep it running all the time).
 
 ### Wyze cameras
 
-Click **Add background…** (or **Add main camera…**), choose **A Wyze camera**, sign in with your Wyze email and password plus a free Wyze
+Click **+** next to **Backgrounds** (or **Main camera**), choose **A Wyze camera**, sign in with your Wyze email and password plus a free Wyze
 **API key ID and API key** (from the
 [Wyze developer console](https://developer-api-console.wyze.com/#/apikey/view)
 — Wyze requires these for any third-party sign-in), and tick the cameras you

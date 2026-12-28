@@ -52,18 +52,46 @@ public sealed class ScreenTests : IDisposable
             next.Invoke();
         }
 
-        // Then the main window.
+        // Then the main window: the navigation pane, the command bar, the preview and Look.
         var main = WaitForWindow(automation, "LiveBackdrop", TimeSpan.FromSeconds(30));
         Thread.Sleep(800);
-        Check(main, "main-main-camera");
-        foreach (var tab in new[] { "Background", "Look", "Options" })
+        Check(main, "main-window");
+        foreach (var name in new[] { "Add a main camera", "Add a background", "Cut me out", "Turn camera on", "Look", "Settings" })
+            Assert.True(main.FindFirstDescendant(cf => cf.ByName(name)) is not null, $"No '{name}' in the main window.");
+
+        // Look hides from the command bar, and comes back.
+        var look = main.FindFirstDescendant(cf => cf.ByName("Look").And(cf.ByControlType(ControlType.CheckBox).Or(cf.ByControlType(ControlType.Button))));
+        Assert.True(look is not null, "No 'Look' toggle.");
+        look!.Click();
+        Thread.Sleep(500);
+        Check(main, "main-look-hidden");
+        look.Click();
+        Thread.Sleep(500);
+
+        // The Add chooser: tiles for the kinds, and what it finds on the network.
+        main.FindFirstDescendant(cf => cf.ByName("Add a background").And(cf.ByControlType(ControlType.Button)))!.Click();
+        var add = WaitForWindow(automation, "Add a background", TimeSpan.FromSeconds(10));
+        Assert.True(WaitUntil(() => add.FindFirstDescendant(cf => cf.ByName("A video or picture")) is not null), "The Add chooser has no tiles.");
+        Thread.Sleep(3500); // the network scan takes a few seconds
+        Check(add, "add-background");
+        Button(add, "Cancel").Click();
+        Assert.True(WaitUntil(() => _app!.GetAllTopLevelWindows(automation).All(w => w.Title != "Add a background")), "The Add chooser didn't close.");
+
+        // Settings, in its own window: every page fits.
+        main.Focus();
+        main.FindFirstDescendant(cf => cf.ByName("Settings").And(cf.ByControlType(ControlType.Button)))!.Click();
+        var settings = WaitForWindow(automation, "LiveBackdrop settings", TimeSpan.FromSeconds(10));
+        foreach (var page in new[] { "General", "Camera", "Accounts", "Advanced" })
         {
-            var item = main.FindFirstDescendant(cf => cf.ByControlType(ControlType.TabItem).And(cf.ByName(tab)));
-            Assert.True(item is not null, $"No '{tab}' tab.");
-            item!.AsTabItem().Select();
+            var item = settings.FindFirstDescendant(cf => cf.ByName(page).And(cf.ByControlType(ControlType.RadioButton).Or(cf.ByControlType(ControlType.TabItem))));
+            Assert.True(item is not null, $"No '{page}' page in Settings.");
+            item!.Click();
             Thread.Sleep(500);
-            Check(main, "main-" + tab.ToLowerInvariant());
+            Assert.True(settings.FindFirstDescendant(cf => cf.ByName(page).And(cf.ByControlType(ControlType.Text))) is not null, $"Settings didn't show the {page} page.");
+            Check(settings, "settings-" + page.ToLowerInvariant());
         }
+        settings.Close();
+        main.Focus();
 
         // Be right back toggles.
         Button(main, "Be right back").Invoke();
