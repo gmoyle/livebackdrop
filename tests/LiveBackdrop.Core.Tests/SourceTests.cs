@@ -150,3 +150,33 @@ public class SourceTests
         public void Dispose() { }
     }
 }
+
+public class FfmpegEnvironmentTests
+{
+    [Fact]
+    public void Ffmpeg_gets_the_trusted_certificates_for_https_streams()
+    {
+        var certs = Path.GetTempFileName();
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("ffmpeg");
+            psi.Environment.Remove("SSL_CERT_FILE");
+            LiveBackdrop.Core.Sources.FfmpegLocator.PrepareEnvironment(psi, certs);
+            if (OperatingSystem.IsWindows()) Assert.False(psi.Environment.ContainsKey("SSL_CERT_FILE"));
+            else Assert.Equal(certs, psi.Environment["SSL_CERT_FILE"]);
+
+            // A setting the user already has is kept.
+            var own = new System.Diagnostics.ProcessStartInfo("ffmpeg");
+            own.Environment["SSL_CERT_FILE"] = "/opt/my-certs.pem";
+            LiveBackdrop.Core.Sources.FfmpegLocator.PrepareEnvironment(own, certs);
+            Assert.Equal("/opt/my-certs.pem", own.Environment["SSL_CERT_FILE"]);
+
+            // No file, no change.
+            var none = new System.Diagnostics.ProcessStartInfo("ffmpeg");
+            none.Environment.Remove("SSL_CERT_FILE");
+            LiveBackdrop.Core.Sources.FfmpegLocator.PrepareEnvironment(none, certs + ".missing");
+            Assert.False(none.Environment.ContainsKey("SSL_CERT_FILE"));
+        }
+        finally { File.Delete(certs); }
+    }
+}

@@ -28,4 +28,21 @@ public static class FfmpegLocator
         }
         return null;
     }
+
+    /// <summary>The certificates macOS trusts, as one file OpenSSL can read.</summary>
+    public const string MacCertificates = "/etc/ssl/cert.pem";
+
+    /// <summary>
+    /// Prepares an ffmpeg process's environment. The ffmpeg LiveBackdrop bundles on the Mac uses
+    /// OpenSSL, which doesn't read macOS's trusted certificates, so it turned down every HTTPS
+    /// server ("certificate verify failed"). <c>-ca_file</c> isn't enough: HLS opens each playlist
+    /// and segment on a new connection that doesn't inherit it. <c>SSL_CERT_FILE</c> reaches every
+    /// connection. Nothing is changed when it's already set, on Windows, or when the file is missing.
+    /// </summary>
+    public static void PrepareEnvironment(System.Diagnostics.ProcessStartInfo psi, string certificates = MacCertificates)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        if (psi.Environment.ContainsKey("SSL_CERT_FILE") && !string.IsNullOrEmpty(psi.Environment["SSL_CERT_FILE"])) return;
+        if (File.Exists(certificates)) psi.Environment["SSL_CERT_FILE"] = certificates;
+    }
 }

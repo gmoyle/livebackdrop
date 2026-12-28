@@ -79,6 +79,7 @@ public sealed class DaylightRecorder : IDisposable
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
+            FfmpegLocator.PrepareEnvironment(psi); // the background may be an HTTPS stream
             foreach (var a in new[] { "-hide_banner", "-loglevel", "error", "-y",
                          "-f", "rawvideo", "-pix_fmt", "bgra", "-s", $"{_w}x{_h}", "-r", _fps.ToString(), "-i", "pipe:0",
                          "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
