@@ -341,7 +341,7 @@ public sealed class BackdropPipeline : IDisposable
             ? _policy with { FirstFrameTimeout = GwellFirstFrame }
             : _policy;
 
-    private static readonly TimeSpan GwellFirstFrame = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan GwellFirstFrame = TimeSpan.FromSeconds(120); // long enough for gwell-proxy's second try
 
     private ResilientFrameSource CreateSource(string role, CameraDefinition cam)
     {

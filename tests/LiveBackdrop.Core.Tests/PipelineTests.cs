@@ -320,7 +320,8 @@ public class PipelineTests
         p.Effects = new EffectSettings(BackgroundRemoval: true, BlurPercent: 0, MaskSmoothing: 0, MaskFeather: 0, CutoutMode: CutoutMode.Automatic);
         p.SetForeground(Cam("fg"));
         p.Start();
-        await WaitUntil(() => p.Status.Foreground == SourceState.Live && sink.Count > 5);
+        // Frames reach the sink before the cut-out has run once, so wait for it to report a method.
+        await WaitUntil(() => p.Status.Foreground == SourceState.Live && sink.Count > 5 && p.Status.Method != CutoutMethod.None);
         Assert.Equal(CutoutMethod.AiOnly, p.Status.Method); // no empty-room picture yet
 
         p.SetCleanPlates(new[] { await p.CaptureCleanPlateAsync(TimeSpan.FromMilliseconds(300)) });

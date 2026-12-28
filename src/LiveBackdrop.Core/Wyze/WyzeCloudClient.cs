@@ -77,6 +77,13 @@ public static class WyzeStreamUrl
         return head + "?" + string.Join("&", parts);
     }
 
+    /// <summary>The same URL pointing at another address.</summary>
+    public static string WithIp(string url, string ip)
+    {
+        int qi = url.IndexOf('?');
+        return "wyze://" + ip + (qi < 0 ? "" : url[qi..]);
+    }
+
     public static string? Mac(string url)
     {
         int qi = url.IndexOf('?');

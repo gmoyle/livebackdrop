@@ -120,11 +120,13 @@ public sealed class GwellHost : IStreamRelay, IDisposable
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
-            foreach (var a in new[] { "--shim-url", ShimUrl, "--listen", $"127.0.0.1:{StreamPort}", "--deadman-timeout", "30s" })
+            foreach (var a in new[] { "--shim-url", ShimUrl, "--listen", $"127.0.0.1:{StreamPort}", "--deadman-timeout", "30s",
+                                      // It doubles this after a failed first try; its default (10 s) made that a 20 s wait.
+                                      "--reconnect-delay", "2s" })
                 psi.ArgumentList.Add(a);
             var p = Process.Start(psi) ?? throw new InvalidOperationException("gwell-proxy did not start.");
-            p.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) _log.Debug("[gwell] " + e.Data); };
-            p.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) _log.Debug("[gwell] " + e.Data); };
+            p.OutputDataReceived += (_, e) => LogHelperLine(e.Data);
+            p.ErrorDataReceived += (_, e) => LogHelperLine(e.Data);
             p.BeginOutputReadLine();
             p.BeginErrorReadLine();
             _process = p;
@@ -140,6 +142,19 @@ public sealed class GwellHost : IStreamRelay, IDisposable
             throw new TimeoutException("gwell-proxy didn't start within 10 seconds.");
         }
         finally { _startLock.Release(); }
+    }
+
+    private static readonly string[] Telling =
+        { "Starting stream", "session lasted", "Stream error", "Discovery failed", "Re-discovery", "Token fetch failed", "Token parse failed", "panic" };
+
+    /// <summary>Whether one of gwell-proxy's lines says how a connection went; the rest is packet-level detail.</summary>
+    public static bool IsTelling(string line) => Telling.Any(t => line.Contains(t, StringComparison.OrdinalIgnoreCase));
+
+    private void LogHelperLine(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return;
+        var text = "[gwell] " + Redactor.Text(line.Replace(_secret, Redactor.Removed));
+        if (IsTelling(line)) _log.Info(text); else _log.Debug(text);
     }
 
     // ---- The shim gwell-proxy calls ------------------------------------
