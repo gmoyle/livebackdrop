@@ -29,6 +29,7 @@ internal sealed class MainWindow : Window
     private readonly TextBlock _bgProblemText = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button _bgFix = new();
     private readonly StackPanel _bgProblem = new() { Spacing = 4, Margin = new Thickness(0, 6, 0, 2), IsVisible = false };
+    private readonly TextBlock _backupMissing = Ui.Hint("");
     private readonly ComboBox _backup = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Button _mainEdit = new() { Content = "Edit…" }, _mainRemove = new() { Content = "Remove" };
     private readonly Expander _daylight = new() { Header = "Daylight", HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 10, 0, 0) };
@@ -146,6 +147,7 @@ internal sealed class MainWindow : Window
             Ui.Caption("Backup"),
             Ui.Hint("Shown with ⌃⌥0, and whenever a background drops, until it's back. Any picture or video in your backgrounds can be the backup."),
             _backup,
+            _backupMissing,
             _recovery,
             _daylight);
 
@@ -409,6 +411,11 @@ internal sealed class MainWindow : Window
             FillBackgrounds();
             var pictures = s.Backgrounds.Where(c => c.Kind == CameraKind.File).Select(c => new Choice(c.Id, c.Name));
             Fill(_backup, pictures, s.Backup?.Id, Texts.Gradient);
+            // A backup whose file was moved or deleted shows the gradient instead: say so, and how to fix it.
+            bool missing = s.Backup is { Kind: CameraKind.File } b && !File.Exists(b.Address);
+            _backupMissing.IsVisible = missing;
+            _backupMissing.Text = missing ? $"Its file isn't there any more, so the {Texts.Gradient.ToLowerInvariant()} is shown instead. Choose another, or add a picture with Add background…." : "";
+            _backupMissing.Foreground = missing ? Ui.Problem : null;
             UpdateSourceButtons();
             _removal.IsChecked = s.BackgroundRemoval;
             _mirror.IsChecked = s.MirrorForeground;

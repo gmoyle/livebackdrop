@@ -7,6 +7,22 @@ namespace LiveBackdrop.Core.Sources;
 /// </summary>
 public static class SourceProblems
 {
+    /// <summary>
+    /// The Background tab's line while the background in use is down: what's happening, why (when the
+    /// source has said), and that the backup is shown. "Still connecting" while there's no reason yet:
+    /// a camera that hasn't sent its first picture hasn't failed. Wyze cameras can take a minute or two.
+    /// </summary>
+    public static string Describe(string name, Config.CameraKind kind, bool failed, string? error, bool reconnectsByItself,
+                                  string logPlace = "Settings › Help › Show log folder")
+    {
+        var why = Explain(error, logPlace);
+        string what = failed ? $"{name} is offline."
+            : why is null ? $"{name} is still connecting." + (kind == Config.CameraKind.Wyze ? " Wyze cameras can take a minute or two." : "")
+            : $"{name} isn't connecting.";
+        var then = reconnectsByItself ? " The backup is shown until it's back." : " The backup is shown; reconnecting by itself is off.";
+        return what + (why is null ? "" : " " + why) + then;
+    }
+
     /// <param name="raw">The source's own message, or null.</param>
     /// <param name="logPlace">Where the log is opened ("Settings › Help › Show log folder" on the Mac, "Options › Open log folder" on Windows).</param>
     public static string? Explain(string? raw, string logPlace = "Settings › Help › Show log folder")

@@ -27,4 +27,16 @@ public class SourceProblemsTests
         Assert.Null(SourceProblems.Explain(null));
         Assert.Null(SourceProblems.Explain("  "));
     }
+
+    [Fact]
+    public void A_camera_without_a_reason_yet_is_still_connecting()
+    {
+        Assert.Equal("Fish Cam is still connecting. Wyze cameras can take a minute or two. The backup is shown until it's back.",
+            SourceProblems.Describe("Fish Cam", Config.CameraKind.Wyze, failed: false, error: null, reconnectsByItself: true));
+        Assert.Equal("Garden is still connecting. The backup is shown until it's back.",
+            SourceProblems.Describe("Garden", Config.CameraKind.Rtsp, failed: false, error: null, reconnectsByItself: true));
+        Assert.Equal("Garden isn't connecting. The camera refused the connection. Use Edit… to check the address and port. The backup is shown; reconnecting by itself is off.",
+            SourceProblems.Describe("Garden", Config.CameraKind.Rtsp, failed: false, error: "Connection refused", reconnectsByItself: false));
+        Assert.StartsWith("Garden is offline.", SourceProblems.Describe("Garden", Config.CameraKind.Rtsp, failed: true, error: null, reconnectsByItself: true));
+    }
 }
