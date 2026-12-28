@@ -191,8 +191,9 @@ public sealed class WindowTests : IDisposable
             new(true, SourceState.Live, null, bg, error, mode, 30, 15, "test");
 
         Assert.Null(Texts.BackgroundProblem(Status(BackgroundMode.Live, SourceState.Live, null), _app.Settings));
-        Assert.Equal("Garden isn't connecting: The camera didn't answer. The backup is shown until it's back.",
-            Texts.BackgroundProblem(Status(BackgroundMode.Fallback, SourceState.Reconnecting, "The camera didn't answer."), _app.Settings));
+        // The source's own words are put plainly (the raw text goes to the log).
+        Assert.Equal("Garden isn't connecting. The camera turned down the user name or password. Use Edit… to check them. The backup is shown until it's back.",
+            Texts.BackgroundProblem(Status(BackgroundMode.Fallback, SourceState.Reconnecting, "[rtsp @ 0x1] method DESCRIBE failed: 401 Unauthorized"), _app.Settings));
         Assert.StartsWith("Garden is offline.", Texts.BackgroundProblem(Status(BackgroundMode.Fallback, SourceState.Failed, null), _app.Settings));
 
         // The backup chosen on purpose is not a problem.

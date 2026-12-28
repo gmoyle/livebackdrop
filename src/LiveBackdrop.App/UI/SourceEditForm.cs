@@ -1,5 +1,6 @@
 using LiveBackdrop.App.Platform;
 using LiveBackdrop.Core.Config;
+using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Sources;
 using LiveBackdrop.Host;
 
@@ -203,7 +204,8 @@ public sealed class SourceEditForm : Form
         try
         {
             var r = await CameraProbe.TestAsync(_app.CreateSourceFactory(), c, 640, 360, TimeSpan.FromSeconds(15), _testCts.Token);
-            _testResult.Text = r.Message;
+            _testResult.Text = r.Success ? r.Message : SourceProblems.Explain(r.Message, "Options › Open log folder") ?? r.Message;
+            if (!r.Success) _app.Log.Info($"Test of {c.Name}: {r.Message}"); // the raw reason, for the log
             _testResult.ForeColor = r.Success ? Color.ForestGreen : Color.Firebrick;
             if (r.FirstFrame is { } f) { _snapshot.Image?.Dispose(); _snapshot.Image = FrameBitmap.From(f); }
         }

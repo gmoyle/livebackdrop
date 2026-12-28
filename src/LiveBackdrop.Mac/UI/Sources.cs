@@ -343,7 +343,8 @@ internal sealed class SourceEditWindow : Window
         try
         {
             var r = await CameraProbe.TestAsync(_app.CreateSourceFactory(), c, 640, 360, TimeSpan.FromSeconds(15), _testCts.Token);
-            _testResult.Text = r.Message;
+            _testResult.Text = r.Success ? r.Message : SourceProblems.Explain(r.Message) ?? r.Message;
+            if (!r.Success) _app.Log.Info($"Test of {c.Name}: {r.Message}"); // the raw reason, for the log
             _testResult.Foreground = r.Success ? Ui.Success : Ui.Problem;
             if (r.FirstFrame is { } f) _snapshot.ShowStill(f);
         }
