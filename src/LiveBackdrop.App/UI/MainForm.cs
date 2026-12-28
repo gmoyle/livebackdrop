@@ -25,6 +25,10 @@ public sealed class MainForm : Form
         AccessibleName = "Backgrounds", ColumnCount = 3, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
         BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(4, 2, 4, 2), MinimumSize = new Size(320, 0),
     };
+    // Shown under the rows only while the background in use is down: why, and what to do about it.
+    private readonly Label _bgProblemText = new() { AutoSize = true, MaximumSize = new Size(330, 0), ForeColor = Color.Firebrick, Margin = new Padding(0, 6, 0, 2) };
+    private readonly Button _bgFix = new() { AutoSize = true };
+    private readonly FlowLayoutPanel _bgProblem = new() { FlowDirection = FlowDirection.TopDown, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Visible = false, Margin = new Padding(0) };
     private readonly ComboBox _backup = new() { AccessibleName = "Backup", DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly Button _mainEdit = new() { Text = "Edit…", AutoSize = true }, _mainRemove = new() { Text = "Remove", AutoSize = true };
     private readonly LabeledSlider _blur = new("Blur", 0, 100, "%");
@@ -133,6 +137,12 @@ public sealed class MainForm : Form
         background.Controls.Add(Ui.Caption("Background"));
         background.Controls.Add(Ui.Hint("What appears behind you. Click one to use it; its shortcut does the same during a meeting. The … button (or a right-click) edits, moves or removes it."));
         background.Controls.Add(_background);
+        var reconnect = new Button { Text = "Reconnect now", AutoSize = true };
+        reconnect.Click += (_, _) => _app.ReconnectBackground();
+        _bgFix.Click += async (_, _) => await FixBackgroundAsync();
+        _bgProblem.Controls.Add(_bgProblemText);
+        _bgProblem.Controls.Add(Ui.Row(reconnect, _bgFix));
+        background.Controls.Add(_bgProblem);
         var addBackground = new Button { Text = "Add background…", AutoSize = true };
         addBackground.Click += (_, _) => AddSource(SourceRole.Background);
         background.Controls.Add(Ui.Row(addBackground));
@@ -804,6 +814,45 @@ public sealed class MainForm : Form
         Icon = on ? AppIcons.Live : AppIcons.Idle;
     }
 
+    /// <summary>
+    /// Why the background in use isn't showing, for the Background tab: null while it's fine, or when the
+    /// backup is chosen on purpose. Same words as the Mac app.
+    /// </summary>
+    internal static string? BackgroundProblem(PipelineStatus st, AppSettings s)
+    {
+        if (st.BackgroundMode != BackgroundMode.Fallback || s.FindCamera(s.BackgroundCameraId) is not { } bg) return null;
+        var what = st.Background == SourceState.Failed ? $"{bg.Name} is offline" : $"{bg.Name} isn't connecting";
+        var why = string.IsNullOrWhiteSpace(st.BackgroundError) ? "." : ": " + st.BackgroundError!.TrimEnd('.') + ".";
+        var then = s.AutomaticRecovery ? " The backup is shown until it's back." : " The backup is shown; reconnecting by itself is off.";
+        return what + why + then;
+    }
+
+    /// <summary>Says on the Background tab why the background in use dropped, with Reconnect now and a way to fix it.</summary>
+    private void ShowBackgroundProblem(PipelineStatus st)
+    {
+        var text = BackgroundProblem(st, _app.Settings);
+        _bgProblem.Visible = text is not null;
+        if (text is null) return;
+        if (_bgProblemText.Text != text) _bgProblemText.Text = text;
+        bool wyze = _app.Settings.FindCamera(_app.Settings.BackgroundCameraId)?.Kind == CameraKind.Wyze;
+        // A Wyze camera's address comes from the account: signing in again refreshes it. Others: fix the address or password.
+        _bgFix.Text = wyze ? "Sign in to Wyze again…" : "Edit…";
+        _bgFix.AccessibleName = wyze ? "Sign in to Wyze again" : "Edit the background";
+    }
+
+    private async Task FixBackgroundAsync()
+    {
+        if (_app.Settings.FindCamera(_app.Settings.BackgroundCameraId) is not { } bg) return;
+        if (bg.Kind == CameraKind.Wyze)
+        {
+            using (var dlg = new WyzeAccountForm(_app, SourceRole.Background)) dlg.ShowDialog(this);
+            await _app.RefreshWyzeCamerasAsync(); // picks up a new IP address from the account
+        }
+        else Sources.Edit(this, _app, bg);
+        _app.ReconnectBackground();
+        LoadFromSettings();
+    }
+
     private void ShowStatus(PipelineStatus st)
     {
         var s = _app.Settings;
@@ -819,6 +868,7 @@ public sealed class MainForm : Form
             _ => $"Background: {s.Backup?.Name ?? Gradient} (backup)",
         };
         _statusBg.ToolTipText = st.BackgroundError; // the reason, when there is one
+        ShowBackgroundProblem(st);
         _statusEngine.Text = $"{st.OutputFps:0} fps · " + st.Method switch
         {
             CutoutMethod.EmptyRoomOnly => $"empty room only ({st.ActivePlate})",

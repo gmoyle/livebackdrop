@@ -429,6 +429,14 @@ public sealed class AppController : IDisposable
         Changed();
     }
 
+    /// <summary>Opens the background in use afresh, now, instead of waiting for the next automatic retry.</summary>
+    public void ReconnectBackground()
+    {
+        if (Settings.FindCamera(Settings.BackgroundCameraId) is not { } cam) return;
+        Log.Info($"Reconnecting the background {cam.Name} (asked for)");
+        _pipeline?.SetBackground(cam, force: true);
+    }
+
     /// <summary>Cameras were added, edited or removed.</summary>
     public void CamerasChanged()
     {

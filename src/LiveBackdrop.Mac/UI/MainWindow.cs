@@ -25,6 +25,10 @@ internal sealed class MainWindow : Window
     private readonly ComboBox _foreground = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     // One row per background: a radio button uses it, the "…" menu edits it without switching.
     private readonly StackPanel _background = new() { Spacing = 0 };
+    // Shown under the rows only while the background in use is down: why, and what to do about it.
+    private readonly TextBlock _bgProblemText = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Button _bgFix = new();
+    private readonly StackPanel _bgProblem = new() { Spacing = 4, Margin = new Thickness(0, 6, 0, 2), IsVisible = false };
     private readonly ComboBox _backup = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Button _mainEdit = new() { Content = "Edit…" }, _mainRemove = new() { Content = "Remove" };
     private readonly Expander _daylight = new() { Header = "Daylight", HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 10, 0, 0) };
@@ -135,6 +139,7 @@ internal sealed class MainWindow : Window
             Ui.Caption("Background"),
             Ui.Hint("What appears behind you. Click one to use it; its shortcut does the same during a meeting. The … button edits, moves or removes it."),
             Framed(_background),
+            _bgProblem,
             Ui.Row(Ui.Button("Add background…", () => _ = AddAsync(SourceRole.Background))),
             Ui.Caption("Backup"),
             Ui.Hint("Shown with ⌃⌥0, and whenever a background drops, until it's back. Any picture or video in your backgrounds can be the backup."),
@@ -232,6 +237,10 @@ internal sealed class MainWindow : Window
         // A camera plugged in while LiveBackdrop is open shows up the next time the list opens.
         _foreground.DropDownOpened += (_, _) => { if (DetectCameras()) FillMainCameras(); };
         Activated += (_, _) => { if (DetectCameras()) FillMainCameras(); };
+        var reconnect = Ui.Button("Reconnect now", () => _app.ReconnectBackground());
+        _bgFix.Click += (_, _) => _ = FixBackgroundAsync();
+        _bgProblem.Children.Add(_bgProblemText);
+        _bgProblem.Children.Add(Ui.Row(reconnect, _bgFix));
         _backup.SelectionChanged += (_, _) =>
         {
             if (_loading) return;
@@ -671,6 +680,7 @@ internal sealed class MainWindow : Window
         _statusFg.Text = Texts.MainCamera(st, _app.Settings);
         _statusBg.Text = Texts.Background(st, _app.Settings);
         ToolTip.SetTip(_statusBg, st.BackgroundError); // the reason, when there is one
+        ShowBackgroundProblem(st);
         _statusEngine.Text = Texts.Engine(st);
         if (st.CleanPlate != _plateState || st.ActivePlate != _shownActivePlate)
         {
@@ -682,6 +692,33 @@ internal sealed class MainWindow : Window
         _preview.BigText = _app.Settings.ForegroundCameraId is null ? "Choose a main camera: the Main camera tab, on the right." : null;
         var said = _preview.BigText ?? _preview.Overlay;
         Ui.Name(_preview, said is null ? "Preview" : "Preview: " + said); // VoiceOver can't read drawn text
+    }
+
+    /// <summary>Says on the Background tab why the background in use dropped, with Reconnect now and a way to fix it.</summary>
+    private void ShowBackgroundProblem(PipelineStatus st)
+    {
+        var text = Texts.BackgroundProblem(st, _app.Settings);
+        _bgProblem.IsVisible = text is not null;
+        if (text is null) return;
+        _bgProblemText.Text = text;
+        _bgProblemText.Foreground = Ui.Problem;
+        bool wyze = _app.Settings.FindCamera(_app.Settings.BackgroundCameraId)?.Kind == CameraKind.Wyze;
+        // A Wyze camera's address comes from the account: signing in again refreshes it. Others: fix the address or password.
+        _bgFix.Content = wyze ? "Sign in to Wyze again…" : "Edit…";
+        Ui.Name(_bgFix, wyze ? "Sign in to Wyze again" : "Edit the background");
+    }
+
+    private async Task FixBackgroundAsync()
+    {
+        if (_app.Settings.FindCamera(_app.Settings.BackgroundCameraId) is not { } bg) return;
+        if (bg.Kind == CameraKind.Wyze)
+        {
+            await new WyzeWindow(_app, SourceRole.Background).ShowDialog(this);
+            await _app.RefreshWyzeCamerasAsync(); // picks up a new IP address from the account
+        }
+        else await Sources.EditAsync(this, _app, bg);
+        _app.ReconnectBackground();
+        LoadFromSettings();
     }
 
     // ---- Banners ----------------------------------------------------------------

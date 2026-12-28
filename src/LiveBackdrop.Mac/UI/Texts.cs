@@ -46,6 +46,19 @@ internal static class Texts
         };
     }
 
+    /// <summary>
+    /// Why the background in use isn't showing, for the Background tab: null while it's fine, or when the
+    /// backup is chosen on purpose. The reason is the source's own (already in plain words, details in the log).
+    /// </summary>
+    public static string? BackgroundProblem(PipelineStatus st, AppSettings s)
+    {
+        if (st.BackgroundMode != BackgroundMode.Fallback || s.FindCamera(s.BackgroundCameraId) is not { } bg) return null;
+        var what = st.Background == SourceState.Failed ? $"{bg.Name} is offline" : $"{bg.Name} isn't connecting";
+        var why = string.IsNullOrWhiteSpace(st.BackgroundError) ? "." : ": " + st.BackgroundError!.TrimEnd('.') + ".";
+        var then = s.AutomaticRecovery ? " The backup is shown until it's back." : " The backup is shown; reconnecting by itself is off.";
+        return what + why + then;
+    }
+
     public static string Engine(PipelineStatus st) => $"{st.OutputFps:0} fps · " + st.Method switch
     {
         CutoutMethod.EmptyRoomOnly => $"empty room only ({st.ActivePlate})",

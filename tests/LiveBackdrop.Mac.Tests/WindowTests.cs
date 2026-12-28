@@ -7,6 +7,8 @@ using Avalonia.LogicalTree;
 using Avalonia.Themes.Fluent;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Diagnostics;
+using LiveBackdrop.Core.Pipeline;
+using LiveBackdrop.Core.Sources;
 using LiveBackdrop.Host;
 using LiveBackdrop.Mac.Platform;
 using LiveBackdrop.Mac.UI;
@@ -179,6 +181,24 @@ public sealed class WindowTests : IDisposable
         var firstNew = items.FindIndex(t => t.EndsWith("·  new"));
         if (firstNew >= 0) Assert.All(items.Skip(firstNew), t => Assert.EndsWith("·  new", t));
         w.Close();
+    }
+
+    [AvaloniaFact]
+    public void Background_tab_says_why_the_background_dropped()
+    {
+        var garden = _app.Settings.Backgrounds.First(c => c.Name == "Garden");
+        _app.SetBackground(garden.Id);
+        static PipelineStatus Status(BackgroundMode mode, SourceState? bg, string? error) =>
+            new(true, SourceState.Live, null, bg, error, mode, 30, 15, "test");
+
+        Assert.Null(Texts.BackgroundProblem(Status(BackgroundMode.Live, SourceState.Live, null), _app.Settings));
+        Assert.Equal("Garden isn't connecting: The camera didn't answer. The backup is shown until it's back.",
+            Texts.BackgroundProblem(Status(BackgroundMode.Fallback, SourceState.Reconnecting, "The camera didn't answer."), _app.Settings));
+        Assert.StartsWith("Garden is offline.", Texts.BackgroundProblem(Status(BackgroundMode.Fallback, SourceState.Failed, null), _app.Settings));
+
+        // The backup chosen on purpose is not a problem.
+        _app.SetBackground(null);
+        Assert.Null(Texts.BackgroundProblem(Status(BackgroundMode.Fallback, null, null), _app.Settings));
     }
 
     [AvaloniaFact]
