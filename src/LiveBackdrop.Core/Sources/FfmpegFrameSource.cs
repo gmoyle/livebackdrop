@@ -39,7 +39,13 @@ public sealed class FfmpegFrameSource : IFrameSource
             CreateNoWindow = true,
         };
         FfmpegLocator.PrepareEnvironment(psi); // HTTPS streams on the Mac
-        foreach (var a in _args) psi.ArgumentList.Add(a);
+        // An HLS stream with several quality levels: give ffmpeg one, or the first picture can take
+        // longer than a stream is allowed (ffmpeg would open and sample every level first).
+        var args = _args.ToList();
+        int input = args.IndexOf("-i") + 1;
+        if (input > 0 && input < args.Count && HlsVariants.LooksLikeHls(args[input], out _))
+            args[input] = await HlsVariants.ChooseAsync(args[input], _height, cancellationToken).ConfigureAwait(false);
+        foreach (var a in args) psi.ArgumentList.Add(a);
 
         Process p;
         try
