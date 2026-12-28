@@ -8,10 +8,11 @@ using LiveBackdrop.Host;
 
 namespace LiveBackdrop.Mac.UI;
 
-/// <summary>Sign in to Wyze and pick which cameras to add.</summary>
+/// <summary>"A Wyze camera": sign in to Wyze and tick the cameras to add as main cameras or backgrounds.</summary>
 internal sealed class WyzeWindow : Window
 {
     private readonly AppController _app;
+    private readonly SourceRole _role;
     private readonly TextBox _email = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Wyze email", Width = 320 };
     private readonly TextBox _password = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Wyze password", Width = 320, PasswordChar = '•' };
     private readonly TextBox _apiId = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "API key ID", Width = 320, Watermark = "API key ID" };
@@ -19,19 +20,23 @@ internal sealed class WyzeWindow : Window
     private readonly Button _signIn = new() { Content = "Sign in and list cameras", IsDefault = true };
     private readonly StackPanel _list = new() { Spacing = 2 };
     private readonly TextBlock _status = Ui.Text();
-    private readonly Button _add = new() { Content = "Add selected cameras", IsEnabled = false };
+    private readonly Button _add = new() { IsEnabled = false };
     private readonly List<(CheckBox Box, TextBlock State, WyzeCamera Camera)> _rows = new();
 
     public int Added { get; private set; }
 
-    public WyzeWindow(AppController app)
+    public WyzeWindow(AppController app, SourceRole role = SourceRole.Background)
     {
         _app = app;
-        Title = "Wyze cameras";
+        _role = role;
+        Title = role == SourceRole.Main ? "Add a Wyze main camera" : "Add Wyze backgrounds";
+        _add.Content = role == SourceRole.Main ? "Add as main camera" : "Add as backgrounds";
         SizeToContent = SizeToContent.WidthAndHeight;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         _status.MaxWidth = 540;
+        // Under their labels, not centred in the window.
+        foreach (var box in new[] { _email, _password, _apiId, _apiKey }) box.HorizontalAlignment = HorizontalAlignment.Left;
 
         var close = new Button { Content = "Close", IsCancel = true };
         close.Click += (_, _) => Close();
@@ -52,7 +57,7 @@ internal sealed class WyzeWindow : Window
                 new Border { BorderThickness = new Thickness(1), BorderBrush = Brushes.Gray, Padding = new Thickness(6), Width = 540, MinHeight = 120,
                     Child = new ScrollViewer { MaxHeight = 220, Content = _list } },
                 _status,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Children = { _add, close } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Children = { close, _add } },
             },
         };
 
@@ -119,14 +124,17 @@ internal sealed class WyzeWindow : Window
         foreach (var (box, state, cam) in _rows)
         {
             if (box.IsChecked != true || !cam.CanAdd) continue;
-            var def = _app.AddOrUpdateWyzeCamera(cam);
-            _app.Settings.BackgroundCameraId ??= def.Id;
+            bool isNew = !_app.Settings.Cameras.Any(c => c.Kind == CameraKind.Wyze && string.Equals(WyzeStreamUrl.Mac(c.Address), cam.Mac, StringComparison.OrdinalIgnoreCase));
+            var def = _app.AddOrUpdateWyzeCamera(cam, _role);
+            if (isNew) _app.AddSource(def, _role);
             state.Text = "Added";
             box.IsChecked = false;
             added++;
         }
         Added += added;
         _app.CamerasChanged();
-        _status.Text = added == 0 ? "Tick at least one camera." : $"Added {added} camera(s). Pick one as your live background.";
+        var where = _role == SourceRole.Main ? "main cameras" : "backgrounds";
+        _status.Text = added == 0 ? "Tick at least one camera." : $"Added {added} to your {where}.";
+        if (added > 0) Close();
     }
 }

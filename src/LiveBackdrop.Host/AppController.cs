@@ -86,6 +86,7 @@ public sealed class AppController : IDisposable
         _usageTimer = new UiTimer(_ui, 400); // also how quickly an app opening the camera wakes us
         _usageTimer.Tick += (_, _) => UpdateVirtualCameraUsage();
         _usageTimer.Start();
+        settings.Normalize(); // every source has a role from here on (older settings are migrated)
         FfmpegPath = FfmpegLocator.Find(settings.FfmpegPath);
         var go2rtc = platform.FindGo2Rtc();
         if (go2rtc is not null)
@@ -259,7 +260,7 @@ public sealed class AppController : IDisposable
         Settings.BackgroundCameraId = cameraId;
         _pipeline?.SetBackground(Settings.FindCamera(cameraId));
         _pipeline?.SetDaylightLoop(DaylightFor(cameraId));
-        Log.Info($"Background switched to {Settings.FindCamera(cameraId)?.Name ?? "fallback image"}");
+        Log.Info($"Background switched to {Settings.FindCamera(cameraId)?.Name ?? "the backup"}");
         Changed();
     }
 
@@ -372,11 +373,68 @@ public sealed class AppController : IDisposable
         Changed();
     }
 
-    public void SetFallbackImage(string? path)
+    /// <summary>Marks a picture or video background as the backup (⌃⌥0, and shown when a background drops); null for none.</summary>
+    public void SetBackup(string? sourceId)
     {
-        Settings.FallbackImagePath = string.IsNullOrWhiteSpace(path) ? null : path;
+        foreach (var c in Settings.Cameras) c.IsBackup = c.Id == sourceId && c.Role == SourceRole.Background;
+        Settings.Normalize();
+        _pipeline?.SetBackground(Settings.FindCamera(Settings.BackgroundCameraId));
         _ = LoadFallbackAsync();
         Changed();
+    }
+
+    /// <summary>
+    /// Saves a new source in a role. The first main camera is used straight away; so is the first
+    /// background. A picture or video added when there's no backup becomes the backup.
+    /// </summary>
+    public void AddSource(CameraDefinition source, SourceRole role)
+    {
+        source.Role = role;
+        if (role == SourceRole.Main) source.IsBackup = false;
+        if (!Settings.Cameras.Contains(source)) Settings.Cameras.Add(source);
+        Settings.Normalize();
+        if (role == SourceRole.Main && Settings.ForegroundCameraId is null) { SetForeground(source.Id); return; }
+        if (role == SourceRole.Background)
+        {
+            if (source.IsBackup) { SetBackup(source.Id); return; }
+            if (Settings.BackgroundCameraId is null) { SetBackground(source.Id); return; }
+        }
+        CamerasChanged();
+    }
+
+    /// <summary>Forgets a source. If it was in use, its role falls back (no main camera, or the backup).</summary>
+    public void RemoveSource(string sourceId)
+    {
+        var src = Settings.FindCamera(sourceId);
+        if (src is null) return;
+        bool wasBackup = src.IsBackup;
+        Settings.Cameras.Remove(src);
+        Settings.Normalize();
+        if (wasBackup) _ = LoadFallbackAsync();
+        CamerasChanged();
+        if (Settings.ForegroundCameraId is null) LoadCleanPlates();
+    }
+
+    /// <summary>Moves a source one place up or down among the sources of its role (this sets the ⌃⌥ shortcut order).</summary>
+    public void MoveSource(string sourceId, int delta)
+    {
+        var src = Settings.FindCamera(sourceId);
+        if (src is null) return;
+        var same = Settings.Cameras.Where(c => c.Role == src.Role).ToList();
+        int i = same.IndexOf(src), j = i + delta;
+        if (j < 0 || j >= same.Count) return;
+        var other = same[j];
+        int a = Settings.Cameras.IndexOf(src), b = Settings.Cameras.IndexOf(other);
+        (Settings.Cameras[a], Settings.Cameras[b]) = (Settings.Cameras[b], Settings.Cameras[a]);
+        Changed();
+    }
+
+    /// <summary>Opens the background in use afresh, now, instead of waiting for the next automatic retry.</summary>
+    public void ReconnectBackground()
+    {
+        if (Settings.FindCamera(Settings.BackgroundCameraId) is not { } cam) return;
+        Log.Info($"Reconnecting the background {cam.Name} (asked for)");
+        _pipeline?.SetBackground(cam, force: true);
     }
 
     /// <summary>Cameras were added, edited or removed.</summary>
@@ -417,7 +475,7 @@ public sealed class AppController : IDisposable
     /// </summary>
     public async Task<CleanPlate> CaptureCleanPlateAsync(IProgress<double>? progress, CancellationToken ct)
     {
-        if (Settings.ForegroundCameraId is null) throw new InvalidOperationException("Choose your foreground camera first.");
+        if (Settings.ForegroundCameraId is null) throw new InvalidOperationException("Choose a main camera first.");
         if (CleanPlates.Count >= CleanPlateStore.MaxPerCamera)
             throw new InvalidOperationException($"This camera already has {CleanPlateStore.MaxPerCamera} empty-room pictures. Remove one first.");
         AcquirePreview(); // make sure the camera is running
@@ -433,7 +491,7 @@ public sealed class AppController : IDisposable
 
     public void SaveCleanPlate(CleanPlate plate)
     {
-        var id = Settings.ForegroundCameraId ?? throw new InvalidOperationException("No foreground camera.");
+        var id = Settings.ForegroundCameraId ?? throw new InvalidOperationException("Choose a main camera first.");
         _plates.Save(id, plate);
         Log.Info($"Saved empty-room picture \"{plate.Name}\" for {Settings.FindCamera(id)?.Name}");
         if (Settings.CutoutMode == CutoutMode.AiOnly) { Settings.CutoutMode = CutoutMode.Automatic; ApplyEffects(); }
@@ -492,9 +550,9 @@ public sealed class AppController : IDisposable
         CleanPlateSuggested?.Invoke(reason.Value);
     }
 
-    /// <summary>Background choices in hotkey order: index 0 = fallback only, then live cameras.</summary>
+    /// <summary>Backgrounds in shortcut order (⌃⌥1…9). The backup is ⌃⌥0 and isn't in this list.</summary>
     public IReadOnlyList<CameraDefinition> BackgroundCandidates =>
-        Settings.Cameras.Where(c => c.Id != Settings.ForegroundCameraId).ToList();
+        Settings.Backgrounds.Where(c => !c.IsBackup).ToList();
 
     private async Task LoadFallbackAsync()
     {
@@ -503,7 +561,7 @@ public sealed class AppController : IDisposable
         var pipeline = _pipeline;
         if (pipeline is null) return;
 
-        var path = Settings.FallbackImagePath;
+        var path = Settings.BackupPath;
         if (string.IsNullOrEmpty(path) || FfmpegPath is null) { pipeline.SetFallback(null); return; }
         try
         {
@@ -512,7 +570,7 @@ public sealed class AppController : IDisposable
         }
         catch (Exception ex) when (!cts.IsCancellationRequested)
         {
-            Log.Error($"Could not load fallback image '{path}': {ex.Message}");
+            Log.Error($"Could not load the backup background '{path}': {ex.Message}");
             pipeline.SetFallback(null);
         }
     }
@@ -631,14 +689,15 @@ public sealed class AppController : IDisposable
         return await client.GetCamerasAsync(session, ct);
     }
 
-    public CameraDefinition AddOrUpdateWyzeCamera(WyzeCamera cam)
+    /// <summary>Saves a Wyze camera, or updates its address. A new one gets <paramref name="role"/>; a saved one keeps its own.</summary>
+    public CameraDefinition AddOrUpdateWyzeCamera(WyzeCamera cam, SourceRole role = SourceRole.Background)
     {
         var existing = Settings.Cameras.FirstOrDefault(c => c.Kind == CameraKind.Wyze && string.Equals(WyzeStreamUrl.Mac(c.Address), cam.Mac, StringComparison.OrdinalIgnoreCase));
         var def = existing ?? new CameraDefinition { Kind = CameraKind.Wyze, Name = cam.Nickname, Origin = "Wyze" };
         def.Address = cam.SavedAddress;
         // Gwell cameras have no key to keep: each stream gets a fresh sign-in from the Wyze account.
         def.ProtectedPassword = cam.CanStreamGwell ? null : Secrets.Protect(cam.Enr!);
-        if (existing is null) Settings.Cameras.Add(def);
+        if (existing is null) { def.Role = role; Settings.Cameras.Add(def); }
         return def;
     }
 
@@ -649,7 +708,7 @@ public sealed class AppController : IDisposable
     private async Task<GwellCredential> MintGwellCredentialAsync(string deviceId, CancellationToken ct)
     {
         if (Settings.Wyze is not { IsComplete: true } account)
-            throw new WyzeException("Sign in to Wyze again in LiveBackdrop's Wyze window.");
+            throw new WyzeException("Sign in to your Wyze account again in LiveBackdrop.");
         var client = new WyzeCloudClient(Http, account.ApiId, Secrets.Unprotect(account.ProtectedApiKey ?? ""));
         for (int attempt = 0; ; attempt++)
         {

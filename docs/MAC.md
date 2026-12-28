@@ -27,17 +27,17 @@ Applications. Your settings and pictures are kept. LiveBackdrop tells you once
 when a new version is out. It doesn't replace itself, because macOS ties its
 approval of the camera to the copy in Applications.
 
-To remove it, open **Options** › **Remove**, then drag the app to the Bin.
+To remove it, open **Settings** › **Remove**, then drag the app to the Bin.
 
 What's different from Windows
 -----------------------------
 
 | | Mac |
 |---|---|
-| Your camera | Any camera macOS sees: built-in, USB, capture cards, and your iPhone as a Continuity Camera. |
+| Main camera | Any camera macOS sees: built-in, USB, capture cards, and your iPhone as a Continuity Camera. A network or Wyze camera works too. |
 | Finding you | **Built into macOS** (Vision, on the Neural Engine; nothing to download), or the same downloadable model as on Windows, run through Core ML. Choose in Options. |
 | Output | 1280 × 720 at 15, 24 or 30 fps. |
-| Hotkeys | **⌃⌥1…9** background, **⌃⌥0** fallback image, **⌃⌥R** removal, **⌃⌥B** be right back. No Accessibility permission is needed. |
+| Hotkeys | **⌃⌥1…9** background, **⌃⌥0** the backup, **⌃⌥R** cut-out on or off, **⌃⌥B** be right back. No Accessibility permission is needed. |
 | Passwords | Encrypted with a key kept in your login Keychain. |
 | Start at login | Options › "Open LiveBackdrop when you log in" (System Settings › Login Items shows it). |
 | Which app is watching | macOS doesn't say which app has the camera open, only that one does. On-demand start and stop work the same way. |

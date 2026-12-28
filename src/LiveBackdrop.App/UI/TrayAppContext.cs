@@ -16,7 +16,8 @@ public sealed class TrayAppContext : ApplicationContext
     private readonly AppController _app;
     private readonly NotifyIcon _tray;
     private readonly ToolStripMenuItem _backgroundMenu = new("&Background");
-    private readonly ToolStripMenuItem _removalItem = new("Background &removal");
+    private readonly ToolStripMenuItem _removalItem = new("Cut me &out");
+    private readonly ToolStripMenuItem _mainItem = new("Main camera: none") { Enabled = false };
     private readonly ToolStripMenuItem _cameraItem = new();
     private readonly ToolStripMenuItem _awayItem = new("Be right &back");
     private readonly ToolStripMenuItem _updateItem = new() { Visible = false };
@@ -36,6 +37,7 @@ public sealed class TrayAppContext : ApplicationContext
         menu.Items.Add(_cameraItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_backgroundMenu);
+        menu.Items.Add(_mainItem);
         menu.Items.Add(_removalItem);
         menu.Items.Add(_awayItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -91,13 +93,11 @@ public sealed class TrayAppContext : ApplicationContext
         _awayItem.Checked = _app.Away;
         _awayItem.ShortcutKeyDisplayString = _app.Settings.EnableHotkeys ? "Ctrl+Alt+B" : null;
 
+        _removalItem.ShortcutKeyDisplayString = _app.Settings.EnableHotkeys ? "Ctrl+Alt+R" : null;
+        // Shown, not a menu: switching the main camera mid-meeting is rare, and it's one click in the window.
+        _mainItem.Text = "Main camera: " + (_app.Settings.FindCamera(_app.Settings.ForegroundCameraId)?.Name ?? "none");
+
         _backgroundMenu.DropDownItems.Clear();
-        var fallback = new ToolStripMenuItem("Fallback image only", null, (_, _) => _app.SetBackground(null))
-        {
-            Checked = _app.Settings.BackgroundCameraId is null,
-            ShortcutKeyDisplayString = _app.Settings.EnableHotkeys ? "Ctrl+Alt+0" : null,
-        };
-        _backgroundMenu.DropDownItems.Add(fallback);
         int n = 1;
         foreach (var cam in _app.BackgroundCandidates)
         {
@@ -109,14 +109,25 @@ public sealed class TrayAppContext : ApplicationContext
             });
             n++;
         }
+        if (n > 1) _backgroundMenu.DropDownItems.Add(new ToolStripSeparator());
+        _backgroundMenu.DropDownItems.Add(new ToolStripMenuItem(BackupName + " (backup)", null, (_, _) => _app.SetBackground(null))
+        {
+            Checked = _app.Settings.BackgroundCameraId is null,
+            ShortcutKeyDisplayString = _app.Settings.EnableHotkeys ? "Ctrl+Alt+0" : null,
+        });
+        _backgroundMenu.DropDownItems.Add(new ToolStripSeparator());
+        _backgroundMenu.DropDownItems.Add(new ToolStripMenuItem("&Add background…", null, (_, _) => { ShowWindow(); _form!.ShowBackgrounds(); }));
     }
+
+    /// <summary>The backup's name, or the built-in gradient when there's no backup.</summary>
+    private string BackupName => _app.Settings.Backup?.Name ?? "Built-in gradient";
 
     private void RegisterHotkeys()
     {
         _hotkeys.UnregisterAll();
         if (!_app.Settings.EnableHotkeys) return;
         var taken = new List<string>();
-        if (!_hotkeys.RegisterCtrlAlt(Keys.D0, () => { _app.SetBackground(null); Balloon("Background", "No live background", ToolTipIcon.None); }))
+        if (!_hotkeys.RegisterCtrlAlt(Keys.D0, () => { _app.SetBackground(null); Balloon("Background", BackupName + " (backup)", ToolTipIcon.None); }))
             taken.Add("Ctrl+Alt+0");
         for (int i = 1; i <= 9; i++)
         {
@@ -135,10 +146,11 @@ public sealed class TrayAppContext : ApplicationContext
         if (!_hotkeys.RegisterCtrlAlt(Keys.R, () =>
             {
                 ToggleRemoval();
-                Balloon("Background removal", _app.Settings.BackgroundRemoval ? "On" : "Off", ToolTipIcon.None);
+                Balloon(_app.Settings.BackgroundRemoval ? "Cut-out on" : "Cut-out off",
+                    _app.Settings.BackgroundRemoval ? "The background is behind you." : "Meeting apps see your main camera as it is.", ToolTipIcon.None);
             }))
         {
-            _app.Log.Warn("Ctrl+Alt+R is used by another app; background-removal hotkey not available.");
+            _app.Log.Warn("Ctrl+Alt+R is used by another app; cut-out hotkey not available.");
             taken.Add("Ctrl+Alt+R");
         }
         if (!_hotkeys.RegisterCtrlAlt(Keys.B, () =>
@@ -175,17 +187,17 @@ public sealed class TrayAppContext : ApplicationContext
         {
             if (st.BackgroundMode == BackgroundMode.Fallback)
             {
-                Balloon("Live background offline", "Showing the fallback image" + (_app.Settings.AutomaticRecovery ? " while it reconnects." : "."), ToolTipIcon.Warning);
+                Balloon("Background offline", $"Showing the backup ({BackupName})" + (_app.Settings.AutomaticRecovery ? " until it reconnects." : "."), ToolTipIcon.Warning);
                 _tray.Icon = AppIcons.Warning;
             }
             else if (st.BackgroundMode == BackgroundMode.Live && _lastMode == BackgroundMode.Fallback)
             {
-                Balloon("Live background restored", _app.Pipeline?.BackgroundCamera?.Name ?? "", ToolTipIcon.Info);
+                Balloon("Background back", _app.Pipeline?.BackgroundCamera?.Name ?? "", ToolTipIcon.Info);
                 _tray.Icon = AppIcons.Live;
             }
         }
         if (_app.VirtualCameraOn && st.Foreground is SourceState.Failed && _lastMode is not null && _lastFgFailed is false)
-            Balloon("Camera offline", st.ForegroundError ?? "Your camera stopped delivering video.", ToolTipIcon.Error);
+            Balloon("Main camera stopped", st.ForegroundError ?? "The main camera stopped sending video.", ToolTipIcon.Error);
         _lastFgFailed = st.Foreground is SourceState.Failed;
         _lastMode = st.BackgroundMode;
     }

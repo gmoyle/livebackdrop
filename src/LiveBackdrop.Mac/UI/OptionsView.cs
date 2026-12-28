@@ -43,6 +43,7 @@ internal sealed class OptionsView : UserControl
     private bool _loading;
     private readonly Avalonia.Threading.DispatcherTimer _engineTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly TextBlock _engineNote = Ui.Hint("");
+    private Button _wyzeForget = null!;
 
     /// <summary>Raised when hotkey enablement changes, so the menu bar can re-register.</summary>
     public static event Action? HotkeysToggled;
@@ -80,7 +81,7 @@ internal sealed class OptionsView : UserControl
         _engineTimer.Tick += (_, _) => { _engineTimer.Stop(); ApplyEngine(); };
 
         var browse = Ui.Button("Choose…", () => _ = BrowseFfmpegAsync());
-        var forget = Ui.Button("Forget account", () => _ = ForgetWyzeAsync());
+        _wyzeForget = Ui.Button("Forget Wyze account", () => _ = ForgetWyzeAsync());
 
         var advanced = new Expander
         {
@@ -88,7 +89,7 @@ internal sealed class OptionsView : UserControl
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
             Content = Ui.Column(
                 Ui.Caption("Reconnecting"),
-                Ui.Row(Ui.Text("Reconnect a live background after"), _stall, Ui.Text("seconds without a picture")),
+                Ui.Row(Ui.Text("Reconnect a background after"), _stall, Ui.Text("seconds without a picture")),
                 Ui.Caption("Video tool (ffmpeg)"),
                 Ui.Hint("Opens network cameras, streams and video files. LiveBackdrop includes it; choose another copy only if you need to."),
                 Ui.Row(_ffmpeg, browse), _ffmpegFound),
@@ -109,8 +110,7 @@ internal sealed class OptionsView : UserControl
             Ui.Caption("Quality"), _quality, _modelStatus, _modelDownload,
             _focus, _still,
             _engineNote,
-            Ui.Caption("Wyze account"), _wyzeStatus,
-            Ui.Row(Ui.Button("Wyze cameras…", () => _ = ShowWyzeAsync()), forget),
+            Ui.Caption("Source accounts"), _wyzeStatus, _wyzeForget,
             Ui.Caption("Updates"), _checkUpdates, _updateStatus, _updateButton,
             Ui.Hint("Asks GitHub for the latest release; nothing about you or your cameras is sent."),
             advanced,
@@ -211,8 +211,9 @@ internal sealed class OptionsView : UserControl
         _cameraRemove.IsVisible = installed;
         _ffmpegFound.Text = _app.FfmpegPath is null ? "Not found. Network cameras and video files need it; cameras on this Mac don't." : "Using " + _app.FfmpegPath;
         _wyzeStatus.Text = _app.Settings.Wyze is { IsComplete: true } w
-            ? $"Signed in as {w.Email}. Camera addresses are refreshed automatically when LiveBackdrop starts."
-            : "Not signed in. Add Wyze cameras directly — no bridge or Docker needed.";
+            ? $"Wyze: signed in as {w.Email}. Camera addresses are refreshed automatically when LiveBackdrop starts."
+            : "No accounts. Adding a Wyze camera asks you to sign in to Wyze.";
+        _wyzeForget.IsVisible = _app.Settings.Wyze is not null;
         UpdateModelStatus();
     }
 
@@ -245,12 +246,6 @@ internal sealed class OptionsView : UserControl
     {
         var files = await _owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Choose ffmpeg", AllowMultiple = false });
         if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) { _ffmpeg.Text = path; EngineChanged(); }
-    }
-
-    private async Task ShowWyzeAsync()
-    {
-        await new WyzeWindow(_app).ShowDialog(_owner);
-        UpdateStatusLabels();
     }
 
     private async Task RunSetupAsync()

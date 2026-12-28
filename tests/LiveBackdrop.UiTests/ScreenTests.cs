@@ -39,7 +39,7 @@ public sealed class ScreenTests : IDisposable
 
         // First run: the setup appears.
         var wizard = WaitForWindow(automation, "Set up LiveBackdrop", TimeSpan.FromSeconds(60));
-        string[] steps = { "Get ready", "Your camera", "Your live background", "The empty room", "You're live" };
+        string[] steps = { "Get ready", "Main camera", "Background", "The empty room", "You're live" };
         for (int i = 0; i < steps.Length; i++)
         {
             // The last page says "Almost set" instead when there's no camera driver (as on a CI machine).
@@ -55,8 +55,8 @@ public sealed class ScreenTests : IDisposable
         // Then the main window.
         var main = WaitForWindow(automation, "LiveBackdrop", TimeSpan.FromSeconds(30));
         Thread.Sleep(800);
-        Check(main, "main-cameras");
-        foreach (var tab in new[] { "Look", "Options" })
+        Check(main, "main-main-camera");
+        foreach (var tab in new[] { "Background", "Look", "Options" })
         {
             var item = main.FindFirstDescendant(cf => cf.ByControlType(ControlType.TabItem).And(cf.ByName(tab)));
             Assert.True(item is not null, $"No '{tab}' tab.");

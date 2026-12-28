@@ -115,7 +115,7 @@ internal sealed class CleanPlateWindow : Window
         {
             _preview.BigText = null;
             _app.Log.Warn("Empty-room capture failed: " + ex.Message);
-            _message.Text = "The picture couldn't be taken. Check your camera shows in the preview, then try again.";
+            _message.Text = "The picture couldn't be taken. Check the main camera shows in the preview, then try again.";
             _start.Content = "Try again";
         }
         finally { _start.IsEnabled = _delay.IsEnabled = true; }

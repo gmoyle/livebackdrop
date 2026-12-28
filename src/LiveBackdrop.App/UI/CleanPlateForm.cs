@@ -121,7 +121,7 @@ public sealed class CleanPlateForm : Form
         {
             _preview.BigText = null;
             _app.Log.Warn("Empty-room capture failed: " + ex.Message);
-            _message.Text = "The picture couldn't be taken. Check your camera shows in the preview, then try again.";
+            _message.Text = "The picture couldn't be taken. Check the main camera shows in the preview, then try again.";
             _start.Text = "Try again";
         }
         finally

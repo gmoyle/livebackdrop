@@ -10,7 +10,7 @@ using LiveBackdrop.Mac.Platform;
 
 namespace LiveBackdrop.Mac.UI;
 
-/// <summary>First run: add the camera to macOS, pick your camera and the background, photograph the room.</summary>
+/// <summary>First run: add the camera to macOS, choose the main camera and a background, photograph the room.</summary>
 internal sealed class SetupWindow : Window
 {
     private readonly AppController _app;
@@ -35,8 +35,8 @@ internal sealed class SetupWindow : Window
         _pages = new (string, Func<Control>)[]
         {
             ("Welcome", BuildWelcome),
-            ("Your camera", BuildForeground),
-            ("What's behind you", BuildBackground),
+            ("Main camera", BuildForeground),
+            ("Background", BuildBackground),
             ("The empty room", BuildPlate),
             ("All set", BuildDone),
         };
@@ -67,7 +67,7 @@ internal sealed class SetupWindow : Window
         _skip.IsVisible = _index < _pages.Length - 1;
         bool want = _index >= 1;
         if (want && !_previewing) { _app.AcquirePreview(); _previewing = true; }
-        _preview.BigText = _app.Settings.ForegroundCameraId is null ? "Choose your camera" : null;
+        _preview.BigText = _app.Settings.ForegroundCameraId is null ? "Choose a main camera" : null;
     }
 
     private void Finish()
@@ -104,10 +104,12 @@ internal sealed class SetupWindow : Window
         {
             bool done = !_app.VirtualCameraNeedsDriver;
             state.Text = done ? "✓ LiveBackdrop Camera is ready."
-                : MacVirtualCamera.WaitingForApproval ? "Now allow it: System Settings › General › Login Items & Extensions › Camera Extensions, then switch LiveBackdrop on."
+                : MacVirtualCamera.WaitingForApproval ? "Now turn LiveBackdrop on in System Settings, under Camera Extensions. The guide beside it shows where."
                 : "macOS asks you to allow it once.";
             install.IsVisible = !done;
         }
+        var reopen = Ui.Button("Reopen LiveBackdrop", App.Relaunch);
+        reopen.IsVisible = false;
         install.Click += async (_, _) =>
         {
             install.IsEnabled = false;
@@ -117,10 +119,24 @@ internal sealed class SetupWindow : Window
             else
             {
                 Update();
-                if (MacVirtualCamera.WaitingForApproval) MainWindow.OpenUrl("x-apple.systempreferences:com.apple.LoginItems-Settings.extension");
-                // Wait as long as it takes to find the switch, while this window is open.
-                while (_app.VirtualCameraNeedsDriver && IsVisible && _index == 0) await Task.Delay(500);
+                if (MacVirtualCamera.WaitingForApproval) CameraApproval.Show(this);
+                // Wait as long as it takes to find the switch. Once macOS says it's done, the camera
+                // appears within seconds, or this copy needs reopening to see it.
+                DateTime? doneAt = MacVirtualCamera.WaitingForApproval ? null : DateTime.UtcNow;
+                while (_app.VirtualCameraNeedsDriver && IsVisible && _index == 0)
+                {
+                    await Task.Delay(500);
+                    if (doneAt is null && !MacVirtualCamera.WaitingForApproval) doneAt = DateTime.UtcNow;
+                    if (doneAt is { } t && DateTime.UtcNow - t > TimeSpan.FromSeconds(10)) break;
+                }
+                CameraApproval.Dismiss();
                 Update();
+                if (_app.VirtualCameraNeedsDriver && doneAt is not null)
+                {
+                    state.Text = "LiveBackdrop Camera is on, but LiveBackdrop has to reopen to use it.";
+                    install.IsVisible = false;
+                    reopen.IsVisible = true;
+                }
             }
             install.IsEnabled = true;
         };
@@ -128,11 +144,11 @@ internal sealed class SetupWindow : Window
         return Page(
             Para("LiveBackdrop puts a live camera feed of your choice behind you — your garden, a window, the beach — and shows the result as a camera called \"LiveBackdrop Camera\" in Zoom, Teams, Meet, FaceTime and any other app."),
             Para("Everything happens on this Mac. Nothing is sent to the cloud."),
-            Ui.Caption("Add the camera"), state, install,
+            Ui.Caption("Add the camera"), state, install, reopen,
             Ui.Hint("If LiveBackdrop isn't in your Applications folder, move it there first: macOS only adds cameras from apps in Applications."));
     }
 
-    // ---- 2. Foreground camera ------------------------------------------------------
+    // ---- 2. Main camera ------------------------------------------------------------
 
     private Control BuildForeground()
     {
@@ -158,28 +174,35 @@ internal sealed class SetupWindow : Window
             int sel = current is null ? -1 : found.ToList().FindIndex(f => f.Id == current.Address);
             if (sel < 0 && found.Count == 1) sel = 0;
             list.SelectedIndex = sel;
-            state.Text = found.Count == 0 ? "No camera found. Connect one, or add one later with Cameras… in the main window."
-                : list.SelectedIndex < 0 ? "Click your camera." : "";
+            state.Text = found.Count == 0 ? "No camera found on this Mac. Connect one, or choose Another kind of camera…."
+                : list.SelectedIndex < 0 ? "Click the camera that points at you." : "";
         }
         list.SelectionChanged += (_, _) =>
         {
             if (list.SelectedIndex < 0 || list.SelectedIndex >= found.Count) return;
             var f = found[list.SelectedIndex];
-            var cam = _app.Settings.Cameras.FirstOrDefault(c => c.Kind == CameraKind.MacCamera && c.Address == f.Id);
+            var cam = _app.Settings.MainCameras.FirstOrDefault(c => c.Kind == CameraKind.MacCamera && c.Address == f.Id);
             if (cam is null)
             {
                 cam = new CameraDefinition { Name = f.Name, Kind = CameraKind.MacCamera, Address = f.Id, Origin = "setup" };
-                _app.Settings.Cameras.Add(cam);
-                _app.CamerasChanged();
+                _app.AddSource(cam, SourceRole.Main);
             }
             if (cam.Id == _app.Settings.ForegroundCameraId) return;
-            if (_app.Settings.BackgroundCameraId == cam.Id) _app.SetBackground(null);
             _app.SetForeground(cam.Id);
             _preview.BigText = null;
             state.Text = "";
         };
+        var other = Ui.Button("Another kind of camera…", async () =>
+        {
+            var added = await Sources.AddAsync(this, _app, SourceRole.Main);
+            if (added is null) return;
+            _app.SetForeground(added.Id);
+            list.SelectedIndex = -1;
+            _preview.BigText = null;
+            state.Text = $"Main camera: {added.Name}.";
+        });
         _ = FillAsync();
-        return Page(Para("Which camera points at you? Usually the Mac's own camera."), list, state, mirror);
+        return Page(Para("Which camera points at you? Usually the Mac's own camera."), list, state, other, mirror);
     }
 
     // ---- 3. Background ---------------------------------------------------------------
@@ -193,36 +216,30 @@ internal sealed class SetupWindow : Window
         void Refill()
         {
             filling = true;
-            choices = _app.Settings.Cameras.Where(c => c.Id != _app.Settings.ForegroundCameraId).ToList();
-            list.ItemsSource = choices.Select(c => c.Name).ToList();
-            list.SelectedIndex = choices.FindIndex(c => c.Id == _app.Settings.BackgroundCameraId);
-            note.Text = _app.Settings.FallbackImagePath is { } p ? $"Picture: {Path.GetFileName(p)} (also shown if the live background drops)." : "";
+            choices = _app.Settings.Backgrounds.ToList();
+            list.ItemsSource = choices.Select(c => $"{c.Name}  ·  {Sources.KindText(c)}{(c.IsBackup ? "  ·  backup" : "")}").ToList();
+            list.SelectedIndex = _app.Settings.BackgroundCameraId is { } id ? choices.FindIndex(c => c.Id == id) : choices.FindIndex(c => c.IsBackup);
+            note.Text = _app.Settings.Backup is { } b ? $"Backup: {b.Name}. It's shown if a background drops." : "";
             filling = false;
         }
-        list.SelectionChanged += (_, _) => { if (!filling && list.SelectedIndex >= 0) _app.SetBackground(choices[list.SelectedIndex].Id); };
+        list.SelectionChanged += (_, _) =>
+        {
+            if (filling || list.SelectedIndex < 0) return;
+            var c = choices[list.SelectedIndex];
+            _app.SetBackground(c.IsBackup ? null : c.Id);
+        };
 
-        async Task AddWith(Func<Task> show)
+        var add = Ui.Button("Add background…", async () =>
         {
-            var before = _app.Settings.Cameras.Select(c => c.Id).ToHashSet();
-            await show();
-            var added = _app.Settings.Cameras.FirstOrDefault(c => !before.Contains(c.Id) && c.Id != _app.Settings.ForegroundCameraId);
-            if (added is not null) _app.SetBackground(added.Id);
+            var added = await Sources.AddAsync(this, _app, SourceRole.Background);
+            if (added is not null && !added.IsBackup) _app.SetBackground(added.Id);
             Refill();
-        }
-        var wyze = Ui.Button("Wyze cameras…", () => _ = AddWith(() => new WyzeWindow(_app).ShowDialog(this)));
-        var discover = Ui.Button("Find IP cameras…", () => _ = AddWith(() => new DiscoveryWindow(_app).ShowDialog(this)));
-        var other = Ui.Button("Other stream…", () => _ = AddWith(async () =>
-        {
-            var cam = new CameraDefinition { Kind = CameraKind.Rtsp };
-            if (!await new CameraEditWindow(_app, cam, isNew: true).ShowDialog<bool>(this)) return;
-            _app.Settings.Cameras.Add(cam);
-            _app.CamerasChanged();
-        }));
-        var picture = Ui.Button("A picture…", () => _ = PickPictureAsync(Refill));
+        });
+        var picture = Ui.Button("Just a picture for now…", () => _ = PickPictureAsync(Refill));
         Refill();
         return Page(
-            Para("What should appear behind you? Any camera you can reach (a Wyze or other IP camera, say), any live stream or video, or a still picture."),
-            list, Ui.Row(wyze, discover, other, picture), note);
+            Para("What should appear behind you? A camera somewhere else (a window, the garden), a live stream, a video or a picture. Add as many as you like: ⌃⌥1…9 switches between them."),
+            list, Ui.Row(add, picture), note);
     }
 
     private async Task PickPictureAsync(Action refill)
@@ -233,7 +250,9 @@ internal sealed class SetupWindow : Window
             FileTypeFilter = new[] { FilePickerFileTypes.ImageAll },
         });
         if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
-        _app.SetFallbackImage(path);
+        // A picture becomes a background, and the backup if there isn't one yet.
+        var picture = new CameraDefinition { Name = Path.GetFileNameWithoutExtension(path), Kind = CameraKind.File, Address = path, Origin = "setup", IsBackup = _app.Settings.Backup is null };
+        _app.AddSource(picture, SourceRole.Background);
         refill();
     }
 
@@ -245,7 +264,7 @@ internal sealed class SetupWindow : Window
         void Update() => state.Text = _app.CleanPlates.Count > 0 ? $"✓ {_app.CleanPlates.Count} picture(s) saved." : "";
         var capture = Ui.Button("Capture the empty room…", async () => { await new CleanPlateWindow(_app).ShowDialog(this); Update(); });
         capture.IsEnabled = _app.Settings.ForegroundCameraId is not null;
-        if (!capture.IsEnabled) state.Text = "Choose your camera first (step 2).";
+        if (!capture.IsEnabled) state.Text = "Choose a main camera first (step 2).";
         else Update();
         return Page(
             Para("Optional, but it makes a big difference: LiveBackdrop photographs the room with nobody in it, then knows exactly what to remove, like a green screen."),
@@ -263,7 +282,7 @@ internal sealed class SetupWindow : Window
         var tips = new Control[]
         {
             Ui.Caption("Tips"),
-            Para("• ⌃⌥1…9 switches the background during a meeting; ⌃⌥B hides you when you step away.\n• The Look tab adjusts colours and edges.\n• LiveBackdrop lives in the menu bar. Run this setup again any time from Settings."),
+            Para("• ⌃⌥1…9 switches the background during a meeting, ⌃⌥0 shows the backup, and ⌃⌥B hides you when you step away.\n• Add more with Add background… on the Background tab. The Look tab adjusts colours and edges.\n• LiveBackdrop lives in the menu bar. Run this setup again any time from Settings."),
         };
         if (_app.VirtualCameraNeedsDriver)
         {

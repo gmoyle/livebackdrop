@@ -1,44 +1,48 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Discovery;
 using LiveBackdrop.Host;
 
 namespace LiveBackdrop.Mac.UI;
 
-/// <summary>Finds IP cameras on the local network (ONVIF) and adds the ones ticked.</summary>
+/// <summary>"A camera on your network": finds IP cameras (ONVIF) and adds the ones ticked as main cameras or backgrounds.</summary>
 internal sealed class DiscoveryWindow : Window
 {
     private readonly AppController _app;
+    private readonly SourceRole _role;
     private readonly StackPanel _list = new() { Spacing = 2 };
     private readonly TextBlock _status = Ui.Text();
+    private readonly ProgressBar _progress = new() { IsIndeterminate = true, Height = 4, MinHeight = 4, Margin = new Thickness(0, 6, 0, 8), IsVisible = false };
     private readonly Button _scan = new() { Content = "Scan again" };
-    private readonly Button _add = new() { Content = "Add selected", IsDefault = true };
+    private readonly Button _add = new() { IsDefault = true };
     private readonly List<(CheckBox Box, DiscoveredCamera Camera)> _rows = new();
 
-    public DiscoveryWindow(AppController app)
+    public DiscoveryWindow(AppController app, SourceRole role = SourceRole.Background)
     {
         _app = app;
-        Title = "Find cameras";
+        _role = role;
+        Title = role == SourceRole.Main ? "Add a main camera from your network" : "Add backgrounds from your network";
+        _add.Content = role == SourceRole.Main ? "Add as main camera" : "Add as backgrounds";
         Width = 760;
         Height = 440;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         var close = new Button { Content = "Close", IsCancel = true };
         close.Click += (_, _) => Close();
-        var wyze = Ui.Button("Wyze cameras…", async () =>
-        {
-            var w = new WyzeWindow(_app);
-            await w.ShowDialog(this);
-            if (w.Added > 0) Close();
-        });
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0), Children = { wyze, _scan, _add, close } };
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0), Children = { _scan, close, _add } };
         var dock = new DockPanel { Margin = new Thickness(12) };
         DockPanel.SetDock(bar, Dock.Bottom);
-        DockPanel.SetDock(_status, Dock.Bottom);
+        // What's happening goes at the top, where the eye starts; the list fills the rest.
+        var top = new StackPanel { Children = { _status, _progress } };
+        DockPanel.SetDock(top, Dock.Top);
         dock.Children.Add(bar);
-        dock.Children.Add(_status);
-        dock.Children.Add(new ScrollViewer { Content = _list });
+        dock.Children.Add(top);
+        var frame = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Padding = new Thickness(8, 4), Child = new ScrollViewer { Content = _list } };
+        frame.Bind(Border.BorderBrushProperty, frame.GetResourceObservable("SystemControlForegroundBaseLowBrush"));
+        dock.Children.Add(frame);
+        Ui.Name(_progress, "Scanning");
         Content = dock;
 
         _scan.Click += async (_, _) => await ScanAsync();
@@ -51,7 +55,8 @@ internal sealed class DiscoveryWindow : Window
         _scan.IsEnabled = _add.IsEnabled = false;
         _list.Children.Clear();
         _rows.Clear();
-        _status.Text = "Scanning the local network for IP cameras (ONVIF)…";
+        _status.Text = "Looking for cameras on your network (ONVIF). This takes a few seconds…";
+        _progress.IsVisible = true;
         try
         {
             var r = await new CameraDiscoveryService(_app.Log).DiscoverAsync();
@@ -68,18 +73,18 @@ internal sealed class DiscoveryWindow : Window
                 _list.Children.Add(box);
             }
             _status.Text = r.Cameras.Count == 0
-                ? "No IP cameras answered. For Wyze cameras click \"Wyze cameras…\". Other cameras need ONVIF turned on, or can be added by their RTSP address."
+                ? "No cameras answered. A camera needs ONVIF turned on to be found; otherwise close this and add it as \"A stream address\". Wyze cameras have their own choice, \"A Wyze camera\"."
                 : $"Found {r.Cameras.Count} camera(s). Tick the ones to add." + (r.Problems.Count > 0 ? "  (" + string.Join("; ", r.Problems) + ")" : "");
         }
         catch (Exception ex) { _status.Text = "The scan stopped early. Check this Mac is on the same network as the cameras, then scan again. (" + ex.Message + ")"; }
-        finally { _scan.IsEnabled = _add.IsEnabled = true; }
+        finally { _scan.IsEnabled = _add.IsEnabled = true; _progress.IsVisible = false; }
     }
 
     private async Task AddSelectedAsync()
     {
         var chosen = _rows.Where(r => r.Box.IsChecked == true).Select(r => r.Camera).ToList();
         if (chosen.Count == 0) { _status.Text = "Tick at least one camera."; return; }
-        int added = 0;
+        int added = 0, already = 0;
         foreach (var cam in chosen)
         {
             var def = cam.ToDefinition();
@@ -103,14 +108,12 @@ internal sealed class DiscoveryWindow : Window
                     continue;
                 }
             }
-            if (_app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) continue;
-            _app.Settings.Cameras.Add(def);
-            _app.Settings.BackgroundCameraId ??= def.Id;
+            if (_app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) { already++; continue; }
+            _app.AddSource(def, _role);
             added++;
         }
-        _app.CamerasChanged();
-        _status.Text = $"Added {added} camera(s).";
-        if (added > 0) Close();
+        _status.Text = $"Added {added}." + (already > 0 ? $" {already} {(already == 1 ? "was" : "were")} already added, so left as {(already == 1 ? "it was" : "they were")}." : "");
+        if (added > 0 && already == 0) Close(); // stay open to say what was skipped
     }
 
     private static string StripUserInfo(string url) =>
@@ -135,7 +138,7 @@ internal sealed class DiscoveryWindow : Window
             {
                 Ui.Text($"Sign in to {camera} (the camera's own login):"),
                 Ui.Caption("User name"), user, Ui.Caption("Password"), pass,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Children = { ok, cancel } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, ok } },
             },
         };
         await win.ShowDialog(this);

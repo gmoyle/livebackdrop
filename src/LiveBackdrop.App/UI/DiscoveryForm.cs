@@ -5,19 +5,23 @@ using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 
-/// <summary>Scans the network for ONVIF IP cameras (Wyze cameras come from the Wyze account).</summary>
+/// <summary>"A camera on your network": scans for ONVIF IP cameras and adds the ones ticked as main cameras or backgrounds.</summary>
 public sealed class DiscoveryForm : Form
 {
     private readonly AppController _app;
+    private readonly SourceRole _role;
     private readonly ListView _list = new() { AccessibleName = "Cameras found", View = View.Details, FullRowSelect = true, CheckBoxes = true, Dock = DockStyle.Fill };
-    private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(8), AutoEllipsis = true };
+    private readonly Label _status = new() { Dock = DockStyle.Top, Height = 44, Padding = new Padding(8), AutoEllipsis = true };
+    private readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = 6, Style = ProgressBarStyle.Marquee, Visible = false, AccessibleName = "Scanning" };
     private readonly Button _scan = new() { Text = "Scan again", AutoSize = true };
-    private readonly Button _add = new() { Text = "Add selected", AutoSize = true };
+    private readonly Button _add = new() { AutoSize = true };
 
-    public DiscoveryForm(AppController app)
+    public DiscoveryForm(AppController app, SourceRole role = SourceRole.Background)
     {
         _app = app;
-        Text = "Find cameras";
+        _role = role;
+        Text = role == SourceRole.Main ? "Add a main camera from your network" : "Add backgrounds from your network";
+        _add.Text = role == SourceRole.Main ? "Add as main camera" : "Add as backgrounds";
         Size = new Size(780, 420);
         StartPosition = FormStartPosition.CenterParent;
 
@@ -27,17 +31,12 @@ public sealed class DiscoveryForm : Form
         _list.Columns.Add("Details", 150);
 
         var cancel = new Button { Text = "Close", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var wyze = new Button { Text = "Wyze cameras…", AutoSize = true };
-        wyze.Click += (_, _) =>
-        {
-            using var dlg = new WyzeAccountForm(_app);
-            dlg.ShowDialog(this);
-            if (dlg.Added > 0) { DialogResult = DialogResult.OK; Close(); }
-        };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
-        bar.Controls.AddRange(new Control[] { cancel, _add, _scan, wyze });
+        bar.Controls.AddRange(new Control[] { cancel, _add, _scan });
 
+        // What's happening goes at the top, where the eye starts; the list fills the rest.
         Controls.Add(_list);
+        Controls.Add(_progress);
         Controls.Add(_status);
         Controls.Add(bar);
         CancelButton = cancel;
@@ -51,7 +50,8 @@ public sealed class DiscoveryForm : Form
     {
         _scan.Enabled = _add.Enabled = false;
         _list.Items.Clear();
-        _status.Text = "Scanning the local network for IP cameras (ONVIF)…";
+        _status.Text = "Looking for cameras on your network (ONVIF). This takes a few seconds…";
+        _progress.Visible = true;
         try
         {
             var r = await new CameraDiscoveryService(_app.Log).DiscoverAsync();
@@ -63,11 +63,11 @@ public sealed class DiscoveryForm : Form
                 _list.Items.Add(item);
             }
             _status.Text = r.Cameras.Count == 0
-                ? "No IP cameras answered. For Wyze cameras click \"Wyze cameras…\". Other cameras need ONVIF turned on, or can be added by their RTSP address."
+                ? "No cameras answered. A camera needs ONVIF turned on to be found; otherwise close this and add it as \"A stream address\". Wyze cameras have their own choice, \"A Wyze camera\"."
                 : $"Found {r.Cameras.Count} camera(s). Tick the ones to add." + (r.Problems.Count > 0 ? "  (" + string.Join("; ", r.Problems) + ")" : "");
         }
         catch (Exception ex) { _status.Text = "The scan stopped early. Check this PC is on the same network as the cameras, then scan again. (" + ex.Message + ")"; }
-        finally { _scan.Enabled = _add.Enabled = true; }
+        finally { _scan.Enabled = _add.Enabled = true; _progress.Visible = false; }
     }
 
     private async Task AddSelectedAsync()
@@ -75,7 +75,7 @@ public sealed class DiscoveryForm : Form
         var chosen = _list.CheckedItems.Cast<ListViewItem>().Select(i => (DiscoveredCamera)i.Tag!).ToList();
         if (chosen.Count == 0) { _status.Text = "Tick at least one camera."; return; }
 
-        int added = 0;
+        int added = 0, already = 0;
         foreach (var cam in chosen)
         {
             var def = cam.ToDefinition();
@@ -99,15 +99,13 @@ public sealed class DiscoveryForm : Form
                     continue;
                 }
             }
-            if (_app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) continue;
-            _app.Settings.Cameras.Add(def);
-            _app.Settings.BackgroundCameraId ??= def.Id;
+            if (_app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) { already++; continue; }
+            _app.AddSource(def, _role);
             added++;
         }
 
-        _app.CamerasChanged();
-        _status.Text = $"Added {added} camera(s).";
-        if (added > 0) { DialogResult = DialogResult.OK; Close(); }
+        _status.Text = $"Added {added}." + (already > 0 ? $" {already} {(already == 1 ? "was" : "were")} already added, so left as {(already == 1 ? "it was" : "they were")}." : "");
+        if (added > 0 && already == 0) { DialogResult = DialogResult.OK; Close(); } // stay open to say what was skipped
     }
 
     private static string StripUserInfo(string url) =>

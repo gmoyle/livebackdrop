@@ -17,7 +17,7 @@ public sealed class OptionsPanel : UserControl
     private readonly ComboBox _resolution = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
     private readonly ComboBox _fps = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80 };
     private readonly ComboBox _quality = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
-    private readonly CheckBox _gpu = new() { Text = "Use the GPU for background removal and effects", AutoSize = true };
+    private readonly CheckBox _gpu = new() { Text = "Use the GPU for the cut-out and effects", AutoSize = true };
     private readonly CheckBox _focus = new() { Text = "Run the AI only around you (faster)", AutoSize = true };
     private readonly CheckBox _npu = new() { Text = "Use the NPU if this PC has one (saves battery)", AutoSize = true };
     private readonly CheckBox _still = new() { Text = "Skip the AI while nothing moves (faster)", AutoSize = true };
@@ -25,6 +25,7 @@ public sealed class OptionsPanel : UserControl
     private readonly Label _driverStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
     private readonly Button _driverInstall = new() { AutoSize = true };
     private readonly Button _driverRemove = new() { Text = "Remove", AutoSize = true };
+    private Button? _wyzeForget;
     private readonly Label _wyzeStatus = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 4) };
     private readonly CheckBox _startup = new() { Text = "Start with Windows", AutoSize = true };
     private readonly CheckBox _minimized = new() { Text = "Start minimised to the tray", AutoSize = true };
@@ -60,7 +61,7 @@ public sealed class OptionsPanel : UserControl
         };
         col.Controls.Add(Ui.Caption("Output size"));
         col.Controls.Add(Ui.Row(_resolution, _fps));
-        col.Controls.Add(Ui.Caption("Background removal quality"));
+        col.Controls.Add(Ui.Caption("Cut-out quality"));
         col.Controls.Add(_quality);
         col.Controls.Add(_gpu);
         col.Controls.Add(_npu);
@@ -76,7 +77,7 @@ public sealed class OptionsPanel : UserControl
         advanced.Padding = new Padding(12, 0, 0, 0);
         advanced.Visible = false;
         advanced.Controls.Add(Ui.Caption("Reconnecting"));
-        advanced.Controls.Add(Ui.Row(new Label { Text = "Reconnect a live background after", AutoSize = true, Margin = new Padding(0, 6, 4, 0) }, _stall,
+        advanced.Controls.Add(Ui.Row(new Label { Text = "Reconnect a background after", AutoSize = true, Margin = new Padding(0, 6, 4, 0) }, _stall,
             new Label { Text = "seconds without a picture", AutoSize = true, Margin = new Padding(4, 6, 0, 0) }));
         advanced.Controls.Add(Ui.Caption("Video tool (ffmpeg)"));
         advanced.Controls.Add(Ui.Hint("Opens network cameras, streams and video files. Choose another copy only if you need to."));
@@ -95,11 +96,9 @@ public sealed class OptionsPanel : UserControl
             showAdvanced.Text = advanced.Visible ? "Hide advanced settings" : "Show advanced settings";
         };
 
-        col.Controls.Add(Ui.Caption("Wyze account"));
+        col.Controls.Add(Ui.Caption("Source accounts"));
         col.Controls.Add(_wyzeStatus);
-        var wyze = new Button { Text = "Wyze cameras…", AutoSize = true };
-        wyze.Click += (_, _) => { using var d = new WyzeAccountForm(_app); d.ShowDialog(this); UpdateStatusLabels(); };
-        var forget = new Button { Text = "Forget account", AutoSize = true };
+        var forget = _wyzeForget = new Button { Text = "Forget Wyze account", AutoSize = true };
         forget.Click += (_, _) =>
         {
             if (_app.Settings.Wyze is null) return;
@@ -110,7 +109,7 @@ public sealed class OptionsPanel : UserControl
             _app.SaveNow();
             UpdateStatusLabels();
         };
-        col.Controls.Add(Ui.Row(wyze, forget));
+        col.Controls.Add(Ui.Row(forget));
 
         col.Controls.Add(Ui.Caption("Behaviour"));
         col.Controls.AddRange(new Control[] { _startup, _minimized, _autoCam, _onDemand, _hotkeys });
@@ -176,7 +175,7 @@ public sealed class OptionsPanel : UserControl
         Disposed += (_, _) => _engineTimer.Dispose();
         _resolution.AccessibleName = "Output size";
         _fps.AccessibleName = "Frame rate";
-        _quality.AccessibleName = "Background removal quality";
+        _quality.AccessibleName = "Cut-out quality";
         _ffmpeg.AccessibleName = "ffmpeg location";
         _stall.AccessibleName = "Seconds without a picture before reconnecting";
         _startup.CheckedChanged += (_, _) =>
@@ -239,8 +238,9 @@ public sealed class OptionsPanel : UserControl
         _driverRemove.Visible = installed;
 
         _wyzeStatus.Text = _app.Settings.Wyze is { IsComplete: true } w
-            ? $"Signed in as {w.Email}. Camera addresses are refreshed automatically when LiveBackdrop starts."
-            : "Not signed in. Add Wyze cameras directly — no bridge or Docker needed.";
+            ? $"Wyze: signed in as {w.Email}. Camera addresses are refreshed automatically when LiveBackdrop starts."
+            : "No accounts. Adding a Wyze camera asks you to sign in to Wyze.";
+        if (_wyzeForget is not null) _wyzeForget.Visible = _app.Settings.Wyze is not null;
         _ffmpegFound.Text = _app.FfmpegPath is null ? "Not found. Network cameras and video files need it; cameras on this PC don't." : "Using " + _app.FfmpegPath;
     }
 

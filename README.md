@@ -13,12 +13,13 @@ One download, nothing else to install: no OBS, no Docker, no Wyze bridge, and
 no cloud processing. Every frame stays on your computer.
 
 ```
- Foreground camera   Built-in webcam            ▾
- Live background     Wyze – Front porch         ▾
- Background blur     ███░░░░░░░░░  15%
- Background removal  ☑ Enabled
- Automatic recovery  ☑ Enabled
-                     [ Start Virtual Camera ]
+ Main camera   Built-in webcam · Camera on this PC   ▾
+               [ Add main camera… ]
+ Background    Front porch · Wyze camera     Ctrl+Alt+1
+               Street · Stream               Ctrl+Alt+2
+               Beach · Picture · backup      Ctrl+Alt+0
+               [ Add background… ]
+               [ Start virtual camera ]
 ```
 
 * Platforms: Windows 10 (2004+) / Windows 11, x64; **macOS 13+ on Apple Silicon** (see [docs/MAC.md](docs/MAC.md))
@@ -31,18 +32,18 @@ Features
 
 | | |
 |---|---|
-| **Live backgrounds** | Wyze cameras, any RTSP or HTTP camera, any camera Windows supports, or a video/image file. |
+| **Backgrounds** | A camera on your network (ONVIF), a Wyze camera, any RTSP or HTTP stream, a camera on this computer, or a video or picture. |
 | **Empty-room pictures** | A countdown gives you time to step out of view, then LiveBackdrop photographs the empty room. Like a green screen, it then knows exactly what to remove: it cleans up what the AI gets wrong and copes with your shadow and the camera's auto-exposure. Keep several (morning, evening, lamp on…): the best match is picked automatically, and LiveBackdrop suggests a new one when the room looks different at a new time of day. It never asks while a meeting app is using the camera. |
 | **Automatic cut-out method** | Uses the empty room alone when it agrees closely with the AI (much faster, with the AI spot-checking every couple of seconds), both together when they disagree, and the AI alone when no picture matches the room any more. |
 | **Every Windows camera** | Webcams and capture cards, plus cameras that only Windows' newer camera system offers, such as network cameras added in Windows Settings → Cameras. Those are captured directly through Windows' camera API. |
 | **Wyze, built in** | Sign in once and pick cameras. Video streams directly from the camera over your home network through a built-in relay (go2rtc) — no bridge, no Docker. |
-| **Camera discovery** | "Find IP cameras…" scans for ONVIF cameras and resolves their stream addresses after you sign in to the camera. |
+| **Camera discovery** | "A camera on your network" scans for ONVIF cameras and resolves their stream addresses after you sign in to the camera. |
 | **Own virtual camera** | "LiveBackdrop Camera", a native DirectShow driver in 64- and 32-bit builds. Installing it is one Windows administrator prompt, from inside the app. |
 | **AI background removal** | Robust Video Matting, run locally with ONNX Runtime on any DirectX 12 GPU (NVIDIA, AMD, Intel) or the CPU. It's a *video* matting model, so hair and edges stay stable between frames. |
 | **Look controls** | Background blur, brightness, contrast, saturation and warmth; brightness/saturation for you; edge smoothing and softness; mirror. All apply live. |
-| **Switch mid-meeting** | Tray menu or global hotkeys: **Ctrl+Alt+1…9** pick a background camera, **Ctrl+Alt+0** the fallback image, **Ctrl+Alt+R** toggles removal, **Ctrl+Alt+B** is "be right back". |
+| **Switch mid-meeting** | Tray menu or global hotkeys: **Ctrl+Alt+1…9** pick a background, **Ctrl+Alt+0** the backup, **Ctrl+Alt+R** turns the cut-out on or off, **Ctrl+Alt+B** is "be right back". |
 | **Automatic recovery** | Dropped or frozen streams are detected (stall watchdog) and reconnected with exponential backoff, independently for your camera and the background. |
-| **Static fallback** | While the live background is down, your chosen image (or a neutral gradient) is shown instead, and you're notified when it drops and comes back. |
+| **Backup** | While a background is down, the backup (a picture or video you choose, or a neutral gradient) is shown instead, and you're notified when it drops and comes back. |
 | **Light on your PC** | The AI looks only at the area around you, at a size that keeps the detail on you, and skips frames where nothing moved. Sitting at a desk, that's typically half the work or less. Blur, colour and blending run on the GPU, and the AI can use the NPU on Copilot+ PCs (Options). |
 | **Lit like you're there** | Your brightness and colour follow the scene behind you a little (warmer in front of a sunset, dimmer at dusk), eased in so passing clouds don't flicker. |
 | **Window depth** | The scene shifts a little when you move your head, so it reads as a real view behind you rather than a flat picture. |
@@ -66,18 +67,20 @@ On a Mac, see [docs/MAC.md](docs/MAC.md). On Windows:
    **Options**. To do it by hand instead:
 2. Click **Start Virtual Camera**. The first time, LiveBackdrop offers to add
    **LiveBackdrop Camera** to Windows; approve the administrator prompt once.
-3. The first time you use background removal it offers a one-time 15 MB model
+3. The first time you use the cut-out it offers a one-time 15 MB model
    download (checked against a pinned SHA-256).
-4. Add cameras: **Wyze…** for Wyze cameras, **Find IP cameras…** for
-   ONVIF cameras, or **Cameras…** to add your webcam or any stream by address.
-5. Pick your **foreground camera** and **live background**. In your meeting
+4. Choose the **main camera**, the one pointed at you, on the **Main camera**
+   tab. Then, on the **Background** tab, click **Add background…** and say
+   what kind it is: a camera on your network, a Wyze camera, a stream address,
+   a video or picture, or another camera on this PC.
+5. Click the background to use. In your meeting
    app, choose **LiveBackdrop Camera**. From then on LiveBackdrop starts by
    itself whenever an app opens the camera (turn this off under **Options**
    to keep it running all the time).
 
 ### Wyze cameras
 
-Choose **Wyze…**, sign in with your Wyze email and password plus a free Wyze
+Click **Add background…** (or **Add main camera…**), choose **A Wyze camera**, sign in with your Wyze email and password plus a free Wyze
 **API key ID and API key** (from the
 [Wyze developer console](https://developer-api-console.wyze.com/#/apikey/view)
 — Wyze requires these for any third-party sign-in), and tick the cameras you
@@ -135,7 +138,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). In short:
 webcam ─ffmpeg─► ResilientFrameSource ─► segmentation thread ─(frame+mask)─┐
                                                                             ├─► render thread ─► shared memory ─► LiveBackdrop Camera
 Wyze cam ─go2rtc─ffmpeg─► ResilientFrameSource ─► blur / colour ────────────┘        (30 fps)    └─► preview      (DirectShow DLL in Zoom/Teams/…)
-                         └─ offline? ─► fallback image
+                         └─ offline? ─► the backup
 ```
 
 Making a release
