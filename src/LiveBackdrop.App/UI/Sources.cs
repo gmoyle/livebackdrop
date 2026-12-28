@@ -1,4 +1,5 @@
 using LiveBackdrop.Core.Config;
+using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Discovery;
 using LiveBackdrop.Host;
 
@@ -81,6 +82,7 @@ internal static class Sources
         SourceKind kind;
         var before = app.Settings.Cameras.Select(c => c.Id).ToHashSet();
         var known = app.Settings.Cameras.Select(c => c.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        app.Log.Info($"Add a {RoleName(role)}: choosing the kind");
         using (var pick = new AddSourceForm(role, async ct => (await new CameraDiscoveryService(app.Log).DiscoverAsync(ct)).Cameras, known))
         {
             if (pick.ShowDialog(owner) != DialogResult.OK || pick.Kind is not { } k) return null;

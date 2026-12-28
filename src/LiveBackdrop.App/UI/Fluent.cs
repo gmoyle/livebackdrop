@@ -220,8 +220,9 @@ internal sealed class Card : FlowLayoutPanel
                 int inner = width - card.Padding.Horizontal;
                 foreach (Control row in card.Controls)
                 {
-                    row.MaximumSize = new Size(inner, 0);
+                    // Fixed-height controls only get a width: a maximum with no height would squash them to nothing.
                     if (row is LabeledSlider or ComboBox or TextBox or ListBox) row.Width = Math.Min(inner, row is ComboBox ? 420 : inner);
+                    else if (row.AutoSize) row.MaximumSize = new Size(inner, 0);
                 }
             }
     }

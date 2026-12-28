@@ -348,12 +348,19 @@ public sealed class MainForm : Form
         banner.Controls.Add(row);
         void Fit()
         {
+            // The text wraps to what the buttons leave, so a narrow window doesn't cut it off.
+            if (row.Controls.Count > 0 && row.Controls[0] is Label text && banner.Width > 0)
+            {
+                int buttons = row.Controls.Cast<Control>().Skip(1).Sum(c => c.Width + c.Margin.Horizontal);
+                text.MaximumSize = new Size(Math.Max(120, banner.ClientSize.Width - banner.Padding.Horizontal - buttons - text.Margin.Horizontal - 4), 0);
+            }
             row.Location = new Point(banner.Padding.Left, banner.Padding.Top);
             int h = row.PreferredSize.Height + banner.Padding.Vertical;
             if (banner.Height != h) banner.Height = h;
         }
         row.SizeChanged += (_, _) => Fit();
         banner.VisibleChanged += (_, _) => Fit();
+        banner.Resize += (_, _) => Fit();
         Fit();
     }
 
