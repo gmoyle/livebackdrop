@@ -19,11 +19,14 @@ public sealed class MainForm : Form
     private readonly AppController _app;
     private readonly PreviewControl _preview = new() { Dock = DockStyle.Fill };
     private readonly ComboBox _foreground = new() { AccessibleName = "Main camera", DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
-    private readonly ListBox _background = new() { AccessibleName = "Backgrounds", Width = 320, Height = 120, IntegralHeight = false };
+    // One row per background: a radio button uses it, the "…" menu edits it without switching.
+    private readonly TableLayoutPanel _background = new()
+    {
+        AccessibleName = "Backgrounds", ColumnCount = 3, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(4, 2, 4, 2), MinimumSize = new Size(320, 0),
+    };
     private readonly ComboBox _backup = new() { AccessibleName = "Backup", DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
     private readonly Button _mainEdit = new() { Text = "Edit…", AutoSize = true }, _mainRemove = new() { Text = "Remove", AutoSize = true };
-    private readonly Button _bgEdit = new() { Text = "Edit…", AutoSize = true }, _bgRemove = new() { Text = "Remove", AutoSize = true };
-    private readonly Button _bgUp = new() { Text = "Move up", AutoSize = true }, _bgDown = new() { Text = "Move down", AutoSize = true };
     private readonly LabeledSlider _blur = new("Blur", 0, 100, "%");
     private readonly CheckBox _removal = new() { Text = "Cut me out and show the background behind me", AutoSize = true };
     private readonly CheckBox _recovery = new() { Text = "Reconnect a background that drops, by itself", AutoSize = true };
@@ -128,12 +131,11 @@ public sealed class MainForm : Form
         // ---- Background: what appears behind you. Choosing one switches to it, as the tray menu does.
         var background = Ui.Column();
         background.Controls.Add(Ui.Caption("Background"));
-        background.Controls.Add(Ui.Hint("What appears behind you. Click one to use it. During a meeting, its shortcut (shown next to it) switches to it."));
+        background.Controls.Add(Ui.Hint("What appears behind you. Click one to use it; its shortcut does the same during a meeting. The … button (or a right-click) edits, moves or removes it."));
         background.Controls.Add(_background);
         var addBackground = new Button { Text = "Add background…", AutoSize = true };
         addBackground.Click += (_, _) => AddSource(SourceRole.Background);
-        background.Controls.Add(Ui.Row(addBackground, _bgEdit, _bgRemove));
-        background.Controls.Add(Ui.Row(_bgUp, _bgDown));
+        background.Controls.Add(Ui.Row(addBackground));
         background.Controls.Add(Ui.Caption("Backup"));
         background.Controls.Add(Ui.Hint("Shown with Ctrl+Alt+0, and whenever a background drops, until it's back. Any picture or video in your backgrounds can be the backup."));
         background.Controls.Add(_backup);
@@ -205,15 +207,6 @@ public sealed class MainForm : Form
             Own(() => _app.SetForeground((_foreground.SelectedItem as Choice)?.Id));
             UpdateSourceButtons();
         };
-        _background.SelectedIndexChanged += (_, _) =>
-        {
-            if (_loading || _background.SelectedItem is not Choice c) return;
-            // The backup row (or the built-in gradient) means "no other background".
-            Own(() => _app.SetBackground(c.Id is { } id && _app.Settings.FindCamera(id) is { IsBackup: false } ? id : null));
-            UpdateSourceButtons();
-            UpdateDaylight();
-        };
-        _background.DoubleClick += (_, _) => EditSource(SelectedBackground);
         _backup.SelectedIndexChanged += (_, _) =>
         {
             if (_loading) return;
@@ -222,10 +215,6 @@ public sealed class MainForm : Form
         };
         _mainEdit.Click += (_, _) => EditSource(SelectedMain);
         _mainRemove.Click += (_, _) => RemoveSource(SelectedMain);
-        _bgEdit.Click += (_, _) => EditSource(SelectedBackground);
-        _bgRemove.Click += (_, _) => RemoveSource(SelectedBackground);
-        _bgUp.Click += (_, _) => MoveBackground(-1);
-        _bgDown.Click += (_, _) => MoveBackground(+1);
         _removal.CheckedChanged += (_, _) => Effects(s => s.BackgroundRemoval = _removal.Checked);
         _mirror.CheckedChanged += (_, _) => Effects(s => s.MirrorForeground = _mirror.Checked);
         _blur.ValueChanged += (_, _) => Effects(s => s.BackgroundBlurPercent = _blur.Value);
@@ -377,6 +366,8 @@ public sealed class MainForm : Form
         if (disposing)
         {
             _awayTyping.Dispose();
+            _rowTips.Dispose();
+            foreach (var m in _rowMenus) m.Dispose();
             _app.FrameReady -= _preview.Submit;
             _app.StatusChanged -= ShowStatus;
             _app.SettingsChanged -= OnExternalSettingsChange;
@@ -447,36 +438,81 @@ public sealed class MainForm : Form
     }
 
     private const string Gradient = "Built-in gradient";
+    private readonly List<ContextMenuStrip> _rowMenus = new();
+    private readonly ToolTip _rowTips = new();
     private TabControl _tabs = null!;
 
-    /// <summary>The backgrounds in shortcut order, the backup (Ctrl+Alt+0) last. The one in use is selected.</summary>
+    /// <summary>
+    /// The backgrounds in shortcut order, the backup (Ctrl+Alt+0) last. The radio button shows and sets the one
+    /// in use; the "…" menu (or a right-click, or the menu key) edits, moves or removes a row without switching to it.
+    /// </summary>
     private void FillBackgrounds()
     {
         var s = _app.Settings;
-        var list = _app.BackgroundCandidates.Select((c, i) =>
-            new Choice(c.Id, $"{c.Name}  ·  {Sources.KindText(c)}{(i < 9 ? $"    Ctrl+Alt+{i + 1}" : "")}")).ToList();
-        list.Add(s.Backup is { } b
-            ? new Choice(b.Id, $"{b.Name}  ·  {Sources.KindText(b)}  ·  backup    Ctrl+Alt+0")
-            : new Choice(null, $"{Gradient}  ·  backup    Ctrl+Alt+0"));
-        _background.BeginUpdate();
-        _background.Items.Clear();
-        foreach (var c in list) _background.Items.Add(c);
-        _background.SelectedItem = list.FirstOrDefault(c => c.Id is not null && c.Id == s.BackgroundCameraId) ?? list[^1];
-        _background.EndUpdate();
+        var order = _app.BackgroundCandidates;
+        _background.SuspendLayout();
+        // A row's menu may be running the click that rebuilt the list: dispose the old rows once it returns.
+        var old = _background.Controls.Cast<Control>().ToList();
+        var oldMenus = _rowMenus.ToList();
+        _rowMenus.Clear();
+        foreach (var c in old) _background.Controls.Remove(c);
+        if (IsHandleCreated) BeginInvoke(() => { foreach (var c in old) c.Dispose(); foreach (var m in oldMenus) m.Dispose(); });
+        _background.RowStyles.Clear();
+        _background.RowCount = 0;
+        _background.ColumnStyles.Clear();
+        _background.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _background.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _background.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        for (int i = 0; i < order.Count; i++)
+            AddBackgroundRow(order[i], i < 9 ? $"Ctrl+Alt+{i + 1}" : "", order[i].Id == s.BackgroundCameraId, i, order.Count);
+        AddBackgroundRow(s.Backup, "Ctrl+Alt+0", s.BackgroundCameraId is null, -1, order.Count);
+        _background.ResumeLayout();
+    }
+
+    /// <summary>One background: "Garden · Stream   Ctrl+Alt+1   …". A null source is the built-in gradient.</summary>
+    private void AddBackgroundRow(CameraDefinition? source, string shortcut, bool inUse, int index, int count)
+    {
+        bool backup = source is null || source.IsBackup;
+        var label = source is null ? $"{Gradient}  ·  backup"
+            : $"{source.Name}  ·  {Sources.KindText(source)}{(backup ? "  ·  backup" : "")}";
+        // All rows share one container, so Windows groups the radio buttons (arrow keys move between them).
+        var use = new RadioButton { Text = label, AutoSize = true, Checked = inUse, Margin = new Padding(0, 4, 8, 4), AccessibleName = $"{label}, {shortcut}" };
+        use.CheckedChanged += (_, _) =>
+        {
+            if (_loading || !use.Checked) return;
+            // The backup row (or the built-in gradient) means "no other background".
+            Own(() => _app.SetBackground(backup ? null : source!.Id));
+            UpdateDaylight();
+        };
+        var keys = new Label { Text = shortcut, AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(0, 7, 6, 0) };
+        int row = _background.RowCount++;
+        _background.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _background.Controls.Add(use, 0, row);
+        _background.Controls.Add(keys, 1, row);
+        if (source is null) return;
+
+        var menu = new ContextMenuStrip();
+        menu.Items.Add(new ToolStripMenuItem("&Edit…", null, (_, _) => EditSource(source)));
+        if (!backup)
+        {
+            menu.Items.Add(new ToolStripMenuItem("Move &up", null, (_, _) => MoveBackground(source, -1)) { Enabled = index > 0 });
+            menu.Items.Add(new ToolStripMenuItem("Move &down", null, (_, _) => MoveBackground(source, +1)) { Enabled = index < count - 1 });
+        }
+        menu.Items.Add(new ToolStripMenuItem("&Remove…", null, (_, _) => RemoveSource(source)));
+        var more = new Button { Text = "…", Width = 32, Height = 24, Margin = new Padding(0, 2, 0, 2), AccessibleName = $"More for {source.Name}" };
+        more.Click += (_, _) => menu.Show(more, new Point(0, more.Height));
+        _rowTips.SetToolTip(more, "Edit, move or remove");
+        _rowMenus.Add(menu);
+        use.ContextMenuStrip = menu; // right-click, Shift+F10 or the menu key
+        keys.ContextMenuStrip = menu;
+        _background.Controls.Add(more, 2, row);
     }
 
     private CameraDefinition? SelectedMain => _app.Settings.FindCamera((_foreground.SelectedItem as Choice)?.Id);
-    private CameraDefinition? SelectedBackground => _app.Settings.FindCamera((_background.SelectedItem as Choice)?.Id);
 
     private void UpdateSourceButtons()
     {
         _mainEdit.Enabled = _mainRemove.Enabled = SelectedMain is not null;
-        var bg = SelectedBackground;
-        _bgEdit.Enabled = _bgRemove.Enabled = bg is not null;
-        var order = _app.BackgroundCandidates.ToList();
-        int i = bg is null ? -1 : order.IndexOf(bg);
-        _bgUp.Enabled = i > 0;
-        _bgDown.Enabled = i >= 0 && i < order.Count - 1;
     }
 
     private void AddSource(SourceRole role)
@@ -504,9 +540,8 @@ public sealed class MainForm : Form
         LoadFromSettings();
     }
 
-    private void MoveBackground(int delta)
+    private void MoveBackground(CameraDefinition bg, int delta)
     {
-        if (SelectedBackground is not { } bg) return;
         _app.MoveSource(bg.Id, delta);
         LoadFromSettings();
     }

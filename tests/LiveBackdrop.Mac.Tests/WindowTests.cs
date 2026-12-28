@@ -139,12 +139,25 @@ public sealed class WindowTests : IDisposable
         Assert.DoesNotContain(main.Items.Cast<object>(), i => i.ToString()!.StartsWith("Garden"));
         tabs.SelectedIndex = 1;
         Dispatch();
-        var backgrounds = w.GetLogicalDescendants().OfType<ListBox>().First(l => Avalonia.Automation.AutomationProperties.GetName(l) == "Backgrounds");
-        var rows = backgrounds.Items.Cast<object>().Select(i => i.ToString()!).ToList();
-        Assert.StartsWith("Garden", rows[0]);
-        Assert.Contains("⌃⌥1", rows[0]);
-        Assert.Contains("backup", rows[^1]);
-        Assert.DoesNotContain(rows, r => r.StartsWith("FaceTime"));
+        var rows = w.GetLogicalDescendants().OfType<RadioButton>().Where(r => r.GroupName == "background").ToList();
+        var names = rows.Select(r => Avalonia.Automation.AutomationProperties.GetName(r)!).ToList();
+        Assert.StartsWith("Garden", names[0]);
+        Assert.EndsWith("⌃⌥1", names[0]);
+        Assert.Contains("backup", names[^1]);
+        Assert.DoesNotContain(names, n => n.StartsWith("FaceTime"));
+
+        // The radio button shows and sets the background in use.
+        Assert.True(rows[^1].IsChecked);                      // nothing chosen yet: the backup
+        rows[0].IsChecked = true;
+        Dispatch();
+        var garden = _app.Settings.Backgrounds.First(c => c.Name == "Garden").Id;
+        Assert.Equal(garden, _app.Settings.BackgroundCameraId);
+
+        // A row's "…" menu (edit, move, remove) is separate from using it: it has its own button and switches nothing.
+        var more = w.GetLogicalDescendants().OfType<Button>().First(b => Avalonia.Automation.AutomationProperties.GetName(b) == "More for Garden");
+        Assert.NotNull(more.Flyout);
+        Assert.Null(w.GetLogicalDescendants().OfType<Button>().FirstOrDefault(b => Avalonia.Automation.AutomationProperties.GetName(b)?.StartsWith("More for Built-in") == true));
+        Assert.Equal(garden, _app.Settings.BackgroundCameraId);
         w.Close();
     }
 
