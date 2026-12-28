@@ -117,19 +117,24 @@ public sealed class ScreenTests : IDisposable
         bool ok = WaitUntil(() =>
         {
             if (_app!.HasExited) throw new Xunit.Sdk.XunitException("The app exited. Log: " + Log());
-            var top = _app.GetAllTopLevelWindows(automation);
-            // A dialog that belongs to a window is listed under that window, not on its own.
-            found = top.FirstOrDefault(w => w.Title == title)
-                ?? top.SelectMany(w => w.FindAllChildren(cf => cf.ByControlType(ControlType.Window))).Select(e => e.AsWindow()).FirstOrDefault(w => w.Title == title);
+            // A dialog that belongs to a window is listed under that window in UI Automation, so look
+            // on the desktop and one level under each of its windows, by title.
+            var desktop = automation.GetDesktop();
+            found = desktop.FindFirstChild(cf => cf.ByControlType(ControlType.Window).And(cf.ByName(title)))?.AsWindow()
+                ?? desktop.FindAllChildren(cf => cf.ByControlType(ControlType.Window))
+                    .Select(w => w.FindFirstChild(cf => cf.ByControlType(ControlType.Window).And(cf.ByName(title))))
+                    .FirstOrDefault(w => w is not null)?.AsWindow();
             return found is not null;
         }, timeout);
         if (!ok && shotIfMissing is not null)
         {
             // What was on the screen instead, and which windows the app had.
             try { Capture.Screen().ToFile(Path.Combine(_shots, shotIfMissing + ".png")); } catch { }
-            try { _out.WriteLine("Windows: " + string.Join(", ", _app!.GetAllTopLevelWindows(automation).Select(w => $"'{w.Title}'"))); } catch { }
         }
-        Assert.True(ok, $"Window '{title}' didn't appear. Log: {Log()}");
+        string seen = "";
+        if (!ok)
+            try { seen = string.Join(", ", automation.GetDesktop().FindAllChildren(cf => cf.ByControlType(ControlType.Window)).Select(w => $"'{w.Name}'")); } catch (Exception ex) { seen = ex.Message; }
+        Assert.True(ok, $"Window '{title}' didn't appear. Windows on screen: {seen}. Log: {Log()}");
         found!.Focus();
         return found;
     }
