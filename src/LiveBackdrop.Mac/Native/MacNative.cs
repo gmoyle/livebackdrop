@@ -56,6 +56,7 @@ internal static unsafe partial class MacNative
     // Cameras
     [LibraryImport(Lib)] public static partial int lb_cameras_json(byte* buf, int capacity);
     [LibraryImport(Lib)] public static partial int lb_camera_authorization();
+    [LibraryImport(Lib)] public static partial int lb_settings_window(double* x, double* y, double* w, double* h);
     [LibraryImport(Lib)] public static partial void lb_camera_request(delegate* unmanaged<IntPtr, int, void> callback, IntPtr context);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     public static partial IntPtr lb_capture_open(string deviceId, int width, int height, int fps,

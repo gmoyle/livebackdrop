@@ -874,39 +874,48 @@ internal sealed class MainWindow : Window
 
     private CancellationTokenSource? _installWait;
 
-    /// <summary>Installs the camera extension and waits for macOS to load it. True when it's ready.</summary>
+    /// <summary>
+    /// Installs the camera extension and waits for macOS to load it. True when it's ready.
+    /// Says "allow it" only while macOS really is waiting for approval; when macOS has added the
+    /// camera but this copy of LiveBackdrop can't see it (macOS swapped the camera under a running
+    /// app), offers to reopen LiveBackdrop instead of waiting for a switch that's already on.
+    /// </summary>
     public async Task<bool> InstallCameraAsync()
     {
         _start.IsEnabled = false;
         try
         {
             var message = await _app.InstallCameraDriverAsync();
-            if (!Platform.MacVirtualCamera.WaitingForApproval && message is not null)
+            bool approving = Platform.MacVirtualCamera.WaitingForApproval;
+            if (!approving && message is not null)
             {
                 await Dialogs.InfoAsync(this, "LiveBackdrop Camera", message);
                 return false;
             }
-            // macOS loads it a moment after it's allowed, however long the person takes to find the switch.
             _installWait?.Cancel();
             using var wait = _installWait = new CancellationTokenSource();
-            var openSettings = ("Open System Settings", (Action)(() => OpenUrl("x-apple.systempreferences:com.apple.LoginItems-Settings.extension")));
+            var openSettings = ("Open System Settings", (Action)(() => CameraApproval.Show(this)));
             var stop = ("Stop waiting", (Action)(() => wait.Cancel()));
-            var started = DateTime.UtcNow;
-            bool nudged = false;
-            if (Platform.MacVirtualCamera.WaitingForApproval)
-                ShowBanner("camera", message ?? "Allow LiveBackdrop Camera in System Settings › General › Login Items & Extensions › Camera Extensions.", openSettings, stop);
+            if (approving)
+            {
+                ShowBanner("camera", "Turn LiveBackdrop on in System Settings, under Camera Extensions. The guide shows where.", openSettings, stop);
+                CameraApproval.Show(this);
+            }
+            // While macOS waits for the switch, wait as long as it takes. Once macOS says it's done,
+            // the camera appears within a few seconds, or this app needs reopening to see it.
+            DateTime? doneAt = approving ? null : DateTime.UtcNow;
             while (_app.VirtualCameraNeedsDriver && !wait.IsCancellationRequested)
             {
                 try { await Task.Delay(500, wait.Token); } catch (OperationCanceledException) { break; }
-                if (!nudged && DateTime.UtcNow - started > TimeSpan.FromMinutes(1) && _bannerFor == "camera")
-                {
-                    nudged = true;
-                    ShowBanner("camera", "Still waiting for you to allow LiveBackdrop Camera: System Settings › General › Login Items & Extensions › Camera Extensions, then switch LiveBackdrop on.", openSettings, stop);
-                }
+                if (doneAt is null && !Platform.MacVirtualCamera.WaitingForApproval) doneAt = DateTime.UtcNow;
+                if (doneAt is { } t && DateTime.UtcNow - t > TimeSpan.FromSeconds(10)) break;
             }
             if (_installWait == wait) _installWait = null;
+            CameraApproval.Dismiss();
             bool ready = !_app.VirtualCameraNeedsDriver;
             if (ready) HideBanner("camera");
+            else if (doneAt is not null && !wait.IsCancellationRequested)
+                ShowBanner("camera", "LiveBackdrop Camera is on, but LiveBackdrop has to reopen to use it.", ("Reopen LiveBackdrop", App.Relaunch));
             else ShowBanner("camera", "LiveBackdrop Camera isn't allowed yet, so meeting apps can't see it.", ("Install…", () => _ = InstallCameraAsync()));
             _options.LoadFromSettings();
             return ready;

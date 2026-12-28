@@ -49,6 +49,7 @@ done
 fill() { sed -e "s|__APP_ID__|$APP_ID|g" -e "s|__EXT_ID__|$EXT_ID|g" -e "s|__VERSION__|$VERSION|g" -e "s|__GROUP__|$GROUP|g" "$1"; }
 fill "$BUNDLE/App-Info.plist" > "$APP/Contents/Info.plist"
 "$ROOT/scripts/make-icon.sh" "$APP/Contents/Resources/AppIcon.icns"
+cp "$BUNDLE/AppIcon.png" "$APP/Contents/Resources/AppIcon.png"   # for the camera approval guide
 
 EXT="$APP/Contents/Library/SystemExtensions/$EXT_ID.systemextension"
 mkdir -p "$EXT/Contents/MacOS"

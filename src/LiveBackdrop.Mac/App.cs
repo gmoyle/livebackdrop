@@ -293,6 +293,28 @@ internal sealed class App : Application
         _window.Activate();
     }
 
+    /// <summary>
+    /// Quits and opens LiveBackdrop again: macOS shows a camera that was swapped under a running
+    /// app only to apps opened after the swap.
+    /// </summary>
+    public static void Relaunch()
+    {
+        // Contents/MacOS/LiveBackdrop → LiveBackdrop.app
+        var bundle = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Environment.ProcessPath ?? "")!, "..", ".."));
+        if (!bundle.EndsWith(".app", StringComparison.OrdinalIgnoreCase)) { Log.Warn("Can't reopen: not running from an app bundle."); return; }
+        Log.Info("Reopening LiveBackdrop so it sees LiveBackdrop Camera");
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh") { UseShellExecute = false };
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("sleep 1; /usr/bin/open \"$0\"");
+            psi.ArgumentList.Add(bundle);
+            System.Diagnostics.Process.Start(psi);
+        }
+        catch (Exception ex) { Log.Warn("Couldn't reopen LiveBackdrop: " + ex.Message); return; }
+        _current?.Shutdown();
+    }
+
     private void Shutdown()
     {
         if (Quitting) return;

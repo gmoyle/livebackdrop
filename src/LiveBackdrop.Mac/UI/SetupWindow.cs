@@ -104,10 +104,12 @@ internal sealed class SetupWindow : Window
         {
             bool done = !_app.VirtualCameraNeedsDriver;
             state.Text = done ? "✓ LiveBackdrop Camera is ready."
-                : MacVirtualCamera.WaitingForApproval ? "Now allow it: System Settings › General › Login Items & Extensions › Camera Extensions, then switch LiveBackdrop on."
+                : MacVirtualCamera.WaitingForApproval ? "Now turn LiveBackdrop on in System Settings, under Camera Extensions. The guide beside it shows where."
                 : "macOS asks you to allow it once.";
             install.IsVisible = !done;
         }
+        var reopen = Ui.Button("Reopen LiveBackdrop", App.Relaunch);
+        reopen.IsVisible = false;
         install.Click += async (_, _) =>
         {
             install.IsEnabled = false;
@@ -117,10 +119,24 @@ internal sealed class SetupWindow : Window
             else
             {
                 Update();
-                if (MacVirtualCamera.WaitingForApproval) MainWindow.OpenUrl("x-apple.systempreferences:com.apple.LoginItems-Settings.extension");
-                // Wait as long as it takes to find the switch, while this window is open.
-                while (_app.VirtualCameraNeedsDriver && IsVisible && _index == 0) await Task.Delay(500);
+                if (MacVirtualCamera.WaitingForApproval) CameraApproval.Show(this);
+                // Wait as long as it takes to find the switch. Once macOS says it's done, the camera
+                // appears within seconds, or this copy needs reopening to see it.
+                DateTime? doneAt = MacVirtualCamera.WaitingForApproval ? null : DateTime.UtcNow;
+                while (_app.VirtualCameraNeedsDriver && IsVisible && _index == 0)
+                {
+                    await Task.Delay(500);
+                    if (doneAt is null && !MacVirtualCamera.WaitingForApproval) doneAt = DateTime.UtcNow;
+                    if (doneAt is { } t && DateTime.UtcNow - t > TimeSpan.FromSeconds(10)) break;
+                }
+                CameraApproval.Dismiss();
                 Update();
+                if (_app.VirtualCameraNeedsDriver && doneAt is not null)
+                {
+                    state.Text = "LiveBackdrop Camera is on, but LiveBackdrop has to reopen to use it.";
+                    install.IsVisible = false;
+                    reopen.IsVisible = true;
+                }
             }
             install.IsEnabled = true;
         };
@@ -128,7 +144,7 @@ internal sealed class SetupWindow : Window
         return Page(
             Para("LiveBackdrop puts a live camera feed of your choice behind you — your garden, a window, the beach — and shows the result as a camera called \"LiveBackdrop Camera\" in Zoom, Teams, Meet, FaceTime and any other app."),
             Para("Everything happens on this Mac. Nothing is sent to the cloud."),
-            Ui.Caption("Add the camera"), state, install,
+            Ui.Caption("Add the camera"), state, install, reopen,
             Ui.Hint("If LiveBackdrop isn't in your Applications folder, move it there first: macOS only adds cameras from apps in Applications."));
     }
 

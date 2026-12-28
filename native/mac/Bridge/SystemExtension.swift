@@ -9,6 +9,8 @@ final class ExtensionRequest: NSObject, OSSystemExtensionRequestDelegate {
     static var pending: Set<ExtensionRequest> = []
     let callback: LbResultCallback
     let context: UnsafeMutableRawPointer?
+    /// Set when the same camera is already on, so the request was stopped on purpose.
+    var alreadyInstalled = false
 
     init(callback: @escaping LbResultCallback, context: UnsafeMutableRawPointer?) {
         self.callback = callback
@@ -19,8 +21,18 @@ final class ExtensionRequest: NSObject, OSSystemExtensionRequestDelegate {
         message.withCString { callback(context, code, $0) }
     }
 
+    /// Replace only a different version, or one macOS is removing (its app was moved or deleted).
+    /// Replacing the same version again leaves the old copy "waiting to uninstall on reboot" each
+    /// time, and running apps stop seeing the camera until they're reopened.
     func request(_ request: OSSystemExtensionRequest, actionForReplacingExtension existing: OSSystemExtensionProperties,
-                 withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction { .replace }
+                 withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
+        let same = existing.bundleVersion == ext.bundleVersion && existing.bundleShortVersion == ext.bundleShortVersion
+        if same && existing.isEnabled && !existing.isUninstalling && !existing.isAwaitingUserApproval {
+            alreadyInstalled = true
+            return .cancel
+        }
+        return .replace
+    }
 
     func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
         report(1, "Allow LiveBackdrop Camera in System Settings → General → Login Items & Extensions → Camera Extensions.")
@@ -33,6 +45,11 @@ final class ExtensionRequest: NSObject, OSSystemExtensionRequestDelegate {
 
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
         let e = error as NSError
+        if alreadyInstalled {
+            report(0, "LiveBackdrop Camera is already on.")
+            Self.pending.remove(self)
+            return
+        }
         var message = e.localizedDescription
         if e.domain == OSSystemExtensionErrorDomain, let code = OSSystemExtensionError.Code(rawValue: e.code) {
             switch code {

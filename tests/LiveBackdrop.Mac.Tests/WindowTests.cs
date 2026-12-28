@@ -294,6 +294,18 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void Camera_approval_guide_shows_the_switch_to_turn_on()
+    {
+        var g = new CameraApproval();
+        g.Show();
+        Dispatch();
+        Assert.True(g.Topmost);
+        Assert.Contains(g.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "LiveBackdrop");
+        Assert.Contains(g.GetLogicalDescendants().OfType<Border>(), b => Avalonia.Automation.AutomationProperties.GetName(b) == "Example: LiveBackdrop with its switch on");
+        g.Close();
+    }
+
+    [AvaloniaFact]
     public void Other_windows_open()
     {
         foreach (var w in new Window[] { new WyzeWindow(_app, SourceRole.Main), new WyzeWindow(_app), new CleanPlateWindow(_app) })

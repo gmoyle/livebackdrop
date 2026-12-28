@@ -1,5 +1,6 @@
 import Foundation
 import Carbon
+import CoreGraphics
 import ServiceManagement
 
 // ---- Global hotkeys (Carbon: no Accessibility permission needed) ----------
@@ -65,4 +66,23 @@ public func lb_login_item_set(_ on: Int32) -> Int32 {
         fail(error.localizedDescription)
         return -1
     }
+}
+
+/// Where System Settings' window is on screen (top-left origin, points), so the approval guide
+/// can sit beside it. Window positions need no permission; their titles aren't read. 0 if none.
+@_cdecl("lb_settings_window")
+public func lb_settings_window(_ x: UnsafeMutablePointer<Double>, _ y: UnsafeMutablePointer<Double>,
+                               _ w: UnsafeMutablePointer<Double>, _ h: UnsafeMutablePointer<Double>) -> Int32 {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return 0 }
+    let windows = list.filter {
+        ($0[kCGWindowOwnerName as String] as? String) == "System Settings" && ($0[kCGWindowLayer as String] as? Int) == 0
+    }
+    var best: CGRect? = nil
+    for win in windows {
+        guard let b = win[kCGWindowBounds as String] as? [String: Any], let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { continue }
+        if best == nil || r.width * r.height > best!.width * best!.height { best = r }
+    }
+    guard let r = best else { return 0 }
+    x.pointee = r.origin.x; y.pointee = r.origin.y; w.pointee = r.width; h.pointee = r.height
+    return 1
 }
