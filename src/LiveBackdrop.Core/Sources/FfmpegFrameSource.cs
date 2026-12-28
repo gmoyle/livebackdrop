@@ -38,6 +38,7 @@ public sealed class FfmpegFrameSource : IFrameSource
             RedirectStandardInput = false,
             CreateNoWindow = true,
         };
+        FfmpegLocator.PrepareEnvironment(psi); // HTTPS streams on the Mac
         foreach (var a in _args) psi.ArgumentList.Add(a);
 
         Process p;
