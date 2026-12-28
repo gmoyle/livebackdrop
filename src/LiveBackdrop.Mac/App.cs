@@ -40,9 +40,9 @@ internal sealed class App : Application
     private readonly NativeMenu _menu = new();
     private readonly NativeMenuItem _cameraItem = new();
     private readonly NativeMenuItem _backgroundItem = new("Background") { Menu = new NativeMenu() };
-    private readonly NativeMenuItem _removalItem = new("Cut me out") { ToggleType = NativeMenuItemToggleType.CheckBox };
-    private readonly NativeMenuItem _mainItem = new("Main camera: none") { IsEnabled = false };
-    private readonly NativeMenuItem _awayItem = new("Be right back") { ToggleType = NativeMenuItemToggleType.CheckBox };
+    private readonly NativeMenuItem _removalItem = new("Cut Me Out") { ToggleType = NativeMenuItemToggleType.CheckBox };
+    private readonly NativeMenuItem _mainItem = new("Main Camera") { Menu = new NativeMenu() };
+    private readonly NativeMenuItem _awayItem = new("Be Right Back") { ToggleType = NativeMenuItemToggleType.CheckBox };
     private readonly NativeMenuItem _updateItem = new() { IsVisible = false };
     private readonly NativeMenuItem _statusItem = new() { IsEnabled = false };
     private DispatcherTimer? _updateTimer;
@@ -112,10 +112,10 @@ internal sealed class App : Application
         _liveIcon = MenuBarIcon.Create(MenuBarIcon.State.Live);
         _warnIcon = MenuBarIcon.Create(MenuBarIcon.State.Warning);
 
-        var open = new NativeMenuItem("Open LiveBackdrop…");
+        var open = new NativeMenuItem("Open LiveBackdrop");
         open.Click += (_, _) => ShowWindow();
         var settings = new NativeMenuItem("Settings…") { Gesture = new KeyGesture(Key.OemComma, KeyModifiers.Meta) };
-        settings.Click += (_, _) => { ShowWindow(); _window!.ShowSettings(); };
+        settings.Click += (_, _) => { _window ??= new MainWindow(_app); _window.ShowSettings(); };
         _cameraItem.Click += (_, _) => _ = ToggleCameraAsync();
         _removalItem.Click += (_, _) => ToggleRemoval();
         _awayItem.Click += (_, _) => _app.ToggleAway();
@@ -123,15 +123,17 @@ internal sealed class App : Application
         var quit = new NativeMenuItem("Quit LiveBackdrop") { Gesture = new KeyGesture(Key.Q, KeyModifiers.Meta) };
         quit.Click += (_, _) => Shutdown();
 
+        // As a Mac menu bar menu reads: the state, the things you do in a meeting, then the app itself.
         _menu.Items.Add(_statusItem);
-        _menu.Items.Add(open);
-        _menu.Items.Add(settings);
-        _menu.Items.Add(_cameraItem);
         _menu.Items.Add(new NativeMenuItemSeparator());
         _menu.Items.Add(_backgroundItem);
         _menu.Items.Add(_mainItem);
         _menu.Items.Add(_removalItem);
         _menu.Items.Add(_awayItem);
+        _menu.Items.Add(_cameraItem);
+        _menu.Items.Add(new NativeMenuItemSeparator());
+        _menu.Items.Add(open);
+        _menu.Items.Add(settings);
         _menu.Items.Add(new NativeMenuItemSeparator());
         _menu.Items.Add(_updateItem);
         _menu.Items.Add(quit);
@@ -153,14 +155,25 @@ internal sealed class App : Application
     private void RefreshMenu()
     {
         bool keys = _app.Settings.EnableHotkeys;
-        _cameraItem.Header = _app.VirtualCameraOn ? "Stop virtual camera" : "Start virtual camera";
+        _cameraItem.Header = _app.VirtualCameraOn ? "Turn Camera Off" : "Turn Camera On";
         _removalItem.IsChecked = _app.Settings.BackgroundRemoval;
         _removalItem.Gesture = keys ? new KeyGesture(Key.R, KeyModifiers.Control | KeyModifiers.Alt) : null;
         _awayItem.IsChecked = _app.Away;
         _awayItem.Gesture = keys ? new KeyGesture(Key.B, KeyModifiers.Control | KeyModifiers.Alt) : null;
 
-        // Shown, not a menu: switching the main camera mid-meeting is rare, and it's one click in the window.
-        _mainItem.Header = "Main camera: " + (_app.Settings.FindCamera(_app.Settings.ForegroundCameraId)?.Name ?? "none");
+        var mains = _mainItem.Menu!;
+        mains.Items.Clear();
+        foreach (var cam in _app.Settings.MainCameras)
+        {
+            var id = cam.Id;
+            var item = new NativeMenuItem(cam.Name) { ToggleType = NativeMenuItemToggleType.Radio, IsChecked = id == _app.Settings.ForegroundCameraId };
+            item.Click += (_, _) => _app.SetForeground(id);
+            mains.Items.Add(item);
+        }
+        if (mains.Items.Count > 0) mains.Items.Add(new NativeMenuItemSeparator());
+        var addMain = new NativeMenuItem("Add Main Camera…");
+        addMain.Click += (_, _) => { ShowWindow(); _window!.AddMainCamera(); };
+        mains.Items.Add(addMain);
         var sub = _backgroundItem.Menu!;
         sub.Items.Clear();
         int n = 1;
@@ -186,8 +199,8 @@ internal sealed class App : Application
         };
         backup.Click += (_, _) => _app.SetBackground(null);
         sub.Items.Add(backup);
-        var add = new NativeMenuItem("Add background…");
-        add.Click += (_, _) => { ShowWindow(); _window!.ShowBackgrounds(); };
+        var add = new NativeMenuItem("Add Background…");
+        add.Click += (_, _) => { ShowWindow(); _window!.AddBackground(); };
         sub.Items.Add(new NativeMenuItemSeparator());
         sub.Items.Add(add);
         UpdateStatusText();

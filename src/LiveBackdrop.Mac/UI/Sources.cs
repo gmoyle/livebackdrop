@@ -20,6 +20,17 @@ internal enum SourceKind { ThisMac, Network, Wyze, Stream, File }
 /// </summary>
 internal static class Sources
 {
+    /// <summary>The SF Symbol for each kind of source in the chooser.</summary>
+    public static string Symbol(SourceKind kind) => kind switch
+    {
+        SourceKind.ThisMac => "web.camera",
+        SourceKind.Network => "network",
+        SourceKind.Wyze => "video",
+        SourceKind.Stream => "link",
+        SourceKind.File => "photo.on.rectangle",
+        _ => "questionmark.square",
+    };
+
     public static string RoleName(SourceRole role) => role == SourceRole.Main ? "main camera" : "background";
 
     /// <summary>Kinds in the order offered: the likeliest first for each role.</summary>
@@ -114,26 +125,15 @@ internal sealed class AddSourceWindow : Window
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
+        // Large tiles, three to a row, each with its symbol: the kinds read at a glance, as in a Mac
+        // template chooser. They're radio buttons, so the arrow keys and VoiceOver work as before.
         var kinds = Sources.KindsFor(role);
-        var options = new StackPanel { Spacing = 8 };
+        var options = new Avalonia.Controls.Primitives.UniformGrid { Columns = 3 };
         var radios = new List<(RadioButton Radio, SourceKind Kind)>();
         foreach (var k in kinds)
         {
             var (title, hint) = Sources.Describe(k, role);
-            var radio = new RadioButton
-            {
-                GroupName = "kind",
-                IsChecked = radios.Count == 0,
-                Content = new StackPanel
-                {
-                    Spacing = 1,
-                    Children =
-                    {
-                        new TextBlock { Text = title, FontWeight = FontWeight.SemiBold },
-                        new TextBlock { Text = hint, TextWrapping = TextWrapping.Wrap, FontSize = 11.5, Opacity = 0.7, MaxWidth = 400 },
-                    },
-                },
-            };
+            var radio = new KindTile(Sources.Symbol(k), title, hint) { IsChecked = radios.Count == 0 };
             Ui.Name(radio, title);
             radio.DoubleTapped += (_, _) => Close((SourceKind?)k);
             radios.Add((radio, k));
@@ -149,7 +149,7 @@ internal sealed class AddSourceWindow : Window
             : "What should appear behind you?";
         Content = new StackPanel
         {
-            Margin = new Thickness(20), Spacing = 12,
+            Margin = new Thickness(20), Spacing = 12, Width = 600,
             Children =
             {
                 new TextBlock { Text = question, FontSize = 15, FontWeight = FontWeight.SemiBold },
@@ -159,6 +159,46 @@ internal sealed class AddSourceWindow : Window
             },
         };
     }
+}
+
+/// <summary>One choice in the add-source chooser: a symbol, a name and a line about it, in a rounded tile.</summary>
+internal sealed class KindTile : RadioButton
+{
+    public KindTile(string symbol, string title, string hint)
+    {
+        GroupName = "kind";
+        Margin = new Thickness(4);
+        var label = new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+        var line = new TextBlock { Text = hint, TextWrapping = TextWrapping.Wrap, FontSize = 11, LineHeight = 14 };
+        line.Bind(TextBlock.ForegroundProperty, line.GetResourceObservable("LbSecondaryText"));
+        var icon = new SymbolIcon(symbol, 22, 2) { HorizontalAlignment = HorizontalAlignment.Left };
+        icon.Bind(SymbolIcon.ForegroundProperty, icon.GetResourceObservable("LbAccent"));
+        Content = new StackPanel { Spacing = 6, Children = { icon, label, line } };
+        Template = new Avalonia.Controls.Templates.FuncControlTemplate<KindTile>((tile, _) => new Avalonia.Controls.Presenters.ContentPresenter
+        {
+            Name = "PART_ContentPresenter",
+            [!Avalonia.Controls.Presenters.ContentPresenter.ContentProperty] = tile[!ContentProperty],
+            [!Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty] = tile[!BackgroundProperty],
+            [!Avalonia.Controls.Presenters.ContentPresenter.BorderBrushProperty] = tile[!BorderBrushProperty],
+            [!Avalonia.Controls.Presenters.ContentPresenter.BorderThicknessProperty] = tile[!BorderThicknessProperty],
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12),
+            MinHeight = 120,
+        });
+        IsCheckedChanged += (_, _) => Restyle();
+        ActualThemeVariantChanged += (_, _) => Restyle();
+        AttachedToVisualTree += (_, _) => Restyle();
+    }
+
+    private void Restyle()
+    {
+        bool on = IsChecked == true;
+        Background = Find(on ? "LbRowHover" : "LbGroupFill");
+        BorderBrush = Find(on ? "LbAccent" : "LbHairline");
+        BorderThickness = new Thickness(on ? 2 : 1);
+    }
+
+    private IBrush? Find(string key) => this.TryFindResource(key, ActualThemeVariant, out var v) ? v as IBrush : null;
 }
 
 /// <summary>Add or edit one camera on this Mac, stream, or file, with a "Test" button that shows a snapshot.</summary>
