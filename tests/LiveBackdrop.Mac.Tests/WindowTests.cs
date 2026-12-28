@@ -362,9 +362,44 @@ public sealed class WindowTests : IDisposable
         Dispatch();
         Assert.False(look.IsVisible);
         Assert.Equal("Show the Look inspector", Avalonia.Automation.AutomationProperties.GetName(toggle));
-        toggle.IsChecked = true;
+        Assert.False(_app.Settings.LookPanelVisible);
+        w.Close();
+
+        // Hidden is remembered: the next window opens without it.
+        var again = new MainWindow(_app);
+        again.Show();
         Dispatch();
-        Assert.True(look.IsVisible);
+        var look2 = again.GetLogicalDescendants().OfType<Border>().First(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Look");
+        Assert.False(look2.IsVisible);
+        var toggle2 = again.GetLogicalDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+            .First(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Show the Look inspector");
+        toggle2.IsChecked = true;
+        Dispatch();
+        Assert.True(look2.IsVisible);
+        Assert.True(_app.Settings.LookPanelVisible);
+        again.Close();
+    }
+
+    [AvaloniaFact]
+    public void Add_picker_lists_cameras_found_on_the_network()
+    {
+        var garden = new LiveBackdrop.Core.Discovery.DiscoveredCamera("Garden camera", "192.0.2.41", "ONVIF", OnvifServiceUrl: "http://192.0.2.41/onvif/device_service", Details: "Reolink");
+        var saved = new LiveBackdrop.Core.Discovery.DiscoveredCamera("Driveway", "192.0.2.52", "ONVIF", StreamUrl: "rtsp://192.0.2.52/live");
+        var w = new AddSourceWindow(SourceRole.Background,
+            _ => Task.FromResult<IReadOnlyList<LiveBackdrop.Core.Discovery.DiscoveredCamera>>(new[] { garden, saved }),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "rtsp://192.0.2.52/live" });
+        w.Show();
+        Dispatch();
+        var rows = w.GetLogicalDescendants().OfType<SidebarRow>().ToList();
+        var row = Assert.Single(rows); // the one already saved isn't offered again
+        Assert.Equal("Garden camera, found on your network", Avalonia.Automation.AutomationProperties.GetName(row));
+        row.IsChecked = true;
+        Dispatch();
+        Assert.Contains(w.GetLogicalDescendants().OfType<Button>(), b => b.Content as string == "Add Garden camera");
+        // Choosing a kind again puts the button back.
+        w.GetLogicalDescendants().OfType<KindTile>().First().IsChecked = true;
+        Dispatch();
+        Assert.Contains(w.GetLogicalDescendants().OfType<Button>(), b => b.Content as string == "Continue");
         w.Close();
     }
 

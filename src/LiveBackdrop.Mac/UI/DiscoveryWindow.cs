@@ -87,33 +87,47 @@ internal sealed class DiscoveryWindow : Window
         int added = 0, already = 0;
         foreach (var cam in chosen)
         {
-            var def = cam.ToDefinition();
-            if (cam.NeedsStreamResolution)
+            switch (await AddOneAsync(this, _app, cam, _role, text => _status.Text = text))
             {
-                // ONVIF: ask for credentials and resolve the RTSP address.
-                var login = await CredentialsAsync(cam.Name);
-                if (login is not { } l) continue;
-                _status.Text = $"Asking {cam.Name} for its stream address…";
-                try
-                {
-                    var url = await new OnvifClient(AppController.Http).GetStreamUriAsync(cam.OnvifServiceUrl!, l.User, l.Password);
-                    // Store credentials separately (encrypted), not inside the URL.
-                    def.Address = StripUserInfo(url);
-                    def.Username = l.User;
-                    def.ProtectedPassword = string.IsNullOrEmpty(l.Password) ? null : _app.Secrets.Protect(l.Password);
-                }
-                catch (Exception ex)
-                {
-                    await Dialogs.InfoAsync(this, "Couldn't get the stream address", $"{cam.Name}: {ex.Message}");
-                    continue;
-                }
+                case AddOutcome.Added: added++; break;
+                case AddOutcome.AlreadyAdded: already++; break;
             }
-            if (_app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) { already++; continue; }
-            _app.AddSource(def, _role);
-            added++;
         }
         _status.Text = $"Added {added}." + (already > 0 ? $" {already} {(already == 1 ? "was" : "were")} already added, so left as {(already == 1 ? "it was" : "they were")}." : "");
         if (added > 0 && already == 0) Close(); // stay open to say what was skipped
+    }
+
+    internal enum AddOutcome { Added, AlreadyAdded, Skipped }
+
+    /// <summary>
+    /// Saves one camera found on the network in <paramref name="role"/>. An ONVIF camera first asks for its own
+    /// sign-in, then for its stream address. Used here and by the "Found on your network" list in the Add chooser.
+    /// </summary>
+    internal static async Task<AddOutcome> AddOneAsync(Window owner, AppController app, DiscoveredCamera cam, SourceRole role, Action<string>? say = null)
+    {
+        var def = cam.ToDefinition();
+        if (cam.NeedsStreamResolution)
+        {
+            var login = await CredentialsAsync(owner, cam.Name);
+            if (login is not { } l) return AddOutcome.Skipped;
+            say?.Invoke($"Asking {cam.Name} for its stream address…");
+            try
+            {
+                var url = await new OnvifClient(AppController.Http).GetStreamUriAsync(cam.OnvifServiceUrl!, l.User, l.Password);
+                // Store credentials separately (encrypted), not inside the URL.
+                def.Address = StripUserInfo(url);
+                def.Username = l.User;
+                def.ProtectedPassword = string.IsNullOrEmpty(l.Password) ? null : app.Secrets.Protect(l.Password);
+            }
+            catch (Exception ex)
+            {
+                await Dialogs.InfoAsync(owner, "Couldn't get the stream address", $"{cam.Name}: {ex.Message}");
+                return AddOutcome.Skipped;
+            }
+        }
+        if (app.Settings.Cameras.Any(c => string.Equals(c.Address, def.Address, StringComparison.OrdinalIgnoreCase))) return AddOutcome.AlreadyAdded;
+        app.AddSource(def, role);
+        return AddOutcome.Added;
     }
 
     private static string StripUserInfo(string url) =>
@@ -121,7 +135,7 @@ internal sealed class DiscoveryWindow : Window
             ? url.Replace(u.UserInfo + "@", "", StringComparison.Ordinal)
             : url;
 
-    private async Task<(string User, string Password)?> CredentialsAsync(string camera)
+    private static async Task<(string User, string Password)?> CredentialsAsync(Window owner, string camera)
     {
         (string, string)? result = null;
         var user = new TextBox { Width = 240, Text = "admin" };
@@ -141,7 +155,7 @@ internal sealed class DiscoveryWindow : Window
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, ok } },
             },
         };
-        await win.ShowDialog(this);
+        await win.ShowDialog(owner);
         return result;
     }
 }

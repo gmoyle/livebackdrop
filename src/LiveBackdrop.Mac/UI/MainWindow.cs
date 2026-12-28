@@ -185,10 +185,17 @@ internal sealed class MainWindow : Window
         _removal.Theme = FindToggleTheme();
         _removal.Content = Labelled("person.crop.rectangle", "Cut Me Out");
         _inspectorToggle.Content = new SymbolIcon("sidebar.right", 15);
-        _inspectorToggle.IsChecked = true;
+        _inspectorToggle.IsChecked = true; // the saved choice is applied once the layout exists
         Ui.Name(_inspectorToggle, "Hide the Look inspector");
         ToolTip.SetTip(_inspectorToggle, "Show or hide Look");
-        _inspectorToggle.IsCheckedChanged += (_, _) => ShowInspector(_inspectorToggle.IsChecked == true);
+        _inspectorToggle.IsCheckedChanged += (_, _) =>
+        {
+            bool show = _inspectorToggle.IsChecked == true;
+            ShowInspector(show);
+            if (_app.Settings.LookPanelVisible == show) return;
+            _app.Settings.LookPanelVisible = show; // remembered, like the panel's width
+            _app.SaveNow();
+        };
         foreach (var b in new Control[] { _removal, _awayButton, _start, _inspectorToggle })
         {
             b.Height = 28;
@@ -282,6 +289,7 @@ internal sealed class MainWindow : Window
         toolbarRule.Bind(Border.BackgroundProperty, toolbarRule.GetResourceObservable("LbHairline"));
         Grid.SetColumnSpan(toolbarRule, 3);
         content.Children.Add(toolbarRule);
+        if (!_app.Settings.LookPanelVisible) _inspectorToggle.IsChecked = false; // as it was left
 
         var body = new DockPanel();
         DockPanel.SetDock(_sidebar, Dock.Left);
