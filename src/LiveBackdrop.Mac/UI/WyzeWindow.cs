@@ -35,6 +35,8 @@ internal sealed class WyzeWindow : Window
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         _status.MaxWidth = 540;
+        // Under their labels, not centred in the window.
+        foreach (var box in new[] { _email, _password, _apiId, _apiKey }) box.HorizontalAlignment = HorizontalAlignment.Left;
 
         var close = new Button { Content = "Close", IsCancel = true };
         close.Click += (_, _) => Close();

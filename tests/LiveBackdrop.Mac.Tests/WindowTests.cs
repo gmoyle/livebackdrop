@@ -4,7 +4,6 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
-using Avalonia.Themes.Fluent;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Pipeline;
@@ -19,7 +18,7 @@ namespace LiveBackdrop.Mac.Tests;
 
 public sealed class TestApp : Application
 {
-    public override void Initialize() => Styles.Add(new FluentTheme());
+    public override void Initialize() => MacLook.Apply(this); // the same look as the app
 
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<TestApp>().UseHeadless(new AvaloniaHeadlessPlatformOptions());
 }
@@ -233,6 +232,26 @@ public sealed class WindowTests : IDisposable
         var cutOut = w.GetLogicalDescendants().OfType<CheckBox>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == "Cut me out");
         Assert.DoesNotContain(cutOut.GetLogicalAncestors(), a => a is TabControl);
         Assert.Equal(_app.Settings.BackgroundRemoval, cutOut.IsChecked);
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public void Segmented_control_switches_the_page()
+    {
+        var w = new MainWindow(_app);
+        w.Show();
+        var tabs = w.GetLogicalDescendants().OfType<TabControl>().First();
+        var segments = w.GetLogicalDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+            .Where(b => b is not CheckBox and not RadioButton).ToList();
+        Assert.Equal(new[] { "Main camera", "Background", "Look", "Settings" }, segments.Select(b => b.Content as string));
+        Assert.True(segments[0].IsChecked);
+        Click(segments[2]);
+        Dispatch();
+        Assert.Equal(2, tabs.SelectedIndex);
+        Assert.Equal(new bool?[] { false, false, true, false }, segments.Select(b => b.IsChecked));
+        w.ShowSettings();                                   // ⌘, from the menu bar
+        Dispatch();
+        Assert.True(segments[3].IsChecked);
         w.Close();
     }
 

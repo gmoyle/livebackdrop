@@ -5,7 +5,6 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Styling;
-using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using LiveBackdrop.Core.Config;
 using LiveBackdrop.Core.Diagnostics;
@@ -55,7 +54,7 @@ internal sealed class App : Application
     public override void Initialize()
     {
         Name = "LiveBackdrop";
-        Styles.Add(new FluentTheme());
+        MacLook.Apply(this); // Fluent, made to look at home on a Mac
         RequestedThemeVariant = ThemeVariant.Default; // follows Light/Dark in System Settings
     }
 

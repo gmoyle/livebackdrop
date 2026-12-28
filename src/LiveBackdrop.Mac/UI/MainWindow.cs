@@ -190,6 +190,9 @@ internal sealed class MainWindow : Window
         var bottom = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 0), Children = { cutOut, _awayButton, _start } };
         DockPanel.SetDock(bottom, Dock.Bottom);
         right.Children.Add(bottom);
+        var segments = MacLook.Segmented(tabs);
+        DockPanel.SetDock(segments, Dock.Top);
+        right.Children.Add(segments);
         right.Children.Add(tabs);
 
         var bannerRow = new DockPanel { Children = { _bannerButtons, _bannerText } };
@@ -421,11 +424,8 @@ internal sealed class MainWindow : Window
         return frame;
     }
 
-    /// <summary>A tab whose header fits four to a row in the 420-point panel.</summary>
-    private static TabItem Tab(string header, Control content) => new()
-    {
-        Header = header, Content = Ui.Scroll(content), FontSize = 15, Padding = new Thickness(10, 0),
-    };
+    /// <summary>A page of the main window; its header is drawn by the segmented control above the tabs.</summary>
+    private static TabItem Tab(string header, Control content) => new() { Header = header, Content = Ui.Scroll(content) };
 
     /// <summary>
     /// The backgrounds in shortcut order, the backup (⌃⌥0) last. The radio button shows and sets the one
@@ -641,7 +641,8 @@ internal sealed class MainWindow : Window
     private void UpdateAwayButton()
     {
         _awayButton.Content = _app.Away ? "I'm back" : "Be right back";
-        _awayButton.Background = _app.Away ? new SolidColorBrush(Color.FromRgb(230, 160, 30)) : null;
+        // Not away: the theme's own push-button colour (setting null would leave it with no fill at all).
+        if (_app.Away) _awayButton.Background = new SolidColorBrush(Color.FromRgb(230, 160, 30)); else _awayButton.ClearValue(BackgroundProperty);
         // Dark text on the orange in both themes: white on it is hard to read.
         if (_app.Away) _awayButton.Foreground = Brushes.Black; else _awayButton.ClearValue(ForegroundProperty);
     }
