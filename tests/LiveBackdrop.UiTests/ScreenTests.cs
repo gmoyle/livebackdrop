@@ -69,10 +69,11 @@ public sealed class ScreenTests : IDisposable
         Thread.Sleep(500);
 
         // The Add chooser: tiles for the kinds, and what it finds on the network.
-        // Pressed without waiting: the chooser is modal, so pressing it doesn't return until it closes.
+        // Clicked with the mouse: pressing it through UI Automation would wait inside the app until the
+        // modal chooser closed, and the app couldn't answer anything else meanwhile.
         var addButton = main.FindFirstDescendant(cf => cf.ByName("Add a background").And(cf.ByControlType(ControlType.Button)));
         Assert.True(addButton is not null, "No 'Add a background' button.");
-        _ = Task.Run(() => { try { addButton!.AsButton().Invoke(); } catch { } });
+        addButton!.Click();
         var add = WaitForWindow(automation, "Add a background", TimeSpan.FromSeconds(15), "add-not-shown");
         Assert.True(WaitUntil(() => add.FindFirstDescendant(cf => cf.ByName("A video or picture")) is not null), "The Add chooser has no tiles.");
         Thread.Sleep(3500); // the network scan takes a few seconds
@@ -84,7 +85,7 @@ public sealed class ScreenTests : IDisposable
         main.Focus();
         var settingsButton = main.FindFirstDescendant(cf => cf.ByName("Settings").And(cf.ByControlType(ControlType.Button)));
         Assert.True(settingsButton is not null, "No 'Settings' button.");
-        _ = Task.Run(() => { try { settingsButton!.AsButton().Invoke(); } catch { } });
+        settingsButton!.Click();
         var settings = WaitForWindow(automation, "LiveBackdrop settings", TimeSpan.FromSeconds(15), "settings-not-shown");
         foreach (var page in new[] { "General", "Camera", "Accounts", "Advanced" })
         {
