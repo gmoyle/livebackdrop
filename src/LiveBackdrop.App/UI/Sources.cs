@@ -197,11 +197,12 @@ public sealed class AddSourceForm : Form
         if (discover is not null)
         {
             col.Controls.Add(new Label { Text = "Found on your network", AutoSize = true, Font = Fluent.Body(9f, FontStyle.Bold), ForeColor = Fluent.Text, Margin = new Padding(2, 14, 0, 6) });
-            var box = new Card { Padding = new Padding(4), MinimumSize = new Size(3 * 204 - 8, 0), MaximumSize = new Size(3 * 204 - 8, 180), AutoScroll = true };
+            // A fixed height that scrolls: growing to fit and scrolling at once can loop forever in Windows Forms.
+            var box = new Card { Padding = new Padding(4), AutoSize = false, Size = new Size(3 * 204 - 8, 120), AutoScroll = true };
             box.Controls.Add(_found);
             _found.Controls.Add(_foundStatus);
             col.Controls.Add(box);
-            Shown += async (_, _) => await ScanAsync(discover, known, box.MaximumSize.Width - 12);
+            Shown += async (_, _) => await ScanAsync(discover, known, box.Width - 12 - SystemInformation.VerticalScrollBarWidth);
         }
 
         // Windows order: the main button first, then Cancel, at the right.
