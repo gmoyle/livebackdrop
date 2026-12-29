@@ -18,6 +18,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- An AI-generated person, 256x144, gzipped BGR. -->
+    <EmbeddedResource Include="person-256x144.bgr.gz" LogicalName="person" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 

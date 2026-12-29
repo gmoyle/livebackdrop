@@ -3,7 +3,7 @@ on:
   push:
     branches: [try-mac]
 permissions:
-  contents: write   # only to put the pictures and timings on the try-mac-results branch
+  contents: write   # only to put the results on the try-mac-results branch
 jobs:
   try:
     runs-on: macos-15
@@ -13,38 +13,38 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 8.0.x }
-      - run: mkdir -p results
-      - name: Speed trial
-        continue-on-error: true
-        run: |
+      - run: |
+          mkdir -p results
           curl -sSL --fail -o model.onnx https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx
           echo "88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828  model.onnx" | shasum -a 256 -c
-          { sysctl -n machdep.cpu.brand_string hw.ncpu; sw_vers -productVersion; } > results/speed.txt
-          dotnet build try/bench -c Release -o bench-out -v q
-          for m in cpu cpu-fixed coreml coreml-fixed mlprogram-fixed; do dotnet bench-out/bench.dll model.onnx try/person.raw $m >> results/speed.txt 2>&1 || echo "$m failed" >> results/speed.txt; done
+      - name: The new test with the fix, then with the old code
+        continue-on-error: true
+        run: |
+          export LIVEBACKDROP_MODEL="$PWD/model.onnx"; f=src/LiveBackdrop.Core/Segmentation/RvmSegmenter.cs
+          t() { dotnet test tests/LiveBackdrop.Core.Tests -c Release --filter "$1" --logger "console;verbosity=normal" > "results/$2.txt" 2>&1; echo "$2 exit $?" >> results/tests.txt; }
+          t "FullyQualifiedName~AcceleratedCutout|FullyQualifiedName~Rvm_model" fixed
+          cp $f new.cs; cp try/RvmSegmenter.old $f
+          t "FullyQualifiedName~AcceleratedCutout" old
+          cp new.cs $f
       - uses: actions/setup-go@v5
         with: { go-version: '1.27.5', cache: false }
-      - name: Pictures
+      - name: The app itself with the downloadable model
         continue-on-error: true
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         run: |
           scripts/fetch-redist-mac.sh
           scripts/build-mac.sh
-          p="$RUNNER_TEMP/profile"; mkdir -p "$p"; cp try/person.png try/lake.png "$p/"
-          sed "s|PROF|$p|g" try/settings.json > "$p/settings.json"
-          swiftc -o winid try/winid.swift
+          p="$RUNNER_TEMP/profile"; mkdir -p "$p/models"; cp try/person.png try/lake.png "$p/"; cp model.onnx "$p/models/rvm_mobilenetv3_fp32.onnx"
+          sed "s|PROF|$p|g; s|\"SetupCompleted\"|\"PersonFinder\":\"Model\",\"SetupCompleted\"|" try/settings.json > "$p/settings.json"
           export LIVEBACKDROP_DATA_DIR="$p" LB_SHOTS="$PWD/results"
           artifacts/mac/LiveBackdrop.app/Contents/MacOS/LiveBackdrop & pid=$!
-          for i in $(seq 1 75); do
+          swiftc -o winid try/winid.swift
+          for i in $(seq 1 60); do
             sleep 1
-            for want in main chooser settings; do
-              if [ -f "$LB_SHOTS/$want.ready" ]; then
-                rm "$LB_SHOTS/$want.ready"; ./winid $pid >> results/windows.txt
-                id=$(./winid $pid | head -1 | cut -d' ' -f1)
-                screencapture -x -l "$id" "results/$want-screen.png" || echo "capture failed: $want" >> results/windows.txt
-              fi
-            done
-            [ -f "$LB_SHOTS/done" ] && break
+            if [ -f "$LB_SHOTS/main.ready" ]; then
+              ps -o rss=,time= -p $pid > results/app-use.txt
+              screencapture -x -l "$(./winid $pid | head -1 | cut -d' ' -f1)" results/main-screen.png; break
+            fi
           done
           kill $pid || true
           cp "$p"/logs/*.log results/app-log.txt || true
@@ -52,5 +52,5 @@ jobs:
         if: always()
         run: |
           cd results; ls -la; git init -q -b try-mac-results; git add -A
-          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Mac pictures and timings"
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Mac cutout check"
           git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" try-mac-results
