@@ -40,6 +40,8 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
     /// All sizes share these options, and so one GPU device and its memory.
     /// </summary>
     private SessionOptions? _fixed;
+    /// <summary>Where Core ML's prepared models are kept, if anywhere.</summary>
+    private readonly PreparedModels? _prepared;
     private bool _fixedWorks;
     private double _wanted = 1;
     private long _wantedSince;
@@ -57,10 +59,13 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
     /// Try an NPU first (Copilot+ PCs), through any NPU execution provider registered
     /// with ONNX Runtime; falls back to the GPU/CPU if there's none or the model won't run on it.
     /// </param>
-    public RvmSegmenter(string modelPath, int inputWidth, double aspect, bool useGpu, ILogger? log = null, bool preferNpu = false)
+    /// <param name="preparedDirectory">A folder of its own for the models Core ML prepares, so later starts are quick. Mac only.</param>
+    public RvmSegmenter(string modelPath, int inputWidth, double aspect, bool useGpu, ILogger? log = null, bool preferNpu = false, string? preparedDirectory = null)
     {
         _log = log ??= NullLogger.Instance;
         _modelPath = modelPath;
+        if (preparedDirectory is not null && useGpu && OperatingSystem.IsMacOS())
+            _prepared = new PreparedModels(preparedDirectory, PreparedVersion(modelPath));
         _baseWidth = Even(Math.Max(64, inputWidth));
         _baseHeight = Even(Math.Max(64, (int)Math.Round(_baseWidth / aspect)));
 
@@ -159,8 +164,27 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
 
         // On its own, so nothing here still refers to the bytes when they're collected.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        InferenceSession Load() =>
-            new(FixedSizeModel.Create(File.ReadAllBytes(_modelPath), FixedShapes(w, h), "downsample_ratio", RatioAt(w, h)), options);
+        InferenceSession Load()
+        {
+            var model = FixedSizeModel.Create(File.ReadAllBytes(_modelPath), FixedShapes(w, h), "downsample_ratio", RatioAt(w, h));
+            if (_prepared is null) return new(model, options);
+            return _prepared.Load(SizeName(w, h), dir =>
+            {
+                if (dir is null) return new InferenceSession(model, options);
+                using var keeping = CoreMlOptions(dir);
+                return new InferenceSession(model, keeping);
+            });
+        }
+    }
+
+    private static string SizeName(int w, int h) => $"{w}x{h}";
+
+    /// <summary>What Core ML makes depends on macOS, ONNX Runtime and the model.</summary>
+    private static string PreparedVersion(string modelPath)
+    {
+        using var file = File.OpenRead(modelPath);
+        var model = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file))[..12];
+        return $"macos{Environment.OSVersion.Version}-ort{typeof(InferenceSession).Assembly.GetName().Version}-{model}";
     }
 
     /// <summary>The sizes of the network's inputs and outputs. The hidden states are at a half to a sixteenth of its internal size.</summary>
@@ -200,10 +224,13 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
     /// Core ML runs what it can on the GPU and Neural Engine; the rest stays on the CPU.
     /// Only for the model with its sizes built in: given the flexible one, Core ML's cut-out is wrong.
     /// </summary>
-    private static SessionOptions CoreMlOptions()
+    /// <param name="keepIn">Where to keep what it prepares. Must differ for each size.</param>
+    private static SessionOptions CoreMlOptions(string? keepIn = null)
     {
         var coreml = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
-        coreml.AppendExecutionProvider("CoreML", new Dictionary<string, string> { ["ModelFormat"] = "MLProgram", ["MLComputeUnits"] = "ALL" });
+        var how = new Dictionary<string, string> { ["ModelFormat"] = "MLProgram", ["MLComputeUnits"] = "ALL" };
+        if (keepIn is not null) how["ModelCacheDirectory"] = keepIn;
+        coreml.AppendExecutionProvider("CoreML", how);
         return coreml;
     }
 
@@ -232,6 +259,7 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
         _log.Warn("Built-in picture sizes don't work here, going back to flexible ones: " + why.Message);
         _session.Dispose();
         FinishNext();
+        _prepared?.Forget(SizeName(_width, _height));
         _fixed!.Dispose();
         _fixed = null;
         (_session, _provider) = CreateSession(_modelPath, true, _log);

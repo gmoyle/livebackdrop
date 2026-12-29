@@ -28,7 +28,8 @@ public sealed class MacPlatform : IAppPlatform
     {
         if (UsesVision(s)) return new VisionSegmenter(s.BuiltInQuality, s.SegmentationWidth, aspect, log);
         var model = ModelStore.Find(s.ModelPath) ?? throw new FileNotFoundException("The background-removal model hasn't been downloaded yet.");
-        return new RvmSegmenter(model, s.SegmentationWidth, aspect, s.UseGpu, log);
+        return new RvmSegmenter(model, s.SegmentationWidth, aspect, s.UseGpu, log,
+            preparedDirectory: Path.Combine(ModelStore.UserModelDirectory, "coreml"));
     }
 
     // The CPU effects are quick on Apple Silicon, and the frame is copied only within shared memory.
