@@ -55,6 +55,7 @@ public sealed class WyzeAccountForm : Form
         col.Controls.Add(_status);
         var close = new Button { Text = "Close", AutoSize = true, DialogResult = DialogResult.Cancel };
         col.Controls.Add(Ui.Row(_add, close));
+        col.Location = new Point(Padding.Left, Padding.Top); // a form's padding only moves docked controls
         Controls.Add(col);
         CancelButton = close;
         AcceptButton = _signIn;

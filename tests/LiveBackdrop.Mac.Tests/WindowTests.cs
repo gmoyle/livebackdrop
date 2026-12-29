@@ -100,7 +100,7 @@ public sealed class WindowTests : IDisposable
         Assert.Equal("Add a background", w.Title);
         var address = w.GetLogicalDescendants().OfType<TextBox>().First(t => t.IsVisible && t.Width == 300);
         address.Text = "ftp://wrong";
-        Click(FindButton(w, "Test"));
+        Click(FindButton(w, "Add"));
         Dispatch();
         Assert.Contains(w.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("Stream addresses start with") == true);
         w.Close();
@@ -398,17 +398,20 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void Status_line_is_cut_short_not_off_the_edge()
+    public void Status_line_wraps_and_is_never_cut_off()
     {
         var w = new MainWindow(_app) { Width = 960 };
         w.Show();
         Dispatch();
-        var status = w.GetLogicalDescendants().OfType<Grid>().First(g => Avalonia.Automation.AutomationProperties.GetName(g) == "Status");
+        var status = w.GetLogicalDescendants().OfType<WrapPanel>().First(g => Avalonia.Automation.AutomationProperties.GetName(g) == "Status");
         var lines = status.Children.OfType<TextBlock>().ToList();
         foreach (var t in lines) t.Text = "Background: A camera with a very long name indeed · connecting…, showing the backup until it's back";
         Dispatch();
         foreach (var t in lines)
+        {
             Assert.True(t.Bounds.Right <= status.Bounds.Width + 0.5, $"'{t.Text}' runs to {t.Bounds.Right} in a line {status.Bounds.Width} wide");
+            Assert.Equal(Avalonia.Media.TextTrimming.None, t.TextTrimming);
+        }
         w.Close();
     }
 
@@ -417,21 +420,32 @@ public sealed class WindowTests : IDisposable
     {
         var garden = new LiveBackdrop.Core.Discovery.DiscoveredCamera("Garden camera", "192.0.2.41", "ONVIF", OnvifServiceUrl: "http://192.0.2.41/onvif/device_service", Details: "Reolink");
         var saved = new LiveBackdrop.Core.Discovery.DiscoveredCamera("Driveway", "192.0.2.52", "ONVIF", StreamUrl: "rtsp://192.0.2.52/live");
-        var w = new AddSourceWindow(SourceRole.Background,
-            _ => Task.FromResult<IReadOnlyList<LiveBackdrop.Core.Discovery.DiscoveredCamera>>(new[] { garden, saved }),
+        var phone = new LiveBackdrop.Core.Discovery.DiscoveredCamera("Desk webcam", "This Mac", "setup", "cam-1", Kind: CameraKind.MacCamera);
+        var w = new AddSourceWindow(SourceRole.Background, new Func<CancellationToken, Task<IReadOnlyList<LiveBackdrop.Core.Discovery.DiscoveredCamera>>>[]
+            {
+                _ => Task.FromResult<IReadOnlyList<LiveBackdrop.Core.Discovery.DiscoveredCamera>>(new[] { phone }),
+                _ => Task.FromResult<IReadOnlyList<LiveBackdrop.Core.Discovery.DiscoveredCamera>>(new[] { garden, saved }),
+                _ => throw new InvalidOperationException("one search failing doesn't hide the others"),
+            },
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "rtsp://192.0.2.52/live" });
         w.Show();
         Dispatch();
-        var rows = w.GetLogicalDescendants().OfType<SidebarRow>().ToList();
-        var row = Assert.Single(rows); // the one already saved isn't offered again
-        Assert.Equal("Garden camera, found on your network", Avalonia.Automation.AutomationProperties.GetName(row));
-        row.IsChecked = true;
+        List<string?> Radios() => w.GetLogicalDescendants().OfType<RadioButton>().Select(Avalonia.Automation.AutomationProperties.GetName).ToList();
+        Assert.Equal(new[] { "Search for cameras", "Choose it myself" }, Radios()); // asks first
+        Click(FindButton(w, "Continue"));
         Dispatch();
-        Assert.Contains(w.GetLogicalDescendants().OfType<Button>(), b => b.Content as string == "Add Garden camera");
-        // Choosing a kind again puts the button back.
-        w.GetLogicalDescendants().OfType<KindTile>().First().IsChecked = true;
+        Assert.Equal(new[] { "Desk webcam, found", "Garden camera, found", "Have a Wyze camera?" }, Radios()); // the one already saved isn't offered again
+        Assert.False(FindButton(w, "Continue").IsEnabled); // nothing chosen yet
+        w.GetLogicalDescendants().OfType<SidebarRow>().ElementAt(1).IsChecked = true;
         Dispatch();
-        Assert.Contains(w.GetLogicalDescendants().OfType<Button>(), b => b.Content as string == "Continue");
+        Assert.True(FindButton(w, "Add Garden camera").IsEnabled);
+        // Back, and choosing by kind.
+        Click(FindButton(w, "Back"));
+        Dispatch();
+        w.GetLogicalDescendants().OfType<KindTile>().Last().IsChecked = true;
+        Click(FindButton(w, "Continue"));
+        Dispatch();
+        Assert.Contains("A video or picture", Radios());
         w.Close();
     }
 

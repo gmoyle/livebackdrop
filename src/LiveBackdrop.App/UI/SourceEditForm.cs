@@ -102,6 +102,7 @@ public sealed class SourceEditForm : Form
         col.Controls.Add(Ui.Row(_ok, cancel, _anyway));
         AcceptButton = _ok;
         CancelButton = cancel;
+        col.Location = new Point(Padding.Left, Padding.Top); // a form's padding only moves docked controls
         Controls.Add(col);
 
         _test.Click += async (_, _) =>

@@ -11,7 +11,7 @@ public sealed class DiscoveryForm : Form
     private readonly AppController _app;
     private readonly SourceRole _role;
     private readonly ListView _list = new() { AccessibleName = "Cameras found", View = View.Details, FullRowSelect = true, CheckBoxes = true, Dock = DockStyle.Fill };
-    private readonly Label _status = new() { Dock = DockStyle.Top, Height = 44, Padding = new Padding(8), AutoEllipsis = true };
+    private readonly Label _status = new() { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8) };
     private readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = 6, Style = ProgressBarStyle.Marquee, Visible = false, AccessibleName = "Scanning" };
     private readonly Button _scan = new() { Text = "Scan again", AutoSize = true };
     private readonly Button _add = new() { AutoSize = true };
@@ -35,6 +35,9 @@ public sealed class DiscoveryForm : Form
         bar.Controls.AddRange(new Control[] { cancel, _add, _scan });
 
         // What's happening goes at the top, where the eye starts; the list fills the rest.
+        void Fit() => _status.MaximumSize = new Size(ClientSize.Width, 0); // so it wraps
+        Resize += (_, _) => Fit();
+        Fit();
         Controls.Add(_list);
         Controls.Add(_progress);
         Controls.Add(_status);
@@ -62,6 +65,8 @@ public sealed class DiscoveryForm : Form
                 if (cam.StreamUrl is not null && known.Contains(cam.StreamUrl)) { item.ForeColor = SystemColors.GrayText; item.Text += " (added)"; }
                 _list.Items.Add(item);
             }
+            // Wide enough for everything in them; the list scrolls sideways if that's more than fits.
+            foreach (ColumnHeader c in _list.Columns) { int was = c.Width; c.Width = -2; if (c.Width < was) c.Width = was; }
             _status.Text = r.Cameras.Count == 0
                 ? "No cameras answered. A camera needs ONVIF turned on to be found; otherwise close this and add it as \"A stream address\". Wyze cameras have their own choice, \"A Wyze camera\"."
                 : $"Found {r.Cameras.Count} camera(s). Tick the ones to add." + (r.Problems.Count > 0 ? "  (" + string.Join("; ", r.Problems) + ")" : "");

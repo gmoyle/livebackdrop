@@ -27,8 +27,8 @@ internal sealed class SidebarRow : RadioButton
         MinHeight = subtitle is null ? 28 : 40;
         Margin = new Thickness(8, 1);
         Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Arrow);
-        _title = new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13 };
-        _subtitle = new TextBlock { Text = subtitle, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 11, IsVisible = subtitle is not null };
+        _title = new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap, FontSize = 13 };
+        _subtitle = new TextBlock { Text = subtitle, TextWrapping = TextWrapping.Wrap, FontSize = 11, IsVisible = subtitle is not null };
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0), Children = { _title, _subtitle } };
         var trail = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         foreach (var t in trailing)

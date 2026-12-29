@@ -8,12 +8,14 @@ namespace LiveBackdrop.Core.Sources;
 /// Finds a camera's video when all we were given is the address of its web page, which is what
 /// people copy from the browser (http://192.168.1.50 rather than http://192.168.1.50:81/stream).
 /// Used only after ffmpeg has said an address isn't video, so streams that work never pay for it.
-/// Only ever asks the camera itself: addresses on other hosts are ignored.
+/// A camera at home, or one with a sign-in, is only ever asked itself: addresses on other hosts are
+/// ignored. A public web page may keep its video elsewhere (a webcam host's player), so there the
+/// player is followed to the playlist it names; see <see cref="FindPlaylistAsync"/>.
 /// </summary>
 public static partial class StreamFinder
 {
     private static readonly TimeSpan Overall = TimeSpan.FromSeconds(8), PerAddress = TimeSpan.FromSeconds(3);
-    private const int MaxPageBytes = 512 * 1024, MaxFromPage = 12;
+    private const int MaxPageBytes = 512 * 1024, MaxFromPage = 12, MaxPlayerFiles = 6;
 
     /// <summary>Where common cameras and camera software put their video, tried when the page doesn't say.</summary>
     private static readonly string[] WellKnown =
@@ -31,11 +33,13 @@ public static partial class StreamFinder
     /// path, behind the camera's front page). Null when it isn't a page or none is found; never throws
     /// for that. When the only likely places want a sign-in, one of those: opening it says so.
     /// </summary>
-    public static async Task<string?> FindAsync(string address, CancellationToken ct)
+    /// <param name="openOnly">Leave out places that only ask for a sign-in, which any device might do.</param>
+    /// <param name="handler">For tests: answers instead of the network.</param>
+    public static async Task<string?> FindAsync(string address, CancellationToken ct, HttpMessageHandler? handler = null, bool openOnly = false)
     {
         if (!IsWeb(address, out var page)) return null;
         Uri? locked = null;
-        using var http = Client(page);
+        using var http = handler is null ? Client(page) : new HttpClient(handler, disposeHandler: false);
         try
         {
             using var overall = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -48,7 +52,10 @@ public static partial class StreamFinder
             }
             if (html is null) return null;
             var fromPage = Candidates(html, page);
-            foreach (var addresses in new[] { fromPage, Common(page).Except(fromPage).ToList() })
+            foreach (var guess in new[] { false, true })
+            {
+                if (guess && await FindPlaylistAsync(http, html, page, overall.Token).ConfigureAwait(false) is { } playlist) return playlist.AbsoluteUri;
+                var addresses = guess ? Common(page).Except(fromPage).ToList() : fromPage;
                 // A few at a time: small cameras handle few connections.
                 foreach (var few in addresses.Chunk(3))
                 {
@@ -57,9 +64,67 @@ public static partial class StreamFinder
                     if (video >= 0) return few[video].AbsoluteUri;
                     if (wantsSignIn >= 0) locked ??= few[wantsSignIn];
                 }
+            }
         }
         catch (Exception) when (!ct.IsCancellationRequested) { /* the caller still has ffmpeg's own reason */ }
-        return locked?.AbsoluteUri;
+        return openOnly ? null : locked?.AbsoluteUri;
+    }
+
+    /// <summary>
+    /// The HLS playlist a public web page's player uses, on whatever host it is. Reads the page, the
+    /// frames in it and scripts from the same site (player.example.com, live9.example.com), a few at
+    /// most. Never for a page with a sign-in or on the home network, and never leads into one.
+    /// </summary>
+    private static async Task<Uri?> FindPlaylistAsync(HttpClient http, string html, Uri page, CancellationToken ct)
+    {
+        if (page.UserInfo.Length > 0 || !IsPublic(page)) return null;
+        var toRead = new Queue<(string? Text, Uri From)>(new[] { ((string?)html, page) });
+        var seen = new HashSet<Uri> { page };
+        while (toRead.TryDequeue(out var next))
+        {
+            var text = next.Text;
+            try { text ??= (await ReadPageAsync(http, next.From, ct, scripts: true).ConfigureAwait(false)).Html; }
+            catch (Exception) when (!ct.IsCancellationRequested) { /* the others may still say */ }
+            if (text is null) continue;
+            var (playlists, more) = PlayerLinks(text, next.From);
+            foreach (var p in playlists.Take(3))
+                if (seen.Add(p) && await AskAsync(http, p, ct).ConfigureAwait(false) == Reply.Video) return p;
+            foreach (var m in more)
+                if (seen.Count < MaxPlayerFiles + playlists.Count && seen.Add(m)) toRead.Enqueue((null, m));
+        }
+        return null;
+    }
+
+    /// <summary>The playlists that a public page or player script names, and the frames and same-site scripts that may name one.</summary>
+    public static (IReadOnlyList<Uri> Playlists, IReadOnlyList<Uri> More) PlayerLinks(string text, Uri from)
+    {
+        text = text.Replace("\\/", "/"); // as JSON writes addresses
+        List<Uri> Resolve(IEnumerable<string> links) => links
+            .Select(l => Uri.TryCreate(from, WebUtility.HtmlDecode(l).Trim(), out var u) ? u : null).OfType<Uri>()
+            .Where(u => IsPublic(u) && u.UserInfo.Length == 0 && (u.Scheme == Uri.UriSchemeHttps || (u.Scheme == Uri.UriSchemeHttp && from.Scheme == Uri.UriSchemeHttp)))
+            .Distinct().ToList();
+        var frames = Resolve(Frame().Matches(text).Select(m => m.Groups[2].Value));
+        var scripts = Resolve(Script().Matches(text).Select(m => m.Groups[2].Value)).Where(u => Site(u) == Site(from));
+        return (Resolve(Playlist().Matches(text).Select(m => m.Groups[2].Value)), frames.Concat(scripts).ToList());
+    }
+
+    private static string Site(Uri u) => string.Join('.', u.Host.ToLowerInvariant().Split('.').TakeLast(2));
+
+    /// <summary>On the internet by its address. YouTube is left out: its terms don't allow taking the video out of its player.</summary>
+    private static bool IsPublic(Uri u)
+    {
+        if (IPAddress.TryParse(u.Host.Trim('[', ']'), out var ip))
+        {
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            var b = ip.GetAddressBytes();
+            return !IPAddress.IsLoopback(ip) && (b.Length == 16
+                ? (b[0] & 0xE0) == 0x20 // 2000::/3, the public range
+                : b[0] is not (0 or 10 or 127 or >= 224) && !(b[0] == 172 && b[1] is >= 16 and < 32) && !(b[0] == 192 && b[1] == 168)
+                  && !(b[0] == 169 && b[1] == 254) && !(b[0] == 100 && b[1] is >= 64 and < 128));
+        }
+        var host = u.Host.ToLowerInvariant();
+        return host.Contains('.') && !new[] { ".local", ".lan", ".home", ".internal", ".localhost", ".home.arpa" }.Any(host.EndsWith)
+            && Site(u) is not ("youtube.com" or "youtu.be" or "youtube-nocookie.com" or "googlevideo.com");
     }
 
     /// <summary>Addresses on the same host that the page mentions and that could be video, likeliest first.</summary>
@@ -115,7 +180,10 @@ public static partial class StreamFinder
             // Only the headers: disposing the reply hangs up, so the stream is free for ffmpeg.
             using var reply = await http.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             if (reply.StatusCode == HttpStatusCode.Unauthorized) return Reply.WantsSignIn;
-            return reply.IsSuccessStatusCode && IsVideo(reply.Content.Headers.ContentType?.MediaType) ? Reply.Video : Reply.Other;
+            var type = reply.Content.Headers.ContentType?.MediaType;
+            // Servers often don't know a playlist's type; an error page instead of one is HTML.
+            bool playlist = address.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) && type is not "text/html";
+            return reply.IsSuccessStatusCode && (playlist || IsVideo(type)) ? Reply.Video : Reply.Other;
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
@@ -124,11 +192,15 @@ public static partial class StreamFinder
     }
 
     /// <summary>The page's text (null if it isn't a page), and whether there's nothing at that address.</summary>
-    private static async Task<(string? Html, bool Missing)> ReadPageAsync(HttpClient http, Uri page, CancellationToken ct)
+    private static async Task<(string? Html, bool Missing)> ReadPageAsync(HttpClient http, Uri page, CancellationToken ct, bool scripts = false)
     {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (scripts) timeout.CancelAfter(PerAddress);
+        ct = timeout.Token;
         using var reply = await http.GetAsync(page, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         if (reply.StatusCode == HttpStatusCode.NotFound) return (null, true);
-        if (!reply.IsSuccessStatusCode || reply.Content.Headers.ContentType?.MediaType is not ("text/html" or "application/xhtml+xml")) return (null, false);
+        var type = reply.Content.Headers.ContentType?.MediaType;
+        if (!reply.IsSuccessStatusCode || !(type is "text/html" or "application/xhtml+xml" || (scripts && type?.Contains("javascript") == true))) return (null, false);
         await using var body = await reply.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         await using Stream text = reply.Content.Headers.ContentEncoding.Contains("gzip") // the stock ESP32 page always is
             ? new System.IO.Compression.GZipStream(body, System.IO.Compression.CompressionMode.Decompress) : body;
@@ -176,6 +248,15 @@ public static partial class StreamFinder
 
     [GeneratedRegex(@"([""'`])((?:https?://|/)[^""'`\s<>\\$]{1,300})\1", RegexOptions.IgnoreCase)]
     private static partial Regex Quoted();
+
+    [GeneratedRegex(@"([""'`])([^""'`\s<>\\$]{1,500}?\.m3u8[^""'`\s<>\\$]{0,500})\1", RegexOptions.IgnoreCase)]
+    private static partial Regex Playlist();
+
+    [GeneratedRegex(@"<(?:iframe|embed)\b[^>]*?\ssrc\s*=\s*([""'])(.*?)\1", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex Frame();
+
+    [GeneratedRegex(@"<script\b[^>]*?\ssrc\s*=\s*([""'])(.*?)\1", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex Script();
 
     [GeneratedRegex(@"stream|mjpe?g|video|live|\.m3u8|webcam", RegexOptions.IgnoreCase)]
     private static partial Regex VideoWord();

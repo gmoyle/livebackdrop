@@ -38,7 +38,12 @@ Sources (`Core/Sources`)
   `FfmpegFrameSource` asks it only after ffmpeg has said a web address isn't
   video: it reads the page, tries what the page mentions and then some usual
   places, and takes the first that answers with a video content type. It never
-  asks another host, and the saved address stays as typed.
+  asks another host for a camera at home or one with a sign-in. For a public page it
+  also follows frames and same-site scripts, six files at most, to an HLS
+  playlist on any public host. The saved address stays as typed.
+ * **`NetworkCameraScan`** runs only when the user asks to search. It looks at the
+  254 addresses around this computer's, on private networks only, for cameras that
+  ONVIF doesn't find: video behind a web page, or an open RTSP port.
  * **`StreamSetup`** is what the add screen runs. The screen asks only for an
   address; this connects, tries the other RTSP transport if the first may be the
   problem, and reports whether the camera works, wants a sign-in, or can't be

@@ -79,11 +79,12 @@ public sealed class MainForm : Form
     private readonly FluentButton _start = new("Turn camera on", Fluent.Video) { Accent = true };
     private readonly FluentToggle _lookToggle = new("Look", Fluent.Pane) { IconOnly = true };
     private readonly FluentButton _settingsButton = new("Settings", Fluent.Settings) { IconOnly = true };
-    private readonly ToolStripStatusLabel _statusFg = new();
+    private readonly Label _statusFg = StatusText();
     // Takes what's left of the line and is cut short there, so a narrow window doesn't push it off the edge.
-    private readonly ToolStripStatusLabel _statusBg = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly Label _statusBg = StatusText();
     private readonly Label _statusCam = new() { AutoSize = true, ForeColor = Fluent.SecondaryText, Location = new Point(16, 30) };
-    private readonly ToolStripStatusLabel _statusEngine = new() { TextAlign = ContentAlignment.MiddleRight };
+    private readonly Label _statusEngine = StatusText();
+    private static Label StatusText() => new() { AutoSize = true, UseMnemonic = false, Margin = new Padding(0, 0, 18, 2) };
     private readonly Panel _modelBanner = new() { Dock = DockStyle.Top, Height = 40, Visible = false, BackColor = Color.FromArgb(255, 244, 206), Padding = new Padding(8) };
     private readonly Label _modelText = new() { AutoSize = true, MaximumSize = new Size(560, 0), Text = "The cut-out needs a one-time 15 MB AI model download (runs locally — no video leaves this PC).", Margin = new Padding(0, 6, 8, 0) };
     private readonly Button _modelButton = new() { Text = "Download", AutoSize = true };
@@ -170,7 +171,7 @@ public sealed class MainForm : Form
             Location = new Point(0, 0), BackColor = Fluent.Layer, Margin = new Padding(0),
         };
         navList.Controls.AddRange(new Control[] { mainHeader, _mainRows, _noMain, bgHeader, _background, _bgProblem });
-        var nav = new Panel { Dock = DockStyle.Left, Width = 268, BackColor = Fluent.Layer, AutoScroll = true, AccessibleName = "Sources", Padding = new Padding(0, 0, 0, 12) };
+        var nav = new Panel { Dock = DockStyle.Left, Width = Math.Min(Fluent.Scaled(this, 268), 330), BackColor = Fluent.Layer, AutoScroll = true, AccessibleName = "Sources", Padding = new Padding(0, 0, 0, 12) };
         nav.Controls.Add(navList);
         void FitNav()
         {
@@ -214,8 +215,10 @@ public sealed class MainForm : Form
         FitBanner(_plateBanner, Ui.Row(_plateBannerText, bannerCapture, bannerLater, bannerNever));
         _modelButton.Click += async (_, _) => await DownloadModelAsync();
 
-        var status = new StatusStrip { BackColor = Fluent.Content, SizingGrip = false, Dock = DockStyle.Bottom };
-        status.Items.AddRange(new ToolStripItem[] { _statusFg, new ToolStripSeparator(), _statusBg, _statusEngine });
+        // Side by side where they fit; otherwise on the next line rather than cut off.
+        var status = new FlowLayoutPanel { BackColor = Fluent.Content, Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(16, 2, 0, 4), AccessibleName = "Status" };
+        status.Controls.AddRange(new Control[] { _statusFg, _statusBg, _statusEngine });
+        status.SizeChanged += (_, _) => { foreach (Control c in status.Controls) c.MaximumSize = new Size(Math.Max(100, status.Width - 34), 0); };
         var previewFrame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 12, 16, 8), BackColor = Fluent.Content };
         previewFrame.Controls.Add(_preview);
         _preview.Resize += (_, _) =>
@@ -997,7 +1000,7 @@ public sealed class MainForm : Form
             BackgroundMode.Fallback => $"Background: {name} · {Describe(st.Background ?? SourceState.Idle, null)}, showing the backup",
             _ => $"Background: {s.Backup?.Name ?? Gradient} (backup)",
         };
-        _statusBg.ToolTipText = st.BackgroundError; // the reason, when there is one
+        _rowTips.SetToolTip(_statusBg, st.BackgroundError); // the reason, when there is one
         ShowBackgroundProblem(st);
         _statusEngine.Text = $"{st.OutputFps:0} fps · " + st.Method switch
         {

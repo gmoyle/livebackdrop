@@ -83,12 +83,23 @@ internal static class Sources
         var before = app.Settings.Cameras.Select(c => c.Id).ToHashSet();
         var known = app.Settings.Cameras.Select(c => c.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
         app.Log.Info($"Add a {RoleName(role)}: choosing the kind");
-        using (var pick = new AddSourceForm(role, async ct => (await new CameraDiscoveryService(app.Log).DiscoverAsync(ct)).Cameras, known))
+        using (var pick = new AddSourceForm(role, new Func<CancellationToken, Task<IReadOnlyList<DiscoveredCamera>>>[]
+               {
+                   async _ => (await ListLocalCamerasAsync(app)).Cameras.Select(c => new DiscoveredCamera(c.Name, "This PC", "setup", c.Address, Kind: c.Kind)).ToList(),
+                   ct => new CameraDiscoveryService(app.Log).SearchAsync(ct),
+               }, known, role == SourceRole.Main ? () => LiveBackdrop.App.Platform.CameraCheck.WhyNoneAsync(app) : null))
         {
             if (pick.ShowDialog(owner) != DialogResult.OK || pick.Kind is not { } k) return null;
             if (pick.Camera is { } found)
             {
-                // Picked straight from "Found on your network": no second window, only its sign-in.
+                if (found.NeedsAddress)
+                {
+                    var partly = new CameraDefinition { Kind = CameraKind.Rtsp, Address = $"rtsp://{found.Host}/" };
+                    using var rest = new SourceEditForm(app, partly, role, isNew: true);
+                    if (rest.ShowDialog(owner) == DialogResult.OK) app.AddSource(partly, role);
+                    return app.Settings.Cameras.FirstOrDefault(c => !before.Contains(c.Id));
+                }
+                // Picked straight from the search: no second window, only its sign-in.
                 await DiscoveryForm.AddOneAsync(owner, app, found, role);
                 return app.Settings.Cameras.FirstOrDefault(c => !before.Contains(c.Id));
             }
@@ -141,25 +152,34 @@ internal static class Sources
 }
 
 /// <summary>
-/// "What kind of source?": the first step of Add main camera… and Add background…. Large tiles for the kinds,
-/// and under them the cameras it finds on the network while it's open, so a camera that answers is one click away.
+/// The first step of Add main camera… and Add background…. It offers to search first, so nobody has to know
+/// what kind of camera they have; the kinds are there for those who'd rather choose.
 /// </summary>
 public sealed class AddSourceForm : Form
 {
     private readonly CancellationTokenSource _scan = new();
-    private readonly StackList _found = new() { AccessibleName = "Found on your network", BackColor = Fluent.Card };
-    private readonly Label _foundStatus = new() { Text = "Looking…", AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(10, 8, 10, 8) };
-    private readonly FluentButton _continue = new("Continue") { Accent = true, DialogResult = DialogResult.OK };
-    private readonly List<(RadioButton Radio, SourceKind Kind, DiscoveredCamera? Camera)> _choices = new();
+    private readonly SourceRole _role;
+    private readonly IReadOnlyList<Func<CancellationToken, Task<IReadOnlyList<DiscoveredCamera>>>>? _searches;
+    private readonly IReadOnlySet<string>? _known;
+    private readonly Func<Task<string>>? _whyNone;
+    private readonly StackList _found = new() { AccessibleName = "Cameras found", BackColor = Fluent.Card };
+    private readonly Label _foundStatus = new() { AutoSize = true, ForeColor = Fluent.SecondaryText, Margin = new Padding(10, 8, 10, 8) };
+    private readonly Label _question = new() { AutoSize = true, Font = Fluent.Heading(13f), ForeColor = Fluent.Text, Margin = new Padding(0, 0, 0, 12) };
+    private readonly FlowLayoutPanel _body = new() { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, BackColor = Fluent.Content, Margin = new Padding(0) };
+    private readonly FluentButton _continue = new("Continue") { Accent = true }, _back = new("Back") { Visible = false };
+    private readonly List<(RadioButton Radio, Action Choose, string Button)> _choices = new();
+    private readonly int _step, _gap;
 
     public SourceKind? Kind { get; private set; }
-    /// <summary>A camera picked from "Found on your network", to add straight away.</summary>
+    /// <summary>A camera picked from the search, to add straight away.</summary>
     public DiscoveredCamera? Camera { get; private set; }
 
-    /// <param name="discover">Finds cameras on the network; null leaves the "Found on your network" list out.</param>
+    /// <param name="searches">Each finds some cameras; what one finds is shown as soon as it's done. Null offers the kinds straight away.</param>
     /// <param name="known">Addresses already saved, so those cameras aren't offered again.</param>
-    public AddSourceForm(SourceRole role, Func<CancellationToken, Task<IReadOnlyList<DiscoveredCamera>>>? discover = null, IReadOnlySet<string>? known = null)
+    /// <param name="whyNone">Says why this PC has no camera, when the search finds none.</param>
+    public AddSourceForm(SourceRole role, IReadOnlyList<Func<CancellationToken, Task<IReadOnlyList<DiscoveredCamera>>>>? searches = null, IReadOnlySet<string>? known = null, Func<Task<string>>? whyNone = null)
     {
+        (_role, _searches, _known, _whyNone) = (role, searches, known, whyNone);
         Text = role == SourceRole.Main ? "Add a main camera" : "Add a background";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
@@ -171,55 +191,126 @@ public sealed class AddSourceForm : Form
         Font = Fluent.Body();
         BackColor = Fluent.Content;
         Fluent.BlendTitleBar(this, Fluent.Content);
+        // Text grows with Windows' display scale, so the tiles do too.
+        (_step, _gap) = (Fluent.Scaled(this, 204), Fluent.Scaled(this, 8));
 
         var col = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, BackColor = Fluent.Content };
-        var question = new Label
-        {
-            Text = role == SourceRole.Main ? "What kind of camera points at you?" : "What should appear behind you?",
-            AutoSize = true, Font = Fluent.Heading(13f), ForeColor = Fluent.Text, Margin = new Padding(0, 0, 0, 12),
-        };
-        col.Controls.Add(question);
-
-        // Large tiles, three to a row, each with its icon: the kinds read at a glance. They're radio
-        // buttons in one container, so the arrow keys and screen readers work as before.
-        var tiles = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoSize = true, MaximumSize = new Size(3 * 204, 0), BackColor = Fluent.Content, Margin = new Padding(0) };
-        foreach (var k in Sources.KindsFor(role))
-        {
-            var (title, hint) = Sources.Describe(k, role);
-            var tile = new KindTile(GlyphFor(k), title, hint) { Checked = _choices.Count == 0, AccessibleName = title, AccessibleDescription = hint };
-            var kind = k;
-            tile.DoubleClick += (_, _) => Pick(kind, null);
-            Track(tile, k, null);
-            tiles.Controls.Add(tile);
-        }
-        col.Controls.Add(tiles);
-
-        if (discover is not null)
-        {
-            col.Controls.Add(new Label { Text = "Found on your network", AutoSize = true, Font = Fluent.Body(9f, FontStyle.Bold), ForeColor = Fluent.Text, Margin = new Padding(2, 14, 0, 6) });
-            // A fixed height that scrolls: growing to fit and scrolling at once can loop forever in Windows Forms.
-            var box = new Card { Padding = new Padding(4), AutoSize = false, Size = new Size(3 * 204 - 8, 120), AutoScroll = true };
-            box.Controls.Add(_found);
-            _found.Controls.Add(_foundStatus);
-            col.Controls.Add(box);
-            Shown += async (_, _) => await ScanAsync(discover, known, box.Width - 12 - SystemInformation.VerticalScrollBarWidth);
-        }
+        col.Controls.Add(_question);
+        col.Controls.Add(_body);
 
         // Windows order: the main button first, then Cancel, at the right.
         var cancel = new FluentButton("Cancel") { DialogResult = DialogResult.Cancel };
-        _continue.Click += (_, _) =>
-        {
-            var c = _choices.FirstOrDefault(x => x.Radio.Checked);
-            Kind = c.Kind;
-            Camera = c.Camera;
-        };
-        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = false, Size = new Size(3 * 204 - 8, 36), BackColor = Fluent.Content, Margin = new Padding(0, 16, 0, 0) };
+        _continue.Click += (_, _) => _choices.FirstOrDefault(c => c.Radio.Checked).Choose?.Invoke();
+        _back.Click += (_, _) => ShowStart();
+        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, MinimumSize = new Size(3 * _step - _gap, 36), BackColor = Fluent.Content, Margin = new Padding(0, 16, 0, 0) };
         buttons.Controls.Add(cancel);
         buttons.Controls.Add(_continue);
+        buttons.Controls.Add(_back);
         col.Controls.Add(buttons);
         AcceptButton = _continue;
         CancelButton = cancel;
+        col.Location = new Point(Padding.Left, Padding.Top); // a form's padding only moves docked controls
         Controls.Add(col);
+        if (_searches is null) ShowKinds(); else ShowStart();
+    }
+
+    private void Clear(string question, bool back)
+    {
+        _choices.Clear();
+        _question.Text = question;
+        _back.Visible = back;
+        var old = _body.Controls.Cast<Control>().ToList();
+        _body.Controls.Clear();
+        if (IsHandleCreated) BeginInvoke(() => { foreach (var c in old) if (c.Parent is null) c.Dispose(); });
+    }
+
+    private void ShowStart()
+    {
+        Clear(_role == SourceRole.Main ? "Shall we look for your camera?" : "Shall we look for cameras to use as a background?", back: false);
+        Tiles(2, (Fluent.Network, "Search for cameras", "Looks on this PC and your home network, and lists what it finds. No need to know what kind you have.", ShowSearch),
+            (Fluent.Link, "Choose it myself", _role == SourceRole.Main ? "A camera on this PC, a Wyze camera, or a camera's address." : "A webcam page or other address, a Wyze camera, a video or a picture.", ShowKinds));
+    }
+
+    private void ShowKinds()
+    {
+        Clear(_role == SourceRole.Main ? "What kind of camera points at you?" : "What should appear behind you?", back: _searches is not null);
+        Tiles(3, Sources.KindsFor(_role).Select(k => { var (title, hint) = Sources.Describe(k, _role); return (GlyphFor(k), title, hint, (Action)(() => Pick(k, null))); }).ToArray());
+    }
+
+    /// <summary>Large tiles, each with its icon. They're radio buttons in one container, so the arrow keys and screen readers work.</summary>
+    private void Tiles(int across, params (char Glyph, string Title, string Hint, Action Choose)[] items)
+    {
+        int width = 3 * _step / across;
+        var tiles = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoSize = true, MaximumSize = new Size(3 * _step, 0), BackColor = Fluent.Content, Margin = new Padding(0) };
+        foreach (var (glyph, title, hint, choose) in items)
+        {
+            var tile = new KindTile(glyph, title, hint, width - _gap) { Checked = _choices.Count == 0, AccessibleName = title, AccessibleDescription = hint };
+            tile.DoubleClick += (_, _) => choose();
+            Track(tile, choose, "Continue");
+            tiles.Controls.Add(tile);
+        }
+        // All as tall as the longest needs.
+        int tallest = tiles.Controls.OfType<KindTile>().Max(t => t.TextHeight);
+        foreach (var t in tiles.Controls.OfType<KindTile>()) t.Height = tallest;
+        _body.Controls.Add(tiles);
+        _continue.Enabled = true;
+        _continue.Text = "Continue";
+        if (IsHandleCreated) tiles.Controls[0].Focus();
+    }
+
+    private bool _searched;
+    private void ShowSearch()
+    {
+        Clear("Choose a camera", back: true);
+        // A fixed height that scrolls: growing to fit and scrolling at once can loop forever in Windows Forms.
+        var box = new Card { Padding = new Padding(4), AutoSize = false, Size = new Size(3 * _step - _gap, Fluent.Scaled(this, 260)), AutoScroll = true };
+        int width = box.Width - 12 - SystemInformation.VerticalScrollBarWidth;
+        var list = new StackList { AccessibleName = "Cameras found", BackColor = Fluent.Card };
+        _foundStatus.MaximumSize = new Size(width - 20, 0);
+        list.Controls.Add(_found);
+        list.Controls.Add(_foundStatus);
+        // Wyze cameras answer nobody on the network, so they're always offered.
+        var wyze = new NavRow(Fluent.Video, "Have a Wyze camera?", "Sign in to your Wyze account to list yours") { Width = width, BackColor = Fluent.Card };
+        void Wyze() => Pick(SourceKind.Wyze, null);
+        wyze.DoubleClick += (_, _) => Wyze();
+        list.Controls.Add(wyze);
+        box.Controls.Add(list);
+        _body.Controls.Add(box);
+        foreach (var row in _found.Controls.OfType<NavRow>()) { row.Checked = false; Track(row, ((Action, string))row.Tag!); }
+        Track(wyze, Wyze, "Continue");
+        _continue.Enabled = false; // until something is chosen
+        _continue.Text = "Continue";
+        if (!_searched) { _searched = true; _ = SearchAsync(width); }
+    }
+
+    private async Task SearchAsync(int width)
+    {
+        _foundStatus.Text = "Looking on this PC and your network. This takes up to 20 seconds…";
+        await Task.WhenAll(_searches!.Select(async search =>
+        {
+            IReadOnlyList<DiscoveredCamera> cameras;
+            try { cameras = await search(_scan.Token); }
+            catch (Exception) { return; } // what the others find still counts
+            if (_scan.IsCancellationRequested || IsDisposed) return;
+            foreach (var cam in cameras.Where(c => c.StreamUrl is not { } url || _known?.Contains(url) != true)) AddRow(cam, width);
+        }));
+        if (_scan.IsCancellationRequested || IsDisposed) return;
+        bool none = _found.Controls.Count == 0;
+        var text = none ? "No new cameras answered. Some need network access or ONVIF turned on in their own app first. You can also go back and choose it yourself." : "That's everything that answered.";
+        if (none && _whyNone is not null) text = await _whyNone() + "\n\n" + text;
+        if (!IsDisposed) _foundStatus.Text = text;
+    }
+
+    private void AddRow(DiscoveredCamera cam, int width)
+    {
+        var line = string.Join(" · ", new[] { cam.Details, cam.Host }.Where(t => !string.IsNullOrWhiteSpace(t)));
+        var row = new NavRow(cam.Host == "This PC" ? Fluent.Webcam : Fluent.Video, cam.Name, line) { AccessibleName = $"{cam.Name}, found", Width = width, BackColor = Fluent.Card };
+        void Choose() => Pick(SourceKind.Network, cam);
+        (Action, string) tag = (Choose, cam.NeedsAddress ? "Continue" : $"Add {cam.Name}");
+        row.Tag = tag;
+        row.DoubleClick += (_, _) => Choose();
+        _found.Controls.Add(row);
+        if (_found.Parent?.Parent is not null) Track(row, tag); // else when the search is shown again
     }
 
     private static char GlyphFor(SourceKind k) => k switch
@@ -240,41 +331,21 @@ public sealed class AddSourceForm : Form
         Close();
     }
 
-    private void Track(RadioButton radio, SourceKind kind, DiscoveredCamera? camera)
+    private void Track(RadioButton radio, (Action Choose, string Button) choice) => Track(radio, choice.Choose, choice.Button);
+
+    private readonly HashSet<RadioButton> _wired = new();
+    private void Track(RadioButton radio, Action choose, string button)
     {
-        _choices.Add((radio, kind, camera));
+        _choices.Add((radio, choose, button));
+        if (!_wired.Add(radio)) return;
         radio.CheckedChanged += (_, _) =>
         {
             if (!radio.Checked) return;
-            // The tiles and the found cameras are in different containers, so they're unchecked by hand.
+            // The rows are in different containers, so the others are unchecked by hand.
             foreach (var (other, _, _) in _choices) if (other != radio && other.Checked) other.Checked = false;
-            // A camera found on the network is added at once; a kind opens its own form next.
-            _continue.Text = camera is { } cam ? $"Add {cam.Name}" : "Continue";
+            _continue.Text = button; // a camera that was found is added at once; the rest have a next step
+            _continue.Enabled = true;
         };
-    }
-
-    private async Task ScanAsync(Func<CancellationToken, Task<IReadOnlyList<DiscoveredCamera>>> discover, IReadOnlySet<string>? known, int width)
-    {
-        IReadOnlyList<DiscoveredCamera> found;
-        try { found = await discover(_scan.Token); }
-        catch (OperationCanceledException) { return; }
-        catch (Exception) { found = Array.Empty<DiscoveredCamera>(); }
-        if (_scan.IsCancellationRequested || IsDisposed) return;
-        int shown = 0;
-        foreach (var cam in found)
-        {
-            if (cam.StreamUrl is { } url && known?.Contains(url) == true) continue;
-            var line = string.Join(" · ", new[] { cam.Details, cam.Host }.Where(t => !string.IsNullOrWhiteSpace(t)));
-            var row = new NavRow(Fluent.Video, cam.Name, line) { AccessibleName = $"{cam.Name}, found on your network", Width = width, BackColor = Fluent.Card };
-            var c = cam;
-            row.DoubleClick += (_, _) => Pick(SourceKind.Network, c);
-            Track(row, SourceKind.Network, cam);
-            _found.Controls.Add(row);
-            _found.Controls.SetChildIndex(row, shown++);
-        }
-        _foundStatus.Text = shown > 0 ? "" : "No cameras answered. A camera needs ONVIF turned on to be found here; otherwise choose \"A stream address\".";
-        _foundStatus.MaximumSize = new Size(width - 20, 0);
-        _foundStatus.Visible = shown == 0;
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -291,16 +362,34 @@ internal sealed class KindTile : RadioButton
     private readonly char _glyph;
     private readonly string _hint;
 
-    public KindTile(char glyph, string title, string hint)
+    private const TextFormatFlags Wrapped = TextFormatFlags.Left | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
+    private readonly Font _titleFont = Fluent.Body(9f, FontStyle.Bold), _hintFont = Fluent.Body(8f);
+    private readonly int _titleTop, _titleHeight, _hintHeight;
+
+    /// <summary>The height that shows the whole title and line, on as many lines as they take.</summary>
+    public int TextHeight => _titleTop + _titleHeight + Fluent.Scaled(this, 2) + _hintHeight + Fluent.Scaled(this, 12);
+    private int Side => Fluent.Scaled(this, 14);
+
+    public KindTile(char glyph, string title, string hint, int width)
     {
         _glyph = glyph;
         _hint = hint;
         Text = title;
         Font = Fluent.Body();
         AutoSize = false;
-        Size = new Size(196, 128);
-        Margin = new Padding(0, 0, 8, 8);
+        var room = new Size(width - 2 * Side, int.MaxValue);
+        _titleTop = Fluent.Scaled(this, 42);
+        _titleHeight = TextRenderer.MeasureText(title, _titleFont, room, Wrapped).Height;
+        _hintHeight = TextRenderer.MeasureText(hint, _hintFont, room, Wrapped).Height;
+        Size = new Size(width, TextHeight);
+        Margin = new Padding(0, 0, Fluent.Scaled(this, 8), Fluent.Scaled(this, 8));
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { _titleFont.Dispose(); _hintFont.Dispose(); }
+        base.Dispose(disposing);
     }
 
     protected override void OnMouseEnter(EventArgs e) { _hot = true; Invalidate(); base.OnMouseEnter(e); }
@@ -319,12 +408,9 @@ internal sealed class KindTile : RadioButton
             using var path = Fluent.Rounded(new Rectangle(1, 1, Width - 3, Height - 3), 8);
             g.DrawPath(pen, path);
         }
-        Fluent.DrawGlyph(g, _glyph, new Rectangle(14, 12, 24, 24), 20, Fluent.Accent);
-        using var bold = Fluent.Body(9f, FontStyle.Bold);
-        TextRenderer.DrawText(g, Text, bold, new Rectangle(14, 42, Width - 28, 20), Fluent.Text, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        using var small = Fluent.Body(8f);
-        TextRenderer.DrawText(g, _hint, small, new Rectangle(14, 62, Width - 28, Height - 70), Fluent.SecondaryText,
-            TextFormatFlags.Left | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        Fluent.DrawGlyph(g, _glyph, new Rectangle(Side, Fluent.Scaled(this, 12), Fluent.Scaled(this, 24), Fluent.Scaled(this, 24)), Fluent.Scaled(this, 20), Fluent.Accent);
+        TextRenderer.DrawText(g, Text, _titleFont, new Rectangle(Side, _titleTop, Width - 2 * Side, _titleHeight), Fluent.Text, Wrapped);
+        TextRenderer.DrawText(g, _hint, _hintFont, new Rectangle(Side, _titleTop + _titleHeight + Fluent.Scaled(this, 2), Width - 2 * Side, _hintHeight), Fluent.SecondaryText, Wrapped);
         if (Focused && ShowFocusCues)
         {
             using var pen = new Pen(Fluent.Text, 2) { Alignment = System.Drawing.Drawing2D.PenAlignment.Inset };

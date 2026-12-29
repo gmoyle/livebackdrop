@@ -53,6 +53,9 @@ internal static class Fluent
 
     private static string Family(params string[] names) => names.FirstOrDefault(Installed.Contains) ?? (SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont).FontFamily.Name;
 
+    /// <summary>A size meant for 100%, at the display scale this control is shown at.</summary>
+    public static int Scaled(Control c, int size) => size * c.DeviceDpi / 96;
+
     /// <summary>Windows 11's text face (Segoe UI Variable), else Segoe UI.</summary>
     public static Font Body(float size = 9f, FontStyle style = FontStyle.Regular) => new(Family("Segoe UI Variable Text", "Segoe UI"), size, style);
 

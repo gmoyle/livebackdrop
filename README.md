@@ -28,12 +28,12 @@ Features
 | | |
 |---|---|
 | **Backgrounds** | A camera on your network (ONVIF), a Wyze camera, any RTSP or HTTP stream, a camera on this computer, or a video or picture. |
-| **Finds the stream for you** | Give it the address of a camera's web page, such as `http://192.168.1.50`, and it looks for the video there. No need to know the port or path. It asks for a password only if the camera does. |
+| **Finds the stream for you** | Give it the address of a camera's web page, such as `http://192.168.1.50`, and it looks for the video there. No need to know the port or path. It asks for a password only if the camera does. Many public webcam pages work too: it follows the page's player to its video. |
 | **Empty-room pictures** | A countdown gives you time to step out of view, then LiveBackdrop photographs the empty room. Like a green screen, it then knows exactly what to remove: it cleans up what the AI gets wrong and copes with your shadow and the camera's auto-exposure. Keep several (morning, evening, lamp on…): the best match is picked automatically, and LiveBackdrop suggests a new one when the room looks different at a new time of day. It never asks while a meeting app is using the camera. |
 | **Automatic cut-out method** | Uses the empty room alone when it agrees closely with the AI (much faster, with the AI spot-checking every couple of seconds), both together when they disagree, and the AI alone when no picture matches the room any more. |
 | **Every Windows camera** | Webcams and capture cards, plus cameras that only Windows' newer camera system offers, such as network cameras added in Windows Settings → Cameras. Those are captured directly through Windows' camera API. |
 | **Wyze, built in** | Sign in once and pick cameras. Video streams directly from the camera over your home network through a built-in relay (go2rtc) — no bridge, no Docker. |
-| **Camera discovery** | "A camera on your network" scans for ONVIF cameras and resolves their stream addresses after you sign in to the camera. |
+| **Camera search** | No need to know what kind of camera you have: LiveBackdrop offers to look on this computer and your home network (ONVIF cameras, ones with video on a web page, and ones that answer on the usual camera ports) and lists what it finds. |
 | **Own virtual camera** | "LiveBackdrop Camera", a native DirectShow driver in 64- and 32-bit builds. Installing it is one Windows administrator prompt, from inside the app. |
 | **AI background removal** | Robust Video Matting, run locally with ONNX Runtime on any DirectX 12 GPU (NVIDIA, AMD, Intel) or the CPU. It's a *video* matting model, so hair and edges stay stable between frames. |
 | **Look controls** | Background blur, brightness, contrast, saturation and warmth; brightness/saturation for you; edge smoothing and softness; mirror. All apply live. |
@@ -69,10 +69,9 @@ On a Mac, see [docs/MAC.md](docs/MAC.md). On Windows:
 3. The first time you use the cut-out it offers a one-time 15 MB model
    download (checked against a pinned SHA-256).
 4. Choose the **main camera**, the one pointed at you, under **Main camera**
-   at the left. Then click **+** next to **Backgrounds** and say
-   what kind it is: a camera on your network, a Wyze camera, a stream address
-   (or just the address of the camera's web page: LiveBackdrop looks for the video there),
-   a video or picture, or another camera on this PC.
+   at the left. Then click **+** next to **Backgrounds** and let it search
+   for cameras, or choose it yourself: a Wyze camera, a webcam page or stream
+   address, a video or picture, or another camera on this PC.
 5. Click the background to use. In your meeting
    app, choose **LiveBackdrop Camera**. From then on LiveBackdrop starts by
    itself whenever an app opens the camera (turn this off under **Settings**
@@ -95,7 +94,8 @@ keeps your settings and recordings in `%AppData%\LiveBackdrop` and
 <img src="docs/images/stream-address.png" width="383" align="right" alt="Adding a background by its address, with only the camera's web page address filled in">
 
 Many cameras, including ESP32 ones, show their picture on a small web page.
-Click **+** next to **Backgrounds**, choose **A stream address** and enter what
+Click **+** next to **Backgrounds** and search, or choose it yourself: pick
+**A stream address** and enter what
 you'd type in the browser. **Add** connects to it right away, and asks for a
 user name and password only if the camera wants them.
 

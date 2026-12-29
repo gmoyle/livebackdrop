@@ -36,6 +36,7 @@ public sealed class RequestHelpForm : Form
         _email.Click += (_, _) => OpenEmail();
         col.Controls.Add(Ui.Row(_email, cancel));
         CancelButton = cancel;
+        col.Location = new Point(Padding.Left, Padding.Top); // a form's padding only moves docked controls
         Controls.Add(col);
         Shown += async (_, _) =>
         {

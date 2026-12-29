@@ -140,6 +140,41 @@ internal sealed class NavRow : RadioButton
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
     }
 
+    // Names wrap, also inside a long address; they're never cut off.
+    private const TextFormatFlags Wrapped = TextFormatFlags.Left | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix;
+    private const int TextLeft = 54;
+
+    /// <summary>The space kept at the end for the "…", the badge or the shortcut, so hovering doesn't rewrap the name.</summary>
+    private int EndRoom()
+    {
+        int end = 10;
+        if (Badge is not null) { using var f = Fluent.Body(7f, FontStyle.Bold); end += TextRenderer.MeasureText(Badge.ToUpperInvariant(), f).Width + 12; }
+        else if (Trailing is not null) { using var f = Fluent.Body(8f); end += TextRenderer.MeasureText(Trailing, f).Width + 8; }
+        return Math.Max(end, ContextMenuStrip is not null ? 38 : 0);
+    }
+
+    private (int Width, int Title, int Subtitle) Measure(int rowWidth)
+    {
+        int width = Math.Max(10, rowWidth - TextLeft - EndRoom());
+        var room = new Size(width, int.MaxValue);
+        int title = TextRenderer.MeasureText(Title, Font, room, Wrapped).Height;
+        if (string.IsNullOrEmpty(Subtitle)) return (width, title, 0);
+        using var small = Fluent.Body(8f);
+        return (width, title, TextRenderer.MeasureText(Subtitle, small, room, Wrapped).Height);
+    }
+
+    private int HeightFor(int rowWidth)
+    {
+        var (_, title, subtitle) = Measure(rowWidth);
+        return Math.Max(Subtitle is null ? 36 : 44, title + subtitle + 10);
+    }
+
+    // As tall as its text needs at whatever width it's given.
+    protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified) =>
+        base.SetBoundsCore(x, y, width, Title is null ? height : HeightFor(width), specified | BoundsSpecified.Height);
+    protected override void OnParentChanged(EventArgs e) { base.OnParentChanged(e); Height = HeightFor(Width); }
+    protected override void OnContextMenuStripChanged(EventArgs e) { base.OnContextMenuStripChanged(e); Height = HeightFor(Width); }
+
     private Rectangle MoreBox => new(Width - 34, (Height - 26) / 2, 28, 26);
     private bool ShowMore => ContextMenuStrip is not null && (_hot || (Focused && ShowFocusCues));
 
@@ -204,7 +239,6 @@ internal sealed class NavRow : RadioButton
         {
             if (_moreHot) Fluent.FillRounded(g, MoreBox, 4, Color.FromArgb(220, 220, 220));
             Fluent.DrawGlyph(g, Fluent.More, MoreBox, 14, Fluent.Text);
-            right = MoreBox.Left - 4;
         }
         else if (Badge is not null)
         {
@@ -213,7 +247,6 @@ internal sealed class NavRow : RadioButton
             var pill = new Rectangle(right - size.Width - 6, (Height - 16) / 2, size.Width + 6, 16);
             Fluent.FillRounded(g, pill, 8, Fluent.Accent);
             TextRenderer.DrawText(g, Badge.ToUpperInvariant(), small, pill, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            right = pill.Left - 6;
         }
         else if (Trailing is not null)
         {
@@ -221,21 +254,17 @@ internal sealed class NavRow : RadioButton
             var size = TextRenderer.MeasureText(Trailing, small);
             TextRenderer.DrawText(g, Trailing, small, new Rectangle(right - size.Width, 0, size.Width, Height), Fluent.SecondaryText,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPrefix);
-            right -= size.Width + 8;
         }
 
-        // The name, and the line under it, cut with "…" where they don't fit.
-        int x = tile.Right + 10, width = Math.Max(10, right - x);
-        const TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-        if (Subtitle is null)
-            TextRenderer.DrawText(g, Title, Font, new Rectangle(x, 0, width, Height), Fluent.Text, flags | TextFormatFlags.VerticalCenter);
-        else
+        // The name, and the line under it, on as many lines as they need.
+        const int x = TextLeft;
+        var (width, lineH, subH) = Measure(Width);
+        int top = (Height - lineH - subH) / 2;
+        TextRenderer.DrawText(g, Title, Font, new Rectangle(x, top, width, lineH), Fluent.Text, Wrapped);
+        if (subH > 0)
         {
             using var small = Fluent.Body(8f);
-            int lineH = TextRenderer.MeasureText("Ag", Font).Height, subH = TextRenderer.MeasureText("Ag", small).Height;
-            int top = (Height - lineH - subH) / 2;
-            TextRenderer.DrawText(g, Title, Font, new Rectangle(x, top, width, lineH), Fluent.Text, flags);
-            TextRenderer.DrawText(g, Subtitle, small, new Rectangle(x, top + lineH, width, subH), Fluent.SecondaryText, flags);
+            TextRenderer.DrawText(g, Subtitle, small, new Rectangle(x, top + lineH, width, subH), Fluent.SecondaryText, Wrapped);
         }
 
         if (Focused && ShowFocusCues)

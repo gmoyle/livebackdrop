@@ -51,6 +51,7 @@ public sealed class CleanPlateForm : Form
         col.Controls.Add(Ui.Row(new Label { Text = "Name", AutoSize = true, Margin = new Padding(0, 6, 6, 0) }, _name,
             new Label { Text = "Countdown", AutoSize = true, Margin = new Padding(16, 6, 6, 0) }, _delay, _sound));
         col.Controls.Add(Ui.Row(_start, _use, _cancel));
+        col.Location = new Point(Padding.Left, Padding.Top); // a form's padding only moves docked controls
         Controls.Add(col);
         CancelButton = _cancel;
 

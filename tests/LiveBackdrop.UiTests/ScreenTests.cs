@@ -68,15 +68,26 @@ public sealed class ScreenTests : IDisposable
         look.Click();
         Thread.Sleep(500);
 
-        // The Add chooser: tiles for the kinds, and what it finds on the network.
+        // The Add chooser: offers to search, then tiles for the kinds.
         // Clicked with the mouse: pressing it through UI Automation would wait inside the app until the
         // modal chooser closed, and the app couldn't answer anything else meanwhile.
         var addButton = main.FindFirstDescendant(cf => cf.ByName("Add a background").And(cf.ByControlType(ControlType.Button)));
         Assert.True(addButton is not null, "No 'Add a background' button.");
         addButton!.Click();
         var add = WaitForWindow(automation, "Add a background", TimeSpan.FromSeconds(15), "add-not-shown");
+        void Choose(string tile)
+        {
+            Assert.True(WaitUntil(() => add.FindFirstDescendant(cf => cf.ByName(tile)) is not null), $"The Add chooser has no '{tile}'.");
+            add.FindFirstDescendant(cf => cf.ByName(tile))!.Click();
+            Button(add, "Continue").Click();
+        }
+        Choose("Search for cameras");
+        Assert.True(WaitUntil(() => add.FindFirstDescendant(cf => cf.ByName("Have a Wyze camera?")) is not null), "The search didn't open.");
+        Thread.Sleep(3500); // shows what it's doing, and what it has found so far
+        Check(add, "add-search");
+        Button(add, "Back").Click();
+        Choose("Choose it myself");
         Assert.True(WaitUntil(() => add.FindFirstDescendant(cf => cf.ByName("A video or picture")) is not null), "The Add chooser has no tiles.");
-        Thread.Sleep(3500); // the network scan takes a few seconds
         Check(add, "add-background");
         Button(add, "Cancel").Click();
         Assert.True(WaitUntil(() => _app!.GetAllTopLevelWindows(automation).All(w => w.Title != "Add a background")), "The Add chooser didn't close.");

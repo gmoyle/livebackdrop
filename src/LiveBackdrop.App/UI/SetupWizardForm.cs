@@ -69,6 +69,7 @@ public sealed class SetupWizardForm : Form
         var buttons = Ui.Row(_skip, new Label { Width = Math.Max(40, bodyWidth - 360), Height = 1 }, _back, _next);
         var col = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
         col.Controls.AddRange(new Control[] { header, body, buttons });
+        col.Location = new Point(Padding.Left, Padding.Top); // a form's padding only moves docked controls
         Controls.Add(col);
 
         _back.Click += (_, _) => Show(_index - 1);

@@ -72,12 +72,23 @@ internal static class Sources
         if (kind is null)
         {
             var known = app.Settings.Cameras.Select(c => c.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var choice = await new AddSourceWindow(role, async ct => (await new CameraDiscoveryService(app.Log).DiscoverAsync(ct)).Cameras, known)
+            var choice = await new AddSourceWindow(role, new Func<CancellationToken, Task<IReadOnlyList<DiscoveredCamera>>>[]
+                {
+                    _ => Task.FromResult<IReadOnlyList<DiscoveredCamera>>(MacCameras.List().Where(c => !c.Name.Contains("LiveBackdrop", StringComparison.OrdinalIgnoreCase))
+                        .Select(c => new DiscoveredCamera(c.Name, "This Mac", "setup", c.Id, Kind: CameraKind.MacCamera)).ToList()),
+                    ct => new CameraDiscoveryService(app.Log).SearchAsync(ct),
+                }, known)
                 .ShowDialog<AddChoice?>(owner);
             if (choice is null) return null;
             if (choice.Camera is { } found)
             {
-                // Picked straight from "Found on your network": no second window, only its sign-in.
+                if (found.NeedsAddress)
+                {
+                    var partly = new CameraDefinition { Kind = CameraKind.Rtsp, Address = $"rtsp://{found.Host}/" };
+                    if (await new SourceEditWindow(app, partly, role, isNew: true).ShowDialog<bool>(owner)) app.AddSource(partly, role);
+                    return app.Settings.Cameras.FirstOrDefault(c => !before.Contains(c.Id));
+                }
+                // Picked straight from the search: no second window, only its sign-in.
                 await DiscoveryWindow.AddOneAsync(owner, app, found, role);
                 return app.Settings.Cameras.FirstOrDefault(c => !before.Contains(c.Id));
             }
@@ -132,21 +143,28 @@ internal static class Sources
 internal sealed record AddChoice(SourceKind Kind, DiscoveredCamera? Camera = null);
 
 /// <summary>
-/// "What kind of source?": the first step of Add main camera… and Add background…. Large tiles for the kinds,
-/// and under them the cameras it finds on the network while it's open, so a camera that answers is one click away.
+/// The first step of Add main camera… and Add background…. It offers to search first, so nobody has to know
+/// what kind of camera they have; the kinds are there for those who'd rather choose.
 /// </summary>
 internal sealed class AddSourceWindow : Window
 {
     private readonly CancellationTokenSource _scan = new();
-    private readonly StackPanel _found = new() { Spacing = 0 };
-    private readonly TextBlock _foundStatus = Ui.Hint("Looking…");
-    private readonly Button _continue = new() { Content = "Continue", IsDefault = true };
-    private readonly List<(RadioButton Radio, AddChoice Choice)> _choices = new();
+    private readonly SourceRole _role;
+    private readonly IReadOnlyList<Func<CancellationToken, Task<IReadOnlyList<DiscoveredCamera>>>>? _searches;
+    private readonly IReadOnlySet<string>? _known;
+    private readonly TextBlock _question = new() { FontSize = 15, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+    private readonly ContentControl _body = new();
+    private readonly StackPanel _found = new();
+    private readonly TextBlock _foundStatus = Ui.Hint("");
+    private readonly Button _continue = new() { Content = "Continue", IsDefault = true }, _back = new() { Content = "Back", IsVisible = false };
+    private readonly List<(RadioButton Radio, Action Choose)> _choices = new();
+    private Control? _searchView;
 
-    /// <param name="discover">Finds cameras on the network; null leaves the "Found on your network" list out.</param>
+    /// <param name="searches">Each finds some cameras; what one finds is shown as soon as it's done. Null offers the kinds straight away.</param>
     /// <param name="known">Addresses already saved, so those cameras aren't offered again.</param>
-    public AddSourceWindow(SourceRole role, Func<CancellationToken, Task<IReadOnlyList<DiscoveredCamera>>>? discover = null, IReadOnlySet<string>? known = null)
+    public AddSourceWindow(SourceRole role, IReadOnlyList<Func<CancellationToken, Task<IReadOnlyList<DiscoveredCamera>>>>? searches = null, IReadOnlySet<string>? known = null)
     {
+        (_role, _searches, _known) = (role, searches, known);
         Title = role == SourceRole.Main ? "Add a main camera" : "Add a background";
         SizeToContent = SizeToContent.WidthAndHeight;
         CanResize = false;
@@ -154,82 +172,119 @@ internal sealed class AddSourceWindow : Window
         CanMaximize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        // Large tiles, three to a row, each with its symbol: the kinds read at a glance, as in a Mac
-        // template chooser. They're radio buttons, so the arrow keys and VoiceOver work as before.
-        var kinds = Sources.KindsFor(role);
-        var options = new Avalonia.Controls.Primitives.UniformGrid { Columns = 3 };
-        foreach (var k in kinds)
-        {
-            var (title, hint) = Sources.Describe(k, role);
-            var radio = new KindTile(Sources.Symbol(k), title, hint) { IsChecked = _choices.Count == 0 };
-            Ui.Name(radio, title);
-            var choice = new AddChoice(k);
-            radio.DoubleTapped += (_, _) => Close(choice);
-            Track(radio, choice);
-            options.Children.Add(radio);
-        }
-
-        _continue.Click += (_, _) => Close(_choices.FirstOrDefault(c => c.Radio.IsChecked == true).Choice);
+        _continue.Click += (_, _) => _choices.FirstOrDefault(c => c.Radio.IsChecked == true).Choose?.Invoke();
+        _back.Click += (_, _) => ShowStart();
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         cancel.Click += (_, _) => Close((AddChoice?)null);
-        var question = role == SourceRole.Main
-            ? "What kind of camera points at you?"
-            : "What should appear behind you?";
-        var body = new StackPanel
+        // Mac order: the main button on the right.
+        Content = new StackPanel
         {
             Margin = new Thickness(20), Spacing = 12, Width = 600,
-            Children = { new TextBlock { Text = question, FontSize = 15, FontWeight = FontWeight.SemiBold }, options },
+            Children = { _question, _body, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { _back, cancel, _continue } } },
         };
-        if (discover is not null)
+        if (_searches is null) ShowKinds(); else ShowStart();
+    }
+
+    private void Show(string question, bool back, Control body)
+    {
+        _question.Text = question;
+        _back.IsVisible = back;
+        _body.Content = body;
+        _continue.Content = "Continue";
+    }
+
+    private void ShowStart() => Show(_role == SourceRole.Main ? "Shall we look for your camera?" : "Shall we look for cameras to use as a background?", back: false,
+        Tiles(2, ("network", "Search for cameras", "Looks on this Mac and your home network, and lists what it finds. No need to know what kind you have.", ShowSearch),
+            ("link", "Choose it myself", _role == SourceRole.Main ? "A camera on this Mac, a Wyze camera, or a camera's address." : "A webcam page or other address, a Wyze camera, a video or a picture.", ShowKinds)));
+
+    private void ShowKinds() => Show(_role == SourceRole.Main ? "What kind of camera points at you?" : "What should appear behind you?", back: _searches is not null,
+        Tiles(3, Sources.KindsFor(_role).Select(k => { var (title, hint) = Sources.Describe(k, _role); return (Sources.Symbol(k), title, hint, (Action)(() => Close(new AddChoice(k)))); }).ToArray()));
+
+    /// <summary>Large tiles, each with its symbol, as in a Mac template chooser. They're radio buttons, so the arrow keys and VoiceOver work.</summary>
+    private Control Tiles(int across, params (string Symbol, string Title, string Hint, Action Choose)[] items)
+    {
+        _choices.Clear();
+        _continue.IsEnabled = true;
+        var options = new Avalonia.Controls.Primitives.UniformGrid { Columns = across };
+        foreach (var (symbol, title, hint, choose) in items)
         {
-            var heading = new TextBlock { Text = "Found on your network", FontSize = 11, FontWeight = FontWeight.SemiBold };
-            heading.Bind(TextBlock.ForegroundProperty, heading.GetResourceObservable("LbSecondaryText"));
-            _found.Children.Add(_foundStatus);
-            _foundStatus.Margin = new Thickness(8, 6);
-            var box = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(0, 4), Child = new ScrollViewer { Content = _found, MaxHeight = 160 } };
+            var radio = new KindTile(symbol, title, hint) { IsChecked = _choices.Count == 0 };
+            Ui.Name(radio, title);
+            radio.DoubleTapped += (_, _) => choose();
+            Track(radio, choose, "Continue");
+            options.Children.Add(radio);
+        }
+        return options;
+    }
+
+    private void ShowSearch()
+    {
+        _choices.Clear();
+        bool first = _searchView is null;
+        if (first)
+        {
+            _foundStatus.Margin = new Thickness(14, 6);
+            var wyze = new SidebarRow("kind", SidebarRow.Tile("video"), "Have a Wyze camera?", "Sign in to your Wyze account to list yours");
+            Ui.Name(wyze, "Have a Wyze camera?");
+            wyze.Tag = (Action)(() => Close(new AddChoice(SourceKind.Wyze)));
+            wyze.DoubleTapped += (_, _) => ((Action)wyze.Tag!)();
+            Wire(wyze, "Continue");
+            Ui.Name(_found, "Cameras found");
+            // Wyze cameras answer nobody on the network, so they're always offered.
+            _rows.Add(wyze);
+            var box = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(0, 4), Child = new ScrollViewer { MaxHeight = 280, Content = new StackPanel { Children = { _found, _foundStatus, wyze } } } };
             box.Bind(Border.BackgroundProperty, box.GetResourceObservable("LbGroupFill"));
-            Ui.Name(_found, "Found on your network");
-            body.Children.Add(new StackPanel { Spacing = 6, Children = { heading, box } });
-            Opened += async (_, _) => await ScanAsync(discover, known, role);
+            _searchView = box;
         }
-        // Mac order: the main button on the right.
-        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, _continue } });
-        Content = body;
+        foreach (var row in _rows) { row.IsChecked = false; _choices.Add((row, (Action)row.Tag!)); }
+        Show("Choose a camera", back: true, _searchView!);
+        _continue.IsEnabled = false; // until something is chosen
+        if (first) _ = SearchAsync();
     }
 
-    private void Track(RadioButton radio, AddChoice choice)
+    private readonly List<SidebarRow> _rows = new();
+
+    private void Track(RadioButton radio, Action choose, string button)
     {
-        _choices.Add((radio, choice));
-        radio.IsCheckedChanged += (_, _) =>
+        _choices.Add((radio, choose));
+        Wire(radio, button);
+    }
+
+    private void Wire(RadioButton radio, string button) => radio.IsCheckedChanged += (_, _) =>
+    {
+        if (radio.IsChecked != true) return;
+        _continue.Content = button; // a camera that was found is added at once; the rest have a next step
+        _continue.IsEnabled = true;
+    };
+
+    private async Task SearchAsync()
+    {
+        _foundStatus.Text = "Looking on this Mac and your network. This takes up to 20 seconds…";
+        await Task.WhenAll(_searches!.Select(async search =>
         {
-            if (radio.IsChecked != true) return;
-            // A camera found on the network is added at once; a kind opens its own form next.
-            _continue.Content = choice.Camera is { } cam ? $"Add {cam.Name}" : "Continue";
-        };
-    }
-
-    private async Task ScanAsync(Func<CancellationToken, Task<IReadOnlyList<DiscoveredCamera>>> discover, IReadOnlySet<string>? known, SourceRole role)
-    {
-        IReadOnlyList<DiscoveredCamera> found;
-        try { found = await discover(_scan.Token); }
-        catch (OperationCanceledException) { return; }
-        catch (Exception) { found = Array.Empty<DiscoveredCamera>(); }
+            IReadOnlyList<DiscoveredCamera> cameras;
+            try { cameras = await search(_scan.Token); }
+            catch (Exception) { return; } // what the others find still counts
+            if (_scan.IsCancellationRequested) return;
+            foreach (var cam in cameras.Where(c => c.StreamUrl is not { } url || _known?.Contains(url) != true)) AddRow(cam);
+        }));
         if (_scan.IsCancellationRequested) return;
-        int shown = 0;
-        foreach (var cam in found)
-        {
-            if (cam.StreamUrl is { } url && known?.Contains(url) == true) continue;
-            var line = string.Join(" · ", new[] { cam.Details, cam.Host }.Where(t => !string.IsNullOrWhiteSpace(t)));
-            var row = new SidebarRow("kind", SidebarRow.Tile("video"), cam.Name, line);
-            Ui.Name(row, $"{cam.Name}, found on your network");
-            var choice = new AddChoice(SourceKind.Network, cam);
-            row.DoubleTapped += (_, _) => Close(choice);
-            Track(row, choice);
-            _found.Children.Insert(shown++, row);
-        }
-        _foundStatus.Text = shown > 0 ? ""
-            : $"No cameras answered. A camera needs ONVIF turned on to be found here; otherwise choose \"A stream address\".";
-        _foundStatus.IsVisible = shown == 0;
+        _foundStatus.Text = _found.Children.Count > 0 ? "That's everything that answered."
+            : "No new cameras answered. Some need network access or ONVIF turned on in their own app first. You can also go back and choose it yourself.";
+    }
+
+    private void AddRow(DiscoveredCamera cam)
+    {
+        var line = string.Join(" · ", new[] { cam.Details, cam.Host }.Where(t => !string.IsNullOrWhiteSpace(t)));
+        var row = new SidebarRow("kind", SidebarRow.Tile(cam.Host == "This Mac" ? "web.camera" : "video"), cam.Name, line);
+        Ui.Name(row, $"{cam.Name}, found");
+        Action choose = () => Close(new AddChoice(SourceKind.Network, cam));
+        row.Tag = choose;
+        row.DoubleTapped += (_, _) => choose();
+        Wire(row, cam.NeedsAddress ? "Continue" : $"Add {cam.Name}");
+        _rows.Add(row);
+        if (_body.Content == _searchView) _choices.Add((row, choose)); // else when the search is shown again
+        _found.Children.Add(row);
     }
 
     protected override void OnClosed(EventArgs e)
