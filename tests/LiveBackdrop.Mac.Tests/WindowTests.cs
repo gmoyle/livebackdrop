@@ -381,6 +381,21 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void Status_line_is_cut_short_not_off_the_edge()
+    {
+        var w = new MainWindow(_app) { Width = 960 };
+        w.Show();
+        Dispatch();
+        var status = w.GetLogicalDescendants().OfType<Grid>().First(g => Avalonia.Automation.AutomationProperties.GetName(g) == "Status");
+        var lines = status.Children.OfType<TextBlock>().ToList();
+        foreach (var t in lines) t.Text = "Background: A camera with a very long name indeed · connecting…, showing the backup until it's back";
+        Dispatch();
+        foreach (var t in lines)
+            Assert.True(t.Bounds.Right <= status.Bounds.Width + 0.5, $"'{t.Text}' runs to {t.Bounds.Right} in a line {status.Bounds.Width} wide");
+        w.Close();
+    }
+
+    [AvaloniaFact]
     public void Add_picker_lists_cameras_found_on_the_network()
     {
         var garden = new LiveBackdrop.Core.Discovery.DiscoveredCamera("Garden camera", "192.0.2.41", "ONVIF", OnvifServiceUrl: "http://192.0.2.41/onvif/device_service", Details: "Reolink");

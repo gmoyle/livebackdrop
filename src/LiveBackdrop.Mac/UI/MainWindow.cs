@@ -231,13 +231,19 @@ internal sealed class MainWindow : Window
         _banner.Margin = new Thickness(16, 4, 16, 0);
         _banner.CornerRadius = new CornerRadius(8);
 
-        var status = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"), Margin = new Thickness(18, 0, 18, 10) };
+        // The camera and background share what the engine leaves, and are cut short with "…" there rather than
+        // run past the edge; the whole line is in each one's tooltip.
+        var status = new Grid { ColumnDefinitions = new ColumnDefinitions("*,2*,Auto"), Margin = new Thickness(18, 0, 18, 10) };
+        _statusEngine.HorizontalAlignment = HorizontalAlignment.Right;
+        _statusEngine.MaxWidth = 200; // short ("30 fps · Vision"); kept so, so the other two keep their room
+        Ui.Name(status, "Status");
         _statusFg.Margin = _statusBg.Margin = new Thickness(0, 0, 18, 0);
         foreach (var (t, i) in new[] { (_statusFg, 0), (_statusBg, 1), (_statusEngine, 2) })
         {
             t.FontSize = 11;
             t.Bind(TextBlock.ForegroundProperty, t.GetResourceObservable("LbSecondaryText"));
             t.TextTrimming = TextTrimming.CharacterEllipsis;
+            t.Bind(ToolTip.TipProperty, t.GetObservable(TextBlock.TextProperty));
             Grid.SetColumn(t, i);
             status.Children.Add(t);
         }
