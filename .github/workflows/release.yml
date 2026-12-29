@@ -66,6 +66,11 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          name: LiveBackdrop-win-x64-setup
+          path: win-setup
+
+      - uses: actions/download-artifact@v4
+        with:
           name: LiveBackdrop-osx-arm64
           path: mac
 
@@ -74,15 +79,19 @@ jobs:
           mkdir out
           win="LiveBackdrop-$TAG-win-x64.zip"
           (cd win && zip -qr "../out/$win" LiveBackdrop)
+          setup="LiveBackdrop-$TAG-win-x64-setup.exe"
+          cp win-setup/LiveBackdrop-win-x64-setup.exe "out/$setup"
           mac_src="$(ls mac/LiveBackdrop-*-osx-arm64.zip)"
           # Only a notarised Mac build gets the normal name, which is the one the app's
           # update check looks for; a test build is marked so nobody mistakes it.
           if [[ "$NOTARIZED" == "true" ]]; then mac="LiveBackdrop-$TAG-osx-arm64.zip"; else mac="LiveBackdrop-$TAG-osx-arm64-unsigned.zip"; fi
           cp "$mac_src" "out/$mac"
           cd out
-          for f in "$win" "$mac"; do sha256sum "$f" > "$f.sha256"; done
+          for f in "$setup" "$win" "$mac"; do sha256sum "$f" > "$f.sha256"; done
+          echo "WIN_SETUP=$setup" >> "$GITHUB_ENV"
           echo "WIN_ZIP=$win" >> "$GITHUB_ENV"
           echo "MAC_ZIP=$mac" >> "$GITHUB_ENV"
+          echo "SETUP_SHA=$(cut -d' ' -f1 "$setup.sha256")" >> "$GITHUB_ENV"
           echo "WIN_SHA=$(cut -d' ' -f1 "$win.sha256")" >> "$GITHUB_ENV"
           echo "MAC_SHA=$(cut -d' ' -f1 "$mac.sha256")" >> "$GITHUB_ENV"
 
@@ -91,11 +100,12 @@ jobs:
           {
             echo "## Windows"
             echo
-            echo "1. Download **$WIN_ZIP** below and unzip it anywhere."
-            echo "2. Run \`LiveBackdrop.exe\`. Keep the files together: the camera driver, go2rtc, gwell-proxy and ffmpeg live in the same folder."
-            echo "3. The setup adds **LiveBackdrop Camera**: approve the one-time Windows prompt."
+            echo "1. Download **$WIN_SETUP** below and run it. It installs for you only, so it doesn't need an administrator."
+            echo "2. The first-time setup adds **LiveBackdrop Camera**: approve the one-time Windows prompt."
             echo
-            echo "Windows 10 (2004) or later, 64-bit. SHA-256: \`$WIN_SHA\`"
+            echo "Windows 10 (2004) or later, 64-bit. SHA-256: \`$SETUP_SHA\`"
+            echo
+            echo "To run it without installing, unzip **$WIN_ZIP** anywhere, keep its files together and run \`LiveBackdrop.exe\`. SHA-256: \`$WIN_SHA\`"
             echo
             echo "## Mac (Apple Silicon)"
             echo

@@ -63,7 +63,9 @@ Getting started
 
 On a Mac, see [docs/MAC.md](docs/MAC.md). On Windows:
 
-1. Download the latest zip from [Releases](https://github.com/gmoyle/livebackdrop/releases/latest), unzip it, and run `LiveBackdrop.exe`.
+1. Download the latest `…-win-x64-setup.exe` from [Releases](https://github.com/gmoyle/livebackdrop/releases/latest) and run it.
+   It installs for you only and needs no administrator. To run LiveBackdrop
+   without installing it, unzip the `…-win-x64.zip` instead and run `LiveBackdrop.exe`.
    The first time, a short setup walks you through the steps below and ends
    with a preview of how you'll look in a meeting. You can run it again from
    **Settings › General**. To do it by hand instead:
@@ -73,7 +75,8 @@ On a Mac, see [docs/MAC.md](docs/MAC.md). On Windows:
    download (checked against a pinned SHA-256).
 4. Choose the **main camera**, the one pointed at you, under **Main camera**
    at the left. Then click **+** next to **Backgrounds** and say
-   what kind it is: a camera on your network, a Wyze camera, a stream address,
+   what kind it is: a camera on your network, a Wyze camera, a stream address
+   (or just the address of the camera's web page: LiveBackdrop looks for the video there),
    a video or picture, or another camera on this PC.
 5. Click the background to use. In your meeting
    app, choose **LiveBackdrop Camera**. From then on LiveBackdrop starts by
@@ -150,12 +153,13 @@ The `release` workflow (`.github/workflows/release.yml`) builds and tests both
 apps with the version stamped in, then publishes one GitHub Release, for
 example "LiveBackdrop v0.5.0", with all of these attached at once:
 
-* `LiveBackdrop-v0.5.0-win-x64.zip`
+* `LiveBackdrop-v0.5.0-win-x64-setup.exe`, the installer
+* `LiveBackdrop-v0.5.0-win-x64.zip`, also what the app's own updates download
 * `LiveBackdrop-v0.5.0-osx-arm64.zip`, signed and notarised. Until the Apple
   secrets are set ([docs/MAC.md](docs/MAC.md#signing-and-notarisation-apple-developer-account)),
   it's attached as `…-osx-arm64-unsigned.zip`, marked as a test build. The
   apps' update check ignores it.
-* a `.sha256` file for each zip.
+* a `.sha256` file for each.
 
 If any build or test fails, nothing is published. A version that's already
 released is refused. Versions with a suffix, such as `0.5.0-beta.1`, become
@@ -174,7 +178,6 @@ Known limitations
   as the built-in Camera app, don't. A Windows 11 Media Foundation virtual
   camera is the natural follow-up.
 * Gwell-based Wyze models aren't supported yet (see above).
-* No installer yet; run it from the unzipped folder.
 
 Licensing note
 --------------

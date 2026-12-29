@@ -135,6 +135,7 @@ public sealed class Updater
             Thread.Sleep(500); // let it release its files
             int aside = UpdateInstaller.Apply(AppContext.BaseDirectory, appDir, log);
             log.Info($"Update installed into {appDir} ({aside} file(s) in use were moved aside).");
+            UpdateInstalledVersion(appDir, log);
         }
         catch (Exception ex)
         {
@@ -144,6 +145,19 @@ public sealed class Updater
         }
         var exe = Path.Combine(appDir, "LiveBackdrop.exe");
         Process.Start(new ProcessStartInfo(exe, "--updated") { UseShellExecute = false, WorkingDirectory = appDir });
+    }
+
+    /// <summary>When the installer put the app here, keeps the version Windows lists under Installed apps right.</summary>
+    private static void UpdateInstalledVersion(string appDir, ILogger log)
+    {
+        try
+        {
+            // The installer's AppId (installer/LiveBackdrop.iss) followed by Inno Setup's "_is1".
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\LiveBackdrop_is1", writable: true);
+            if (k?.GetValue("InstallLocation") is string at && string.Equals(at.TrimEnd('\\'), appDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                k.SetValue("DisplayVersion", Current.ToString(3));
+        }
+        catch (Exception ex) { log.Warn("Couldn't update the version in Installed apps: " + ex.Message); }
     }
 
     /// <summary>At a normal start: remove what earlier updates left behind.</summary>

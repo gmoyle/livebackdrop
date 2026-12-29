@@ -34,6 +34,11 @@ Sources (`Core/Sources`)
   HTTP/MJPEG/HLS and files. Because it runs out of process, a bad stream can't
   crash the app, and killing the process is always a clean way to give up.
   RTSP uses TCP, `nobuffer` and `low_delay` for low latency.
+* **`StreamFinder`** turns the address of a camera's web page into its video's.
+  `FfmpegFrameSource` asks it only after ffmpeg has said a web address isn't
+  video: it reads the page, tries what the page mentions and then some usual
+  places, and takes the first that answers with a video content type. It never
+  asks another host, and the saved address stays as typed.
 * **`ResilientFrameSource`** wraps a source factory and keeps it alive:
   * a watchdog cancels an attempt when no frame arrives for `StallTimeout`
     (twice that while connecting), which catches the common "socket open,
@@ -375,6 +380,14 @@ aside (`*.lbold`) any file still in use, typically the camera driver loaded by
 a meeting app, and starts the updated app with `--updated`. The next normal
 start deletes the renamed files and the download. A folder the app can't
 write to (e.g. Program Files) gets the release page instead.
+
+**Windows installer** (`installer/LiveBackdrop.iss`, Inno Setup). It installs
+for the current user into `%LocalAppData%\Programs\LiveBackdrop`, without
+administrator rights, so the updates above keep working; after one, the app
+corrects the version in Windows' Installed apps list. The app, not the
+installer, registers the camera driver. Uninstalling unregisters it (one
+administrator prompt) if it's the installed copy's, and keeps settings and
+recordings. `scripts/test-installer.ps1` checks all of this in CI.
 
 **Diagnostics** (`Redactor`, App `DiagnosticsReport`). The report collects
 versions, screen and DPI, DXGI adapters, ONNX Runtime devices, driver and
