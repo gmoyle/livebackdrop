@@ -18,7 +18,8 @@ public static class NetworkCameraScan
 
     public static Task<IReadOnlyList<DiscoveredCamera>> ScanAsync(CancellationToken ct) => ScanAsync(Neighbours(), WebPorts, RtspPorts, ct);
 
-    public static async Task<IReadOnlyList<DiscoveredCamera>> ScanAsync(IReadOnlyList<IPAddress> hosts, int[] webPorts, int[] rtspPorts, CancellationToken ct)
+    /// <param name="connect">For tests: how long a device gets to answer at all.</param>
+    public static async Task<IReadOnlyList<DiscoveredCamera>> ScanAsync(IReadOnlyList<IPAddress> hosts, int[] webPorts, int[] rtspPorts, CancellationToken ct, TimeSpan? connect = null)
     {
         using var overall = CancellationTokenSource.CreateLinkedTokenSource(ct);
         overall.CancelAfter(Overall);
@@ -28,7 +29,7 @@ public static class NetworkCameraScan
         {
             try
             {
-                var open = await Task.WhenAll(webPorts.Concat(rtspPorts).Select(p => IsOpenAsync(host, p, connects, overall.Token))).ConfigureAwait(false);
+                var open = await Task.WhenAll(webPorts.Concat(rtspPorts).Select(p => IsOpenAsync(host, p, connect ?? Connect, connects, overall.Token))).ConfigureAwait(false);
                 for (int i = 0; i < webPorts.Length; i++)
                 {
                     if (!open[i]) continue;
@@ -52,13 +53,13 @@ public static class NetworkCameraScan
         return found.OfType<DiscoveredCamera>().ToList();
     }
 
-    private static async Task<bool> IsOpenAsync(IPAddress host, int port, SemaphoreSlim atOnce, CancellationToken ct)
+    private static async Task<bool> IsOpenAsync(IPAddress host, int port, TimeSpan connect, SemaphoreSlim atOnce, CancellationToken ct)
     {
         await atOnce.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(Connect);
+            timeout.CancelAfter(connect);
             using var tcp = new TcpClient(host.AddressFamily);
             await tcp.ConnectAsync(host, port, timeout.Token).ConfigureAwait(false);
             return true;
