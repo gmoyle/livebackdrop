@@ -1,0 +1,85 @@
+name: try-win
+on:
+  push:
+    branches: [try-win]
+permissions:
+  contents: write   # only to put the results on the try-win-results branches
+jobs:
+  windows:
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3] } }
+    timeout-minutes: 25
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        if: inputs.version != ''
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: '"VERSION_ARG=-p:Version=$env:INPUT_VERSION" >> $env:GITHUB_ENV'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install ffmpeg (for tests)
+        run: choco install ffmpeg --no-progress -y
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Build camera driver and fetch bundled tools
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/fetch-redist.ps1
+
+      - name: Register the LiveBackdrop Camera driver (for end-to-end tests)
+        shell: pwsh
+        run: |
+          $p = Start-Process regsvr32.exe -ArgumentList '/s', "$PWD\redist\LiveBackdropCam64.dll" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "regsvr32 failed: $($p.ExitCode)" }
+          & ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | Select-String 'LiveBackdrop'
+
+      - name: Restore model cache
+        id: model
+        uses: actions/cache@v4
+        with:
+          path: models/rvm_mobilenetv3_fp32.onnx
+          key: rvm-mobilenetv3-fp32-v1
+
+      - name: Download segmentation model
+        if: steps.model.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force models | Out-Null
+          Invoke-WebRequest https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx -OutFile models/rvm_mobilenetv3_fp32.onnx
+          $h = (Get-FileHash models/rvm_mobilenetv3_fp32.onnx -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne '88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828') { throw "Model hash mismatch: $h" }
+
+      - name: Build
+        run: dotnet build LiveBackdrop.sln -c Release ${{ env.VERSION_ARG }}
+
+      - name: The tests, again and again
+        shell: pwsh
+        run: |
+          $env:LIVEBACKDROP_MODEL = (Resolve-Path models/rvm_mobilenetv3_fp32.onnx).Path
+          $env:LIVEBACKDROP_VCAM_TEST = '1'
+          $env:LIVEBACKDROP_GO2RTC = (Resolve-Path redist/go2rtc.exe).Path
+          New-Item -ItemType Directory results | Out-Null
+          foreach ($i in 1..9) {
+            dotnet test LiveBackdrop.sln -c Release --no-build --logger "console;verbosity=normal" *> run.txt
+            "run $i exit $LASTEXITCODE" >> results/summary.txt
+            if ($LASTEXITCODE -ne 0) { Copy-Item run.txt "results/failed$i.txt" }
+          }
+          exit 0
+      - name: Keep the results
+        if: always()
+        shell: bash
+        run: |
+          cd results; git init -q -b r; git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Windows test results"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" r:refs/heads/try-win-results-${{ matrix.n }}
