@@ -177,7 +177,7 @@ It goes back to the whole frame when:
 * nobody is found.
 After a change it waits 15 runs before zooming in again.
 
-**Built-in sizes** (Windows with a GPU). The model takes any picture size,
+**Built-in sizes** (Windows with a GPU, and Core ML on a Mac). The model takes any picture size,
 which makes DirectML go back and forth with the CPU on every frame.
 `FixedSizeModel` writes the sizes and `downsample_ratio` into the model as
 it's loaded, so a frame is one piece of GPU work with the same result. Each
@@ -185,7 +185,9 @@ size needs a session of its own, and keeping them all would take over 1 GB, so
 there is one at a time: the next is prepared in the background while the
 network carries on at the present size, and a smaller one only after it has
 been wanted for 2 seconds. If a PC can't run it, `RvmSegmenter` uses the model
-as it was made. With a 30 fps clip and the box on a person at a desk, updates
+as it was made. On a Mac it uses the CPU instead, because Core ML gives a wrong
+cut-out with flexible sizes; `AcceleratedCutoutTests` compares it with the CPU's.
+On Windows, with a 30 fps clip and the box on a person at a desk, updates
 went from about 10 to 30 a second.
 
 Measured on a 4-core CPU with the real model: 106 ms per run for the whole

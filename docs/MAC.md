@@ -45,7 +45,6 @@ What's different from Windows
 | Main camera | Any camera macOS sees: built-in, USB, capture cards, and your iPhone as a Continuity Camera. A network or Wyze camera works too. |
 | Finding you | **Built into macOS** (Vision, on the Neural Engine; nothing to download), or the same downloadable model as on Windows, run through Core ML. Choose in Settings › Camera. |
 | Updates | LiveBackdrop tells you about a new version, and you replace the app yourself (see [Installing](#installing)). |
-| Speed | The faster fixed picture sizes added to the Windows version in 0.8.2 aren't in the Mac version. They only concern the downloadable model. |
 | Output | 1280 × 720 at 15, 24 or 30 fps. |
 | Hotkeys | **⌃⌥1…9** background, **⌃⌥0** the backup, **⌃⌥R** cut-out on or off, **⌃⌥B** be right back. No Accessibility permission is needed. |
 | Passwords | Encrypted with a key kept in your login Keychain. |
@@ -168,9 +167,10 @@ the Swift layer (Vision, cameras, hotkeys) on GitHub's Macs, and checks the app
 starts. It can't install the camera extension, because macOS asks a person to
 allow it, so that part isn't tested automatically.
 
-**Known problem:** in a test on one of GitHub's virtual Macs, the downloadable
-model's cut-out through Core ML was partly wrong. If yours looks wrong, choose the one built
-into macOS in Settings › Camera, which is the default.
+**Known problem up to 0.8.2:** the downloadable model's cut-out through Core ML
+was partly wrong in a test on one of GitHub's virtual Macs. This is fixed in the
+code for the next version. Until then, use the one built into macOS in
+Settings › Camera, which is the default.
 
 Please report anything odd with
 Settings › General › "Copy Diagnostics", or "Request Help…" to email it.
