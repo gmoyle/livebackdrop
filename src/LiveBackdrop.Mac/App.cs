@@ -101,7 +101,35 @@ internal sealed class App : Application
         if (TryGetFeature(typeof(IActivatableLifetime)) is IActivatableLifetime activatable)
             activatable.Activated += (_, e) => { if (e.Kind == ActivationKind.Reopen && _app.Settings.SetupCompleted) ShowWindow(); };
 
+        if (Environment.GetEnvironmentVariable("LB_SHOTS") is { Length: > 0 } shots) _ = PicturesAsync(shots);
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private async Task PicturesAsync(string dir)
+    {
+        Window Top() => ((IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!).Windows.Last(x => x.IsVisible);
+        void Save(string name)
+        {
+            try
+            {
+                var w = Top();
+                using var b = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize((int)w.Bounds.Width * 2, (int)w.Bounds.Height * 2), new Vector(192, 192));
+                b.Render(w);
+                b.Save(System.IO.Path.Combine(dir, name + "-drawn.png"));
+            }
+            catch (Exception ex) { File.WriteAllText(System.IO.Path.Combine(dir, name + "-error.txt"), ex.ToString()); }
+            File.WriteAllText(System.IO.Path.Combine(dir, name + ".ready"), "");
+        }
+        RequestedThemeVariant = ThemeVariant.Light;
+        await Task.Delay(1000);
+        _window!.Width = 1240; _window.Height = 760;
+        await Task.Delay(24000); Save("main"); await Task.Delay(5000);
+        Dispatcher.UIThread.Post(() => _window.AddMainCamera());
+        await Task.Delay(3000); Save("chooser"); await Task.Delay(5000);
+        Top().Close();
+        await Task.Delay(1000); _window.ShowSettings();
+        await Task.Delay(3000); Save("settings"); await Task.Delay(5000);
+        File.WriteAllText(System.IO.Path.Combine(dir, "done"), "");
     }
 
     // ---- Menu bar -------------------------------------------------------------------
