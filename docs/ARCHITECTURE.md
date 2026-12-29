@@ -167,7 +167,7 @@ finds the box around the person in the last mask, adds room to move (a
 quarter of their width each side, a little headroom, down to the bottom of
 the frame), and keeps the frame's aspect ratio. Only that crop goes to the
 network, which runs at a proportionally smaller size (`IScalableSegmenter`,
-in 1/8 steps and multiples of 16 so DirectML can cache the shapes). The
+in 1/8 steps and multiples of 16). The
 detail on you stays the same and the work drops with the area. The box
 changes only when needed, because each change resets RVM's recurrent state.
 It goes back to the whole frame when:
@@ -176,6 +176,17 @@ It goes back to the whole frame when:
   walking in). Cells that keep changing, like a TV or leaves, are ignored;
 * nobody is found.
 After a change it waits 15 runs before zooming in again.
+
+**Built-in sizes** (Windows with a GPU). The model takes any picture size,
+which makes DirectML go back and forth with the CPU on every frame.
+`FixedSizeModel` writes the sizes and `downsample_ratio` into the model as
+it's loaded, so a frame is one piece of GPU work with the same result. Each
+size needs a session of its own, and keeping them all would take over 1 GB, so
+there is one at a time: the next is prepared in the background while the
+network carries on at the present size, and a smaller one only after it has
+been wanted for 2 seconds. If a PC can't run it, `RvmSegmenter` uses the model
+as it was made. With a 30 fps clip and the box on a person at a desk, updates
+went from about 10 to 30 a second.
 
 Measured on a 4-core CPU with the real model: 106 ms per run for the whole
 frame (512×288), 58 ms for a person at a desk (384×224), and 27 ms for a
