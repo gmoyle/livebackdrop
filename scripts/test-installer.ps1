@@ -38,6 +38,7 @@ if ($Driver) {
 
 # Install again over it, as someone would with a newer installer, while another program has the
 # driver loaded, and with start at sign-in pointing at an older, unzipped copy.
+if (-not (Test-Path $runKey)) { New-Item $runKey | Out-Null } # a new Windows account may not have it yet
 Set-ItemProperty $runKey -Name $runName -Value '"C:\old\LiveBackdrop.exe" --minimized'
 $holder = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile', '-Command',
     "Add-Type -Namespace N -Name K -MemberDefinition '[DllImport(\`"kernel32\`", CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibrary(string p);'; if ([N.K]::LoadLibrary('$app\LiveBackdropCam64.dll') -ne 0) { New-Item '$app\held' | Out-Null }; Start-Sleep 300"
