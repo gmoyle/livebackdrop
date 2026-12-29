@@ -89,8 +89,23 @@ jobs:
           scripts/build-mac.sh ${VERSION:-}
           nm -gU artifacts/mac/native/libLiveBackdropMac.dylib | grep -c ' _lb_'
 
+      - name: Restore model cache
+        id: model
+        uses: actions/cache@v4
+        with:
+          path: models/rvm_mobilenetv3_fp32.onnx
+          key: rvm-mobilenetv3-fp32-v1
+
+      - name: Download segmentation model
+        if: steps.model.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p models
+          curl -sSL --fail -o models/rvm_mobilenetv3_fp32.onnx https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx
+          echo "88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828  models/rvm_mobilenetv3_fp32.onnx" | shasum -a 256 -c
+
       - name: Test (Core, and the Mac windows and native layer)
         run: |
+          export LIVEBACKDROP_MODEL="$PWD/models/rvm_mobilenetv3_fp32.onnx"
           dotnet test tests/LiveBackdrop.Core.Tests -c Release --logger "console;verbosity=normal"
           dotnet test tests/LiveBackdrop.Mac.Tests -c Release --logger "console;verbosity=normal"
 

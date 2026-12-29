@@ -36,7 +36,7 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
     private readonly ILogger _log;
 
     /// <summary>
-    /// Set while the network runs with its sizes built in (see <see cref="FixedSizeModel"/>), GPU on Windows only.
+    /// Set while the network runs with its sizes built in (see <see cref="FixedSizeModel"/>): on the GPU on Windows, through Core ML on a Mac.
     /// All sizes share these options, and so one GPU device and its memory.
     /// </summary>
     private SessionOptions? _fixed;
@@ -89,8 +89,8 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
             }
             Forget();
         }
-        if (session is null && useGpu && OperatingSystem.IsWindows() && TryCreateFixedSession() is { } sized)
-            (session, provider) = (sized, "GPU/DirectML");
+        if (session is null && useGpu && (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) && TryCreateFixedSession() is { } sized)
+            (session, provider) = (sized, OperatingSystem.IsMacOS() ? "Core ML" : "GPU/DirectML");
         if (session is null) (session, provider) = CreateSession(modelPath, useGpu, log);
         _session = session;
         _provider = provider;
@@ -196,11 +196,22 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
         return gpu;
     }
 
+    /// <summary>
+    /// Core ML runs what it can on the GPU and Neural Engine; the rest stays on the CPU.
+    /// Only for the model with its sizes built in: given the flexible one, Core ML's cut-out is wrong.
+    /// </summary>
+    private static SessionOptions CoreMlOptions()
+    {
+        var coreml = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
+        coreml.AppendExecutionProvider("CoreML", new Dictionary<string, string> { ["ModelFormat"] = "MLProgram", ["MLComputeUnits"] = "ALL" });
+        return coreml;
+    }
+
     private InferenceSession? TryCreateFixedSession()
     {
         try
         {
-            _fixed = GpuOptions();
+            _fixed = OperatingSystem.IsMacOS() ? CoreMlOptions() : GpuOptions();
             var session = CreateFixedSession(_fixed, _width, _height);
             Forget(); // the starting states now need their full size
             return session;
@@ -296,21 +307,7 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
             }
         }
 
-        if (useGpu && OperatingSystem.IsMacOS())
-        {
-            try
-            {
-                // Core ML runs what it can on the GPU and Neural Engine; the rest stays on the CPU.
-                var coreml = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
-                coreml.AppendExecutionProvider_CoreML(CoreMLFlags.COREML_FLAG_ENABLE_ON_SUBGRAPH);
-                return (new InferenceSession(modelPath, coreml), "Core ML");
-            }
-            catch (Exception ex)
-            {
-                log.Warn($"Core ML unavailable, using CPU: {ex.Message}");
-            }
-        }
-
+        // On a Mac, Core ML gets the flexible model wrong (see CoreMlOptions), so without built-in sizes it's the CPU.
         var cpu = new SessionOptions
         {
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
