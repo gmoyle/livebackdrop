@@ -187,6 +187,8 @@ network carries on at the present size, and a smaller one only after it has
 been wanted for 2 seconds. If a PC can't run it, `RvmSegmenter` uses the model
 as it was made. On a Mac it uses the CPU instead, because Core ML gives a wrong
 cut-out with flexible sizes; `AcceleratedCutoutTests` compares it with the CPU's.
+Core ML takes seconds to prepare a size, so `PreparedModels` keeps the result in
+`models/coreml` (about 30 MB for each of up to 8 sizes) for the next start.
 On Windows, with a 30 fps clip and the box on a person at a desk, updates
 went from about 10 to 30 a second.
 

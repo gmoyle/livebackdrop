@@ -30,9 +30,22 @@ public class AcceleratedCutoutTests
         var model = Environment.GetEnvironmentVariable("LIVEBACKDROP_MODEL");
         if (string.IsNullOrEmpty(model) || !File.Exists(model)) return;
 
+        var kept = Directory.CreateTempSubdirectory("lb-kept");
+        try
+        {
+            Compare(model, kept.FullName);
+            if (!OperatingSystem.IsMacOS()) return;
+            Assert.Equal(3, kept.GetFiles("ready", SearchOption.AllDirectories).Length);
+            Compare(model, kept.FullName); // now with what Core ML kept
+        }
+        finally { kept.Delete(recursive: true); }
+    }
+
+    private static void Compare(string model, string kept)
+    {
         var person = Person();
         using var cpu = new RvmSegmenter(model, 512, 16 / 9.0, useGpu: false);
-        using var fast = new RvmSegmenter(model, 512, 16 / 9.0, useGpu: true);
+        using var fast = new RvmSegmenter(model, 512, 16 / 9.0, useGpu: true, preparedDirectory: kept);
         if (OperatingSystem.IsMacOS()) Assert.Contains("Core ML", fast.Description); // rather than falling back
         var expected = new AlphaMask(W, H);
         var actual = new AlphaMask(W, H);
