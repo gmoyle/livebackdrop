@@ -16,15 +16,16 @@ public class NetworkCameraScanTests
         int Port(FakeCamera c) => new Uri(c.Address).Port;
         int rtspPort = ((IPEndPoint)rtsp.LocalEndpoint).Port;
         var here = new[] { IPAddress.Loopback };
+        var patient = TimeSpan.FromSeconds(10); // a busy test machine can miss the usual 0.7 s
 
-        var found = Assert.Single(await NetworkCameraScan.ScanAsync(here, new[] { Port(printer), Port(camera) }, Array.Empty<int>(), CancellationToken.None));
+        var found = Assert.Single(await NetworkCameraScan.ScanAsync(here, new[] { Port(printer), Port(camera) }, Array.Empty<int>(), CancellationToken.None, patient));
         Assert.Equal(CameraKind.Http, found.ToDefinition().Kind);
         Assert.Equal($"http://127.0.0.1:{Port(camera)}", found.ToDefinition().Address);
         Assert.False(found.NeedsAddress);
 
-        Assert.Empty(await NetworkCameraScan.ScanAsync(here, new[] { Port(printer) }, Array.Empty<int>(), CancellationToken.None));
+        Assert.Empty(await NetworkCameraScan.ScanAsync(here, new[] { Port(printer) }, Array.Empty<int>(), CancellationToken.None, patient));
 
-        var bare = Assert.Single(await NetworkCameraScan.ScanAsync(here, Array.Empty<int>(), new[] { rtspPort }, CancellationToken.None));
+        var bare = Assert.Single(await NetworkCameraScan.ScanAsync(here, Array.Empty<int>(), new[] { rtspPort }, CancellationToken.None, patient));
         Assert.True(bare.NeedsAddress);
         Assert.Equal($"127.0.0.1:{rtspPort}", bare.Host);
     }

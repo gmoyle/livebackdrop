@@ -6,11 +6,12 @@ permissions:
   contents: write   # only to put the results on the try-win-results branches
 jobs:
   windows:
-    strategy: { fail-fast: false, matrix: { n: [1, 2, 3] } }
+    strategy: { fail-fast: false, matrix: { n: [1, 2] } }
     timeout-minutes: 25
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
 
       - name: Version
         if: inputs.version != ''
@@ -63,18 +64,18 @@ jobs:
       - name: Build
         run: dotnet build LiveBackdrop.sln -c Release ${{ env.VERSION_ARG }}
 
-      - name: The tests, again and again
+      - name: The camera search test on an overloaded machine
         shell: pwsh
         run: |
-          $env:LIVEBACKDROP_MODEL = (Resolve-Path models/rvm_mobilenetv3_fp32.onnx).Path
-          $env:LIVEBACKDROP_VCAM_TEST = '1'
-          $env:LIVEBACKDROP_GO2RTC = (Resolve-Path redist/go2rtc.exe).Path
           New-Item -ItemType Directory results | Out-Null
-          foreach ($i in 1..9) {
-            dotnet test LiveBackdrop.sln -c Release --no-build --logger "console;verbosity=normal" *> run.txt
-            "run $i exit $LASTEXITCODE" >> results/summary.txt
-            if ($LASTEXITCODE -ne 0) { Copy-Item run.txt "results/failed$i.txt" }
+          if ('${{ matrix.n }}' -eq '1') { git checkout -q origin/main -- src/LiveBackdrop.Core/Discovery tests/LiveBackdrop.Core.Tests/NetworkCameraScanTests.cs }
+          dotnet build tests/LiveBackdrop.Core.Tests -c Release -v q
+          $burn = 1..24 | ForEach-Object { Start-Process pwsh -ArgumentList '-NoProfile','-Command','while($true){}' -PassThru }
+          foreach ($i in 1..20) {
+            dotnet test tests/LiveBackdrop.Core.Tests -c Release --no-build --filter FullyQualifiedName~Finds_video_on *> run.txt
+            "run $i exit $LASTEXITCODE $((Select-String run.txt -Pattern 'Assert\.').Line)" >> results/summary.txt
           }
+          $burn | Stop-Process -Force
           exit 0
       - name: Keep the results
         if: always()
