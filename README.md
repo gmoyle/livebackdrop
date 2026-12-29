@@ -14,6 +14,8 @@ no cloud processing. Every frame stays on your computer.
 
 ![LiveBackdrop's main window: cameras and backgrounds on the left, the live preview in the middle, and the Look settings on the right](docs/images/main-window.png)
 
+*The person in this picture is AI-generated.*
+
 *The Windows app. The person and the lake are drawings, standing in for a webcam and a live camera.*
 
 * Platforms: Windows 10 (2004+) / Windows 11, x64; **macOS 13+ on Apple Silicon** (see [docs/MAC.md](docs/MAC.md))
