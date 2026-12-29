@@ -154,6 +154,8 @@ public sealed class GuidedUpsampler
     {
         _w = w; _h = h;
         int n = w * h;
+        // Kept when the size goes down: it changes whenever the view of the person zooms in or out.
+        if (_m.Length > 0 && _m[0].Length >= n) return;
         _m = Enumerable.Range(0, 13).Select(_ => new float[n]).ToArray();
         _ab = Enumerable.Range(0, 4).Select(_ => new float[n]).ToArray();
         _tmp = Enumerable.Range(0, 13).Select(_ => new float[n]).ToArray();

@@ -1,7 +1,6 @@
 using LiveBackdrop.Core.Diagnostics;
 using LiveBackdrop.Core.Imaging;
 using Microsoft.ML.OnnxRuntime;
-using Microsoft.ML.OnnxRuntime.Tensors;
 
 namespace LiveBackdrop.Core.Segmentation;
 
@@ -20,9 +19,15 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
     private InferenceSession _session;
     private readonly int _baseWidth, _baseHeight;
     private int _width, _height;
-    private DenseTensor<float> _src;
-    private DenseTensor<float> _ratio;
-    private DenseTensor<float>[] _state;
+    private static readonly string[] Inputs = { "src", "r1i", "r2i", "r3i", "r4i", "downsample_ratio" }, Outputs = { "pha", "r1o", "r2o", "r3o", "r4o" };
+    private readonly RunOptions _run = new();
+    private float[] _srcData = Array.Empty<float>(); // as big as the largest size so far needs
+    private OrtValue _src = null!, _ratio = null!;
+    /// <summary>
+    /// What the last frame gave: its mask, then the four hidden states that go into the next one as they are.
+    /// Copying those into new arrays was about 100 MB a second of garbage, and .NET kept hundreds of MB for it.
+    /// </summary>
+    private IReadOnlyList<OrtValue> _state = Array.Empty<OrtValue>();
     private AlphaMask _small;
     private double _scale = 1;
     private readonly string _provider;
@@ -41,8 +46,7 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
         _baseWidth = Even(Math.Max(64, inputWidth));
         _baseHeight = Even(Math.Max(64, (int)Math.Round(_baseWidth / aspect)));
 
-        Allocate(1, out _src, out _ratio, out _small);
-        _state = InitialState();
+        _small = Allocate(1);
         InferenceSession? session = null;
         string provider = "";
         if (preferNpu && TryCreateNpuSession(modelPath, log) is { } npu)
@@ -65,12 +69,12 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
                 log.Warn($"The NPU ({npu.Name}) can't run the model, using the GPU instead: {ex.Message}");
                 npu.Session.Dispose();
             }
-            _state = InitialState();
+            Forget();
         }
         if (session is null) (session, provider) = CreateSession(modelPath, useGpu, log);
         _session = session;
         _provider = provider;
-        log.Info($"Segmenter: {Description}, downsample_ratio={_ratio.Buffer.Span[0]:0.###}");
+        log.Info($"Segmenter: {Description}, downsample_ratio={Ratio:0.###}");
     }
 
     public string Description => $"Robust Video Matting ({_provider}, {_width}x{_height})";
@@ -88,23 +92,28 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
             lock (_gate)
             {
                 if (Math.Abs(value - _scale) < 1e-6) return;
-                Allocate(value, out _src, out _ratio, out _small);
-                _state = InitialState();
+                _small = Allocate(value);
             }
         }
     }
 
-    private void Allocate(double scale, out DenseTensor<float> src, out DenseTensor<float> ratioTensor, out AlphaMask small)
+    /// <summary>RVM's guidance: pick a ratio so the internal resolution is ~256-512 px.</summary>
+    private float Ratio => (float)Math.Clamp(512.0 / Math.Max(_width, _height), 0.1, 1.0);
+
+    private AlphaMask Allocate(double scale)
     {
         _scale = scale;
         // Smaller sizes stay multiples of 16, which the network's down/upsampling needs.
         _width = scale >= 1 ? _baseWidth : Math.Max(64, (int)Math.Round(_baseWidth * scale / 16) * 16);
         _height = scale >= 1 ? _baseHeight : Math.Max(64, (int)Math.Round(_baseHeight * scale / 16) * 16);
-        src = new DenseTensor<float>(new[] { 1, 3, _height, _width });
-        // RVM's guidance: pick a ratio so the internal resolution is ~256-512 px.
-        float ratio = (float)Math.Clamp(512.0 / Math.Max(_width, _height), 0.1, 1.0);
-        ratioTensor = new DenseTensor<float>(new[] { ratio }, new[] { 1 });
-        small = new AlphaMask(_width, _height);
+        _src?.Dispose();
+        _ratio?.Dispose();
+        int n = 3 * _height * _width;
+        if (_srcData.Length < n) _srcData = new float[n];
+        _src = OrtValue.CreateTensorValueFromMemory(OrtMemoryInfo.DefaultInstance, _srcData.AsMemory(0, n), new long[] { 1, 3, _height, _width });
+        _ratio = OrtValue.CreateTensorValueFromMemory(new[] { Ratio }, new long[] { 1 });
+        Forget();
+        return new AlphaMask(_width, _height);
     }
 
     private static (InferenceSession Session, string Name)? TryCreateNpuSession(string modelPath, ILogger log)
@@ -174,12 +183,20 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
         return (new InferenceSession(modelPath, cpu), "CPU");
     }
 
-    private static DenseTensor<float>[] InitialState() =>
-        Enumerable.Range(0, 4).Select(_ => new DenseTensor<float>(new[] { 1, 1, 1, 1 })).ToArray();
+    /// <summary>Starts over: one zero in place of each state tells the network there was no frame before.</summary>
+    private void Forget() =>
+        Keep(Enumerable.Range(0, 5).Select(_ => OrtValue.CreateTensorValueFromMemory(new float[1], new long[] { 1, 1, 1, 1 })).ToArray());
+
+    private void Keep(IReadOnlyList<OrtValue> state)
+    {
+        var old = _state;
+        _state = state;
+        foreach (var v in old) v.Dispose();
+    }
 
     public void Reset()
     {
-        lock (_gate) _state = InitialState();
+        lock (_gate) Forget();
     }
 
     public void Segment(Frame frame, AlphaMask mask)
@@ -188,42 +205,15 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
         {
             FillInput(frame);
 
-            var inputs = new List<NamedOnnxValue>(6)
-            {
-                NamedOnnxValue.CreateFromTensor("src", _src),
-                NamedOnnxValue.CreateFromTensor("r1i", _state[0]),
-                NamedOnnxValue.CreateFromTensor("r2i", _state[1]),
-                NamedOnnxValue.CreateFromTensor("r3i", _state[2]),
-                NamedOnnxValue.CreateFromTensor("r4i", _state[3]),
-                NamedOnnxValue.CreateFromTensor("downsample_ratio", _ratio),
-            };
+            var results = _session.Run(_run, Inputs, new[] { _src, _state[1], _state[2], _state[3], _state[4], _ratio }, Outputs);
+            Keep(results);
 
-            using var results = _session.Run(inputs, new[] { "pha", "r1o", "r2o", "r3o", "r4o" });
-            var map = results.ToDictionary(r => r.Name);
-
-            var pha = map["pha"].AsTensor<float>();
+            var pha = results[0].GetTensorDataAsSpan<float>();
             var dst = _small.Data;
-            if (pha is DenseTensor<float> dense)
-            {
-                var span = dense.Buffer.Span;
-                for (int i = 0; i < dst.Length; i++) dst[i] = ToByte(span[i]);
-            }
-            else
-            {
-                int i = 0;
-                foreach (var v in pha) dst[i++] = ToByte(v);
-            }
-
-            _state = new[]
-            {
-                map["r1o"].AsTensor<float>().ToDenseTensor(),
-                map["r2o"].AsTensor<float>().ToDenseTensor(),
-                map["r3o"].AsTensor<float>().ToDenseTensor(),
-                map["r4o"].AsTensor<float>().ToDenseTensor(),
-            };
+            for (int i = 0; i < dst.Length; i++) dst[i] = ToByte(pha[i]);
             // Scale up along the picture's own edges (plain bilinear if it's the same size or switched off).
             if (SharpEdges && mask.Width == frame.Width && mask.Height == frame.Height && mask.Width > _small.Width)
-                _upsampler.Upsample(_src.Buffer, _small, frame, mask);
+                _upsampler.Upsample(_srcData, _small, frame, mask);
             else AlphaMask.Resize(_small, mask);
         }
     }
@@ -237,7 +227,7 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
     private void FillInput(Frame frame)
     {
         var s = frame.Data;
-        var buf = _src.Buffer.Span;
+        var buf = _srcData;
         int fw = frame.Width, fh = frame.Height, w = _width, h = _height, plane = w * h;
         float kx = fw / (float)w, ky = fh / (float)h;
         const float inv = 1f / 255f;
@@ -261,5 +251,15 @@ public sealed class RvmSegmenter : ISegmenter, IScalableSegmenter
     private static byte ToByte(float v) => v <= 0 ? (byte)0 : v >= 1 ? (byte)255 : (byte)(v * 255f + 0.5f);
     private static int Even(int v) => v & ~1;
 
-    public void Dispose() => _session.Dispose();
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _session.Dispose();
+            Keep(Array.Empty<OrtValue>());
+            _src.Dispose();
+            _ratio.Dispose();
+            _run.Dispose();
+        }
+    }
 }
