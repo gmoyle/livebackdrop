@@ -12,7 +12,7 @@ namespace LiveBackdrop.Core.Sources;
 /// </summary>
 public static partial class HlsVariants
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5), DefaultRequestHeaders = { { "User-Agent", WebAgent.Name } } };
 
     public sealed record Variant(Uri Address, int Width, int Height, long Bandwidth);
 

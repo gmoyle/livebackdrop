@@ -74,19 +74,38 @@ public sealed class Updater
     /// </summary>
     public async Task InstallAsync(IWin32Window? owner)
     {
+        if (_installing) return; // already asking or downloading
+        _installing = true;
+        try { await InstallOnceAsync(owner); }
+        finally { _installing = false; }
+    }
+
+    private bool _installing;
+
+    /// <summary>
+    /// Asks in front of everything. Started from the tray there may be no window of ours in front, and then
+    /// the question would open behind the others while our windows wait for its answer.
+    /// </summary>
+    private static DialogResult Ask(IWin32Window? owner, string text, MessageBoxIcon icon)
+    {
+        using var front = new Form { TopMost = true, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.CenterScreen, Size = new Size(1, 1), Opacity = 0 };
+        if (owner is null) { front.Show(); front.Activate(); }
+        return MessageBox.Show(owner ?? front, text, "LiveBackdrop update", MessageBoxButtons.YesNo, icon);
+    }
+
+    private async Task InstallOnceAsync(IWin32Window? owner)
+    {
         var exit = Exit ?? (() => Application.Exit());
         if (Available is not { } u) return;
         var appDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         if (!UpdateInstaller.CanWrite(appDir))
         {
-            if (MessageBox.Show(owner, $"LiveBackdrop {u.Version.ToString(3)} is available, but this copy is in a folder it can't change ({appDir}).\n\nOpen the download page?",
-                    "LiveBackdrop update", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+            if (Ask(owner, $"LiveBackdrop {u.Version.ToString(3)} is available, but this copy is in a folder it can't change ({appDir}).\n\nOpen the download page?", MessageBoxIcon.Information) == DialogResult.Yes)
                 Open(u.PageUrl);
             return;
         }
         string warn = _app.VirtualCameraInUse == true ? "\n\nAn app is using the camera right now: it will see the placeholder for a few seconds while LiveBackdrop restarts." : "";
-        if (MessageBox.Show(owner, $"Update LiveBackdrop from {Current.ToString(3)} to {u.Version.ToString(3)}?\n\nIt downloads the new version from GitHub, checks it, and restarts.{warn}",
-                "LiveBackdrop update", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (Ask(owner, $"Update LiveBackdrop from {Current.ToString(3)} to {u.Version.ToString(3)}?\n\nIt downloads the new version from GitHub, checks it, and restarts.{warn}", MessageBoxIcon.Question) != DialogResult.Yes) return;
 
         using var progress = new Form
         {
@@ -107,8 +126,7 @@ public sealed class Updater
         {
             progress.Close();
             _app.Log.Error("Update download failed: " + ex);
-            if (MessageBox.Show(owner, "The update couldn't be downloaded: " + ex.Message + "\n\nOpen the download page instead?", "LiveBackdrop update",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) Open(u.PageUrl);
+            if (Ask(owner, "The update couldn't be downloaded: " + ex.Message + "\n\nOpen the download page instead?", MessageBoxIcon.Warning) == DialogResult.Yes) Open(u.PageUrl);
             return;
         }
         progress.Close();

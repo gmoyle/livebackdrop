@@ -386,7 +386,7 @@ under `%LocalAppData%\LiveBackdrop\updates`, and starts the new
 `LiveBackdrop.exe --apply-update <app folder> <pid>`, then exits. The new copy
 waits for the old one to exit, copies itself over the app folder, renaming
 aside (`*.lbold`) any file still in use, typically the camera driver loaded by
-a meeting app, and starts the updated app with `--updated`. The next normal
+a meeting app, and starts the updated app with `--updated`, which opens its window. The next normal
 start deletes the renamed files and the download. A folder the app can't
 write to (e.g. Program Files) gets the release page instead.
 

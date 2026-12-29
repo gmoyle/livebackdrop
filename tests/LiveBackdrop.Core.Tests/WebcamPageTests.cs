@@ -11,10 +11,11 @@ public class WebcamPageTests
     private sealed class Web(params (string Address, string Type, string Text)[] pages) : HttpMessageHandler
     {
         public List<string> Asked { get; } = new();
+        public List<string> Agents { get; } = new();
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var address = request.RequestUri!.AbsoluteUri;
-            lock (Asked) Asked.Add(address);
+            lock (Asked) { Asked.Add(address); Agents.Add(request.Headers.UserAgent.ToString()); }
             var page = pages.FirstOrDefault(p => p.Address == address);
             return Task.FromResult(page.Address is null ? new HttpResponseMessage(HttpStatusCode.NotFound)
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(page.Text, System.Text.Encoding.UTF8, page.Type) });
@@ -63,6 +64,58 @@ public class WebcamPageTests
     [InlineData("https://manifest.googlevideo.com/a.m3u8")]
     public void A_public_page_cannot_point_into_the_home_network(string link) =>
         Assert.Empty(StreamFinder.PlayerLinks($"'{link}' <iframe src='{link}'></iframe>", new Uri(Page)).Playlists);
+
+    [Fact]
+    public async Task A_decorative_clip_on_a_public_page_is_not_the_webcam()
+    {
+        const string page = "https://resort.example.org/cams", clip = "https://resort.example.org/uploads/Snowshoeing.mp4", stream = "https://resort.example.org/video/clip";
+        var decor = new Web((page, "text/html", $"<video src='{clip}'></video> '{stream}'"), (clip, "video/mp4", "x"), (stream, "video/mp4", "x"));
+        Assert.Null(await Find(decor, page));
+        Assert.All(decor.Agents, a => Assert.Equal(WebAgent.Name, a));
+        var both = new Web((page, "text/html", $"<video src='{clip}'></video> '{Video}'"), (clip, "video/mp4", "x"), (Video, "application/vnd.apple.mpegurl", "#EXTM3U"));
+        Assert.Equal(Video, await Find(both, page));
+        // A camera at home may well serve a file.
+        const string home = "http://192.168.1.50/", file = "http://192.168.1.50/video/now.mp4";
+        Assert.Equal(file, await Find(new Web((home, "text/html", $"<video src='{file}'></video>"), (file, "video/mp4", "x")), home));
+    }
+
+    [Fact]
+    public async Task Skips_a_radio_station_and_a_recording_for_the_live_picture()
+    {
+        const string radio = "https://live9.example.com/mood/playlist.m3u8", lapse = "https://live9.example.com/lapse/playlist.m3u8", day = "https://live9.example.com/lapse/day.m3u8";
+        var web = new Web((Page, "text/html", $"'{radio}' '{lapse}' '{Video}'"),
+            (radio, "application/vnd.apple.mpegurl", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS=\"mp4a.40.2\"\nchunks.m3u8"),
+            (lapse, "application/vnd.apple.mpegurl", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720\nday.m3u8"),
+            (day, "application/vnd.apple.mpegurl", "#EXTM3U\n#EXTINF:10,\na.ts\n#EXT-X-ENDLIST"),
+            (Video, "application/vnd.apple.mpegurl", "#EXTM3U"));
+        Assert.Equal(Video, await Find(web));
+    }
+
+    [Theory]
+    [InlineData("#EXTM3U\n#EXTINF:9.6,\nmedia_1.ts", true)]
+    [InlineData("#EXTM3U\n#EXTINF:9.6,\nmedia_1.aac?x=1", false)]
+    [InlineData("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=47117,CODECS=\"avc1.64001f\"\na.m3u8", true)]
+    [InlineData("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=47117\na.m3u8", true)]
+    public void Tells_live_pictures_from_sound(string playlist, bool live) => Assert.Equal(live, StreamFinder.IsLiveVideo(playlist));
+
+    [Fact]
+    public async Task A_playlist_cannot_lead_into_the_home_network()
+    {
+        var web = new Web((Page, "text/html", $"'{Video}'"),
+            (Video, "application/vnd.apple.mpegurl", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\nhttp://192.168.1.1/a.m3u8"));
+        Assert.Null(await Find(web));
+        Assert.DoesNotContain(web.Asked, a => a.Contains("192.168"));
+    }
+
+    [Fact]
+    public void Says_its_own_name_and_never_asks_for_a_page_without_end()
+    {
+        Assert.Matches(@"^LiveBackdrop/\d+\.\d+\.\d+$", WebAgent.Name);
+        var cam = new Config.CameraDefinition { Kind = Config.CameraKind.Http, Address = Page };
+        var args = FfmpegArguments.ForStream(cam, Page, new DecodeTarget(1280, 720, 30));
+        Assert.Equal(WebAgent.Name, args[args.IndexOf("-user_agent") + 1]);
+        Assert.DoesNotContain("-reconnect_streamed", args);
+    }
 
     [Fact]
     public async Task Pages_that_lead_in_circles_end()

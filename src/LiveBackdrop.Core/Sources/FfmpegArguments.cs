@@ -30,7 +30,9 @@ public static class FfmpegArguments
                 break;
 
             case CameraKind.Http:
-                a.AddRange(new[] { "-fflags", "nobuffer", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5" });
+                // Not -reconnect_streamed: given a web page, ffmpeg would then ask for it again at its end, for ever and
+                // without a pause. A stream that drops is reopened by ResilientFrameSource.
+                a.AddRange(new[] { "-fflags", "nobuffer", "-user_agent", WebAgent.Name, "-reconnect", "1", "-reconnect_delay_max", "5" });
                 a.AddRange(new[] { "-i", resolvedAddress });
                 break;
 

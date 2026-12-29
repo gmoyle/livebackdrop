@@ -10,12 +10,13 @@ namespace LiveBackdrop.Core.Sources;
 /// Used only after ffmpeg has said an address isn't video, so streams that work never pay for it.
 /// A camera at home, or one with a sign-in, is only ever asked itself: addresses on other hosts are
 /// ignored. A public web page may keep its video elsewhere (a webcam host's player), so there the
-/// player is followed to the playlist it names; see <see cref="FindPlaylistAsync"/>.
+/// player is followed to the playlist it names; see <see cref="FindPlaylistAsync"/>. There only live video
+/// counts: a page's decoration is often a video too.
 /// </summary>
 public static partial class StreamFinder
 {
     private static readonly TimeSpan Overall = TimeSpan.FromSeconds(8), PerAddress = TimeSpan.FromSeconds(3);
-    private const int MaxPageBytes = 512 * 1024, MaxFromPage = 12, MaxPlayerFiles = 6;
+    private const int MaxPageBytes = 512 * 1024, MaxFromPage = 12, MaxPlayerFiles = 6, MaxPlaylists = 6;
 
     /// <summary>Where common cameras and camera software put their video, tried when the page doesn't say.</summary>
     private static readonly string[] WellKnown =
@@ -40,6 +41,7 @@ public static partial class StreamFinder
         if (!IsWeb(address, out var page)) return null;
         Uri? locked = null;
         using var http = handler is null ? Client(page) : new HttpClient(handler, disposeHandler: false);
+        http.DefaultRequestHeaders.Add("User-Agent", WebAgent.Name);
         try
         {
             using var overall = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -51,6 +53,7 @@ public static partial class StreamFinder
                 (html, _) = await ReadPageAsync(http, page, overall.Token).ConfigureAwait(false);
             }
             if (html is null) return null;
+            bool live = page.UserInfo.Length == 0 && IsPublic(page);
             var fromPage = Candidates(html, page);
             foreach (var guess in new[] { false, true })
             {
@@ -59,9 +62,10 @@ public static partial class StreamFinder
                 // A few at a time: small cameras handle few connections.
                 foreach (var few in addresses.Chunk(3))
                 {
-                    var replies = await Task.WhenAll(few.Select(a => AskAsync(http, a, overall.Token))).ConfigureAwait(false);
-                    int video = Array.IndexOf(replies, Reply.Video), wantsSignIn = Array.IndexOf(replies, Reply.WantsSignIn);
-                    if (video >= 0) return few[video].AbsoluteUri;
+                    var replies = await Task.WhenAll(few.Select(a => AskAsync(http, a, overall.Token, live))).ConfigureAwait(false);
+                    int wantsSignIn = Array.IndexOf(replies, Reply.WantsSignIn);
+                    for (int i = 0; i < few.Length; i++)
+                        if (replies[i] == Reply.Video && (!live || await IsLiveVideoAsync(http, few[i], overall.Token).ConfigureAwait(false))) return few[i].AbsoluteUri;
                     if (wantsSignIn >= 0) locked ??= few[wantsSignIn];
                 }
             }
@@ -87,13 +91,52 @@ public static partial class StreamFinder
             catch (Exception) when (!ct.IsCancellationRequested) { /* the others may still say */ }
             if (text is null) continue;
             var (playlists, more) = PlayerLinks(text, next.From);
-            foreach (var p in playlists.Take(3))
-                if (seen.Add(p) && await AskAsync(http, p, ct).ConfigureAwait(false) == Reply.Video) return p;
+            foreach (var p in playlists.Take(MaxPlaylists))
+                if (seen.Add(p) && await AskAsync(http, p, ct).ConfigureAwait(false) == Reply.Video && await IsLiveVideoAsync(http, p, ct).ConfigureAwait(false)) return p;
             foreach (var m in more)
                 if (seen.Count < MaxPlayerFiles + playlists.Count && seen.Add(m)) toRead.Enqueue((null, m));
         }
         return null;
     }
+
+    /// <summary>Whether a playlist leads to live pictures. Looks one level down, where a recording says that it ends.</summary>
+    private static async Task<bool> IsLiveVideoAsync(HttpClient http, Uri playlist, CancellationToken ct)
+    {
+        if (!IsPlaylist(playlist)) return true;
+        for (int level = 0; level < 2; level++)
+        {
+            string text;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(PerAddress);
+            try
+            {
+                using var reply = await http.GetAsync(playlist, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+                if (!reply.IsSuccessStatusCode) return level > 0; // the first has just answered; the next may be busy
+                await using var body = await reply.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                var buffer = new byte[MaxPageBytes];
+                text = Encoding.UTF8.GetString(buffer, 0, await body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, timeout.Token).ConfigureAwait(false));
+            }
+            catch (Exception) when (!ct.IsCancellationRequested) { return true; } // ffmpeg will say
+            if (!IsLiveVideo(text)) return false;
+            if (HlsVariants.Parse(text, playlist).FirstOrDefault() is not { } next) return true;
+            if (!IsPublic(next.Address)) return false;
+            playlist = next.Address;
+        }
+        return true;
+    }
+
+    /// <summary>False for a playlist that is only sound (a radio station), or a recording rather than live.</summary>
+    public static bool IsLiveVideo(string playlist)
+    {
+        var lines = playlist.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+        if (lines.Contains("#EXT-X-ENDLIST")) return false;
+        var levels = lines.Where(l => l.StartsWith("#EXT-X-STREAM-INF:", StringComparison.Ordinal)).ToList();
+        if (levels.Count > 0) return levels.Any(l => l.Contains("RESOLUTION=", StringComparison.OrdinalIgnoreCase) || !l.Contains("CODECS=", StringComparison.OrdinalIgnoreCase) || VideoCodec().IsMatch(l));
+        var parts = lines.Where(l => l[0] != '#').ToList();
+        return parts.Count == 0 || !parts.All(p => SoundFile().IsMatch(p));
+    }
+
+    private static bool IsPlaylist(Uri u) => u.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The playlists that a public page or player script names, and the frames and same-site scripts that may name one.</summary>
     public static (IReadOnlyList<Uri> Playlists, IReadOnlyList<Uri> More) PlayerLinks(string text, Uri from)
@@ -111,7 +154,7 @@ public static partial class StreamFinder
     private static string Site(Uri u) => string.Join('.', u.Host.ToLowerInvariant().Split('.').TakeLast(2));
 
     /// <summary>On the internet by its address. YouTube is left out: its terms don't allow taking the video out of its player.</summary>
-    private static bool IsPublic(Uri u)
+    internal static bool IsPublic(Uri u)
     {
         if (IPAddress.TryParse(u.Host.Trim('[', ']'), out var ip))
         {
@@ -171,7 +214,8 @@ public static partial class StreamFinder
 
     private enum Reply { Other, Video, WantsSignIn }
 
-    private static async Task<Reply> AskAsync(HttpClient http, Uri address, CancellationToken ct)
+    /// <param name="live">A video file doesn't count, only a stream.</param>
+    private static async Task<Reply> AskAsync(HttpClient http, Uri address, CancellationToken ct, bool live = false)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(PerAddress);
@@ -182,7 +226,8 @@ public static partial class StreamFinder
             if (reply.StatusCode == HttpStatusCode.Unauthorized) return Reply.WantsSignIn;
             var type = reply.Content.Headers.ContentType?.MediaType;
             // Servers often don't know a playlist's type; an error page instead of one is HTML.
-            bool playlist = address.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) && type is not "text/html";
+            bool playlist = IsPlaylist(address) && type is not "text/html";
+            if (live && !playlist && (VideoFile().IsMatch(address.AbsolutePath) || (reply.Content.Headers.ContentLength is not null && type?.StartsWith("video/", StringComparison.OrdinalIgnoreCase) == true))) return Reply.Other;
             return reply.IsSuccessStatusCode && (playlist || IsVideo(type)) ? Reply.Video : Reply.Other;
         }
         catch (Exception) when (!ct.IsCancellationRequested)
@@ -260,6 +305,15 @@ public static partial class StreamFinder
 
     [GeneratedRegex(@"stream|mjpe?g|video|live|\.m3u8|webcam", RegexOptions.IgnoreCase)]
     private static partial Regex VideoWord();
+
+    [GeneratedRegex(@"\.(?:mp4|m4v|webm|mov|ogv|avi)$", RegexOptions.IgnoreCase)]
+    private static partial Regex VideoFile();
+
+    [GeneratedRegex(@"\.(?:aac|mp3|m4a|ac3)(?:\?|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex SoundFile();
+
+    [GeneratedRegex(@"avc|hvc1|hev1|vp0?[89]|av01|mp4v|dvh", RegexOptions.IgnoreCase)]
+    private static partial Regex VideoCodec();
 
     [GeneratedRegex(@"\.(?:js|css|png|jpe?g|gif|svg|ico|webp|woff2?|json|html?)$", RegexOptions.IgnoreCase)]
     private static partial Regex NotVideo();

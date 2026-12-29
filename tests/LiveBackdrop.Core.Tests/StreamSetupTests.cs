@@ -40,6 +40,27 @@ public class StreamSetupTests
         Assert.Equal("The camera refused the connection. Check the address and port.", r.Message);
     }
 
+    [Theory]
+    [InlineData("https://webcams.example.com/pier", "Server returned 403 Forbidden (access denied)", "Failed")]
+    [InlineData("https://webcams.example.com/pier", "Server returned 429 Too Many Requests", "Failed")]
+    [InlineData("https://webcams.example.com/pier", "Server returned 401 Unauthorized", "NeedsSignIn")]
+    [InlineData("http://192.168.1.50/", "Server returned 403 Forbidden (access denied)", "NeedsSignIn")]
+    public async Task A_website_that_refuses_apps_is_not_asking_for_a_password(string address, string error, string outcome)
+    {
+        var r = await Connect(new Scripted(_ => error), new CameraDefinition { Kind = CameraKind.Http, Address = address });
+        Assert.Equal(outcome, r.Outcome.ToString());
+        if (outcome == "Failed") Assert.StartsWith(SourceProblems.WebsiteRefuses, r.Message);
+    }
+
+    [Theory]
+    [InlineData("[in#0 @ 000001fa94010c40] Error opening input: Invalid data found when processing input", "doesn't give a video")]
+    [InlineData("Error opening input file https://cams.example.com/CCTV-401/404. | Invalid data found when processing input", "doesn't give a video")]
+    [InlineData("Error opening input file https://cams.example.com/pier. | Server returned 403 Forbidden (access denied)", "That website doesn't let")]
+    [InlineData("Error opening input file http://192.168.1.50/. | Server returned 403 Forbidden (access denied)", "wouldn't let LiveBackdrop in")]
+    [InlineData("Server returned 401 Unauthorized", "turned down")]
+    [InlineData("https://cams.example.com/pier", "The stream stopped")]
+    public void Numbers_that_look_like_error_codes_do_not_mislead(string raw, string says) => Assert.Contains(says, SourceProblems.Explain(raw));
+
     [Fact]
     public async Task Asks_for_a_sign_in_only_when_the_camera_does()
     {

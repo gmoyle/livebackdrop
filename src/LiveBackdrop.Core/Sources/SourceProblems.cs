@@ -5,7 +5,7 @@ namespace LiveBackdrop.Core.Sources;
 /// plain words with what to do about it. The raw text stays in the log. Shared by the Mac and
 /// Windows apps, so both say the same thing.
 /// </summary>
-public static class SourceProblems
+public static partial class SourceProblems
 {
     /// <summary>
     /// The Background tab's line while the background in use is down: what's happening, why (when the
@@ -28,13 +28,16 @@ public static class SourceProblems
     public static string? Explain(string? raw, string logPlace = "Settings › Help › Show log folder")
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
-        var m = raw.Trim();
+        var m = Pointer().Replace(raw.Trim(), ""); // ffmpeg's "[tcp @ 000001f4016de040]" can contain a 401 by chance
+        var web = WebAddress(m);
+        m = Address().Replace(m, ""); // nor may an address, such as one ending in CCTV-404
         bool Has(params string[] words) => words.Any(w => m.Contains(w, StringComparison.OrdinalIgnoreCase));
 
         if (Has("go2rtc", "gwell-proxy") && Has("wasn't found", "not found", "missing", "didn't start", "did not start", "didn't become ready"))
             return "Part of LiveBackdrop that streams Wyze cameras is missing or didn't start. Download LiveBackdrop again.";
         if (Has("401", "unauthorized", "authorization failed", "authentication failed", "wrong password"))
             return "The camera turned down the user name or password. Use Edit… to check them.";
+        if (IsRefusal(m) && web is not null) return WebsiteRefuses + " If it needs a user name and password, use Edit… to add them.";
         if (Has("403", "forbidden"))
             return "The camera wouldn't let LiveBackdrop in. Use Edit… to check the user name and password, and that the account may watch the stream.";
         if (Has("404", "not found") && !Has("no such file"))
@@ -54,7 +57,23 @@ public static class SourceProblems
 
         // Already written for people (ours start with a capital and end with a full stop, with no log syntax).
         bool logLike = m.StartsWith('[') || Has("ffmpeg", "exited with code", "0x", "errno", "av_");
-        if (!logLike && char.IsUpper(m[0]) && m.Length < 200) return m;
+        if (!logLike && m.Length > 0 && char.IsUpper(m[0]) && m.Length < 200) return raw.Trim();
         return $"The stream stopped. The details are in the log ({logPlace}).";
     }
+
+    public const string WebsiteRefuses = "That website doesn't let LiveBackdrop open the page or its video.";
+
+    /// <summary>"Forbidden" or "too many requests" from a website, which isn't a camera asking for a sign-in.</summary>
+    internal static bool IsRefusal(string message) =>
+        new[] { "403 Forbidden", "access denied", "429 Too Many", "4XX Client Error" }.Any(w => message.Contains(w, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The public website an ffmpeg message is about, or null (a camera at home).</summary>
+    private static Uri? WebAddress(string message) =>
+        Address().Match(message) is { Success: true } a && Uri.TryCreate(a.Value, UriKind.Absolute, out var u) && StreamFinder.IsPublic(u) ? u : null;
+
+    [System.Text.RegularExpressions.GeneratedRegex(@" @ (?:0x)?[0-9a-fA-F]{6,16}(?=\])")]
+    private static partial System.Text.RegularExpressions.Regex Pointer();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?:https?|rtsps?)://[^\s|'""]+")]
+    private static partial System.Text.RegularExpressions.Regex Address();
 }

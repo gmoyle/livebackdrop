@@ -31,7 +31,7 @@ public sealed class TrayAppContext : ApplicationContext
     public TrayAppContext(AppController app, bool startMinimized, bool justUpdated = false)
     {
         _app = app;
-        if (justUpdated) startMinimized = true;
+        if (justUpdated) startMinimized = false; // they clicked Update, so show them it worked
 
         var menu = new ContextMenuStrip();
         // Windows order: the default action (bold) first, then what you do in a meeting, then the app itself.
@@ -86,8 +86,8 @@ public sealed class TrayAppContext : ApplicationContext
         if (!_app.Settings.SetupCompleted && _app.Settings.Cameras.Count > 0) { _app.Settings.SetupCompleted = true; _app.SaveNow(); }
         if (!_app.Settings.SetupCompleted) RunSetup();
         else if (!startMinimized) ShowWindow();
-        else if (justUpdated) Balloon("LiveBackdrop is up to date", $"Now running version {LiveBackdrop.App.Platform.Updater.Current.ToString(3)}.", ToolTipIcon.Info);
         else Balloon("LiveBackdrop is running", "It's in the tray. Double-click the icon to open it.", ToolTipIcon.Info);
+        if (justUpdated) Balloon("LiveBackdrop is up to date", $"Now running version {LiveBackdrop.App.Platform.Updater.Current.ToString(3)}.", ToolTipIcon.Info);
     }
 
     private void RefreshMenu()

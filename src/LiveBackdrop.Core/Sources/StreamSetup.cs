@@ -35,6 +35,10 @@ public static class StreamSetup
 
         if (probe.Success) return new(Outcome.Works, tried, probe.FirstFrame, probe.Message, probe.Message);
         if (ct.IsCancellationRequested) return new(Outcome.Cancelled, camera, null, "Cancelled.", probe.Message);
+        // A website that turns programs away says "Forbidden" too. Asking for a password there would only mislead.
+        if (camera.Kind == CameraKind.Http && string.IsNullOrEmpty(camera.Username) && SourceProblems.IsRefusal(probe.Message)
+            && Uri.TryCreate(camera.Address, UriKind.Absolute, out var site) && StreamFinder.IsPublic(site))
+            return new(Outcome.Failed, camera, null, SourceProblems.WebsiteRefuses + " Try another webcam, or the address of the video itself.", probe.Message);
         if (WantsSignIn(probe.Message))
             return string.IsNullOrEmpty(camera.Username)
                 ? new(Outcome.NeedsSignIn, camera, null, "This camera asks for a user name and password.", probe.Message)
