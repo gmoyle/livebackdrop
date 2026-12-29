@@ -10,7 +10,7 @@ namespace LiveBackdrop.App.UI;
 /// <summary>
 /// First-run setup: get the camera driver and AI model, choose the main camera
 /// and a background, photograph the empty room, then see yourself as a
-/// meeting would. Every step can be skipped and redone later from Options.
+/// meeting would. Every step can be skipped and redone later from Settings.
 /// </summary>
 public sealed class SetupWizardForm : Form
 {
@@ -381,7 +381,7 @@ public sealed class SetupWizardForm : Form
             var back = new Button { Text = "Go to step 1 to install it", AutoSize = true };
             back.Click += (_, _) => Show(0);
             col.Controls.Add(back);
-            col.Controls.Add(Para("You can also finish now and install it later from Options."));
+            col.Controls.Add(Para("You can also finish now and install it later from Settings › General."));
         }
         else
         {
@@ -398,7 +398,7 @@ public sealed class SetupWizardForm : Form
         col.Controls.Add(startup);
         col.Controls.Add(Para(""));
         col.Controls.Add(Para("Tips", bold: true));
-        col.Controls.Add(Para("• Ctrl+Alt+1…9 switches the background during a meeting, Ctrl+Alt+0 shows the backup, and Ctrl+Alt+B hides you when you step away.\n• Add more with Add background… on the Background tab. The Look tab adjusts colours and edges.\n• Run this setup again any time from Options."));
+        col.Controls.Add(Para("• Ctrl+Alt+1…9 switches the background during a meeting, Ctrl+Alt+0 shows the backup, and Ctrl+Alt+B hides you when you step away.\n• Add more with + next to Backgrounds. Look, on the right, adjusts colours and edges.\n• Run this setup again any time from Settings › General."));
 
         if (!_app.VirtualCameraOn && !_app.VirtualCameraNeedsDriver)
         {
@@ -434,10 +434,10 @@ internal sealed class MeetingMockControl : Control
         int bigH = Math.Min((Height - pad * 3) * 2 / 3, w * 9 / 16);
         int bigW = bigH * 16 / 9;
         if (i == 0) return new Rectangle((Width - bigW) / 2, pad, bigW, bigH);
-        int smallH = Height - bigH - pad * 4 - 28;
+        int y = pad + bigH + 30; // room for your name under the big tile
+        int smallH = Height - y - pad - 30; // and for the toolbar at the bottom
         int smallW = Math.Min(smallH * 16 / 9, (w - pad) / 2);
         smallH = smallW * 9 / 16;
-        int y = pad * 2 + bigH;
         int x0 = (Width - smallW * 2 - pad) / 2;
         return new Rectangle(x0 + (i - 1) * (smallW + pad), y, smallW, smallH);
     }

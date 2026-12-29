@@ -282,7 +282,7 @@ internal sealed class SetupWindow : Window
         var tips = new Control[]
         {
             Ui.Caption("Tips"),
-            Para("• ⌃⌥1…9 switches the background during a meeting, ⌃⌥0 shows the backup, and ⌃⌥B hides you when you step away.\n• Add more with Add background… on the Background tab. The Look tab adjusts colours and edges.\n• LiveBackdrop lives in the menu bar. Run this setup again any time from Settings."),
+            Para("• ⌃⌥1…9 switches the background during a meeting, ⌃⌥0 shows the backup, and ⌃⌥B hides you when you step away.\n• Add more with + next to Backgrounds. Look, on the right, adjusts colours and edges.\n• LiveBackdrop lives in the menu bar. Run this setup again any time from Settings › General."),
         };
         if (_app.VirtualCameraNeedsDriver)
         {

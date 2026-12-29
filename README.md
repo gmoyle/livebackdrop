@@ -48,7 +48,7 @@ Features
 | **Be right back** | **Ctrl+Alt+B** (or the tray menu) hides you behind a "Be right back" card over the live background, with your own message if you like, or freezes the picture instead (Look). Press it again when you're back. |
 | **Camera on demand** | The virtual camera waits on standby and starts working the moment Zoom, Teams or a browser opens it, then idles again a few seconds after they let go. No button to remember, and no CPU, GPU or network used while nobody is watching. |
 | **Tray app** | Runs in the system tray; can start with Windows and start minimised. |
-| **Updates itself** | Once a day it asks GitHub for the latest release. When there's a new one it offers it once (never mid-meeting); it downloads it, checks its SHA-256 and restarts, keeping your settings. Turn it off in Settings. |
+| **Updates itself** | Once a day it asks GitHub for the latest release. When there's a new one it offers it once (never mid-meeting); on Windows it then downloads it, checks its SHA-256 and restarts, keeping your settings. On a Mac you [replace the app yourself](docs/MAC.md#installing). Turn the check off in Settings. |
 | **Says why a camera is missing** | If Windows has no camera to offer, LiveBackdrop says what it found: blocked in Windows' privacy settings, switched off, a missing driver, or no camera at all. |
 | **Request help** | Settings › General → "Request help" shows a report (the PC, its cameras, versions, status, settings, recent log) and opens an email to paste it into. Passwords, keys, sign-in names and stream credentials are removed, and nothing is sent until you press Send. "Copy diagnostics" gives you the same report for a GitHub issue. |
 | **Private** | No cloud video processing. Camera passwords are encrypted with Windows DPAPI. The only request LiveBackdrop makes on its own is the daily update check: an anonymous request to GitHub. |
@@ -63,7 +63,11 @@ On a Mac, see [docs/MAC.md](docs/MAC.md). On Windows:
    without installing it, unzip the `…-win-x64.zip` instead and run `LiveBackdrop.exe`.
    The first time, a short setup walks you through the steps below and ends
    with a preview of how you'll look in a meeting. You can run it again from
-   **Settings › General**. To do it by hand instead:
+   **Settings › General**.
+
+   ![The first page of the setup: adding LiveBackdrop Camera and the AI model, with a pretend meeting on the right](docs/images/setup.png)
+
+   To do it by hand instead:
 2. Click **Turn camera on**. The first time, LiveBackdrop offers to add
    **LiveBackdrop Camera** to Windows; approve the administrator prompt once.
 3. The first time you use the cut-out it offers a one-time 15 MB model
@@ -72,6 +76,8 @@ On a Mac, see [docs/MAC.md](docs/MAC.md). On Windows:
    at the left. Then click **+** next to **Backgrounds** and let it search
    for cameras, or choose it yourself: a Wyze camera, a webcam page or stream
    address, a video or picture, or another camera on this PC.
+
+   ![Adding a camera: LiveBackdrop offers to search for it, or you choose it yourself](docs/images/add-camera.png)
 5. Click the background to use. In your meeting
    app, choose **LiveBackdrop Camera**. From then on LiveBackdrop starts by
    itself whenever an app opens the camera (turn this off under **Settings**
@@ -130,6 +136,16 @@ picks it up from the account the next time it starts.
   Pan v4). LiveBackdrop lists them but marks them unsupported.
 * Accounts with two-step verification can't sign in with an API key. Use a
   second Wyze account the cameras are shared with.
+
+### If something doesn't work
+
+<img src="docs/images/request-help.png" width="383" align="right" alt="Request help: a box for what's going wrong, and the report that goes with it">
+
+Open **Settings › General** and click **Request help**. Say what's going wrong,
+look over the report, and **Open email** starts a message to paste it into.
+Nothing is sent until you press Send.
+
+<br clear="right">
 
 ### Already have OBS?
 

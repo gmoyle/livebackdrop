@@ -2,9 +2,13 @@ LiveBackdrop for Mac
 ====================
 
 LiveBackdrop runs on Apple Silicon Macs (M1 or newer) with macOS 13 Ventura
-or later. It does everything the Windows version does, with a few Mac-specific
-differences. It lives in the **menu bar**, not the Dock, and macOS's own
+or later. It has the same main features as the Windows version, with
+[some differences](#whats-different-from-windows). It lives in the **menu bar**, not the Dock, and macOS's own
 person finder cuts you out.
+
+![LiveBackdrop on a Mac: cameras and backgrounds on the left, the live preview in the middle, and the Look settings on the right](images/mac-main-window.png)
+
+*Before LiveBackdrop Camera is installed. The person is AI-generated and the lake is a drawing, standing in for a webcam and a live camera.*
 
 Installing
 ----------
@@ -19,6 +23,10 @@ Installing
      switch LiveBackdrop on.
    * **Allow camera access** when macOS asks, so LiveBackdrop can see your own camera.
    * **Pick your camera and the background.**
+
+   To add more later, click **+**. LiveBackdrop offers to search for cameras, or you choose one yourself:
+
+   ![Adding a camera on a Mac: search for it, or choose it yourself](images/mac-add-camera.png)
 4. In Zoom, Teams, Meet, FaceTime, Photo Booth or any app, choose
    **LiveBackdrop Camera**.
 
@@ -36,6 +44,8 @@ What's different from Windows
 |---|---|
 | Main camera | Any camera macOS sees: built-in, USB, capture cards, and your iPhone as a Continuity Camera. A network or Wyze camera works too. |
 | Finding you | **Built into macOS** (Vision, on the Neural Engine; nothing to download), or the same downloadable model as on Windows, run through Core ML. Choose in Settings › Camera. |
+| Updates | LiveBackdrop tells you about a new version, and you replace the app yourself (see [Installing](#installing)). |
+| Speed | The faster fixed picture sizes added to the Windows version in 0.8.2 aren't in the Mac version. They only concern the downloadable model. |
 | Output | 1280 × 720 at 15, 24 or 30 fps. |
 | Hotkeys | **⌃⌥1…9** background, **⌃⌥0** the backup, **⌃⌥R** cut-out on or off, **⌃⌥B** be right back. No Accessibility permission is needed. |
 | Passwords | Encrypted with a key kept in your login Keychain. |
@@ -153,8 +163,14 @@ paths instead of base64 (see the top of `scripts/build-mac.sh`).
 Status
 ------
 
-The Mac version is new. CI builds it, tests the windows and the Swift layer
-(Vision, cameras, hotkeys) on a real Mac, and checks the app starts. The camera
-extension itself can only be tried on a Mac with a signed build, so the first
-signed release is its first real test. Please report anything odd with
+Releases are signed and notarised. CI builds every change, tests the windows and
+the Swift layer (Vision, cameras, hotkeys) on GitHub's Macs, and checks the app
+starts. It can't install the camera extension, because macOS asks a person to
+allow it, so that part isn't tested automatically.
+
+**Known problem:** in a test on one of GitHub's virtual Macs, the downloadable
+model's cut-out through Core ML was partly wrong. If yours looks wrong, choose the one built
+into macOS in Settings › Camera, which is the default.
+
+Please report anything odd with
 Settings › General › "Copy Diagnostics", or "Request Help…" to email it.

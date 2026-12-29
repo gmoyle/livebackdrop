@@ -192,7 +192,7 @@ Measured on a 4-core CPU with the real model: 106 ms per run for the whole
 frame (512×288), 58 ms for a person at a desk (384×224), and 27 ms for a
 smaller person (256×144).
 
-**NPU** (off by default: "Use the NPU" in Options). On Copilot+ PCs, Windows
+**NPU** (off by default: "Use the NPU" in Settings). On Copilot+ PCs, Windows
 ML installs the chip vendor's ONNX Runtime execution provider (Qualcomm QNN,
 Intel OpenVINO, AMD Vitis AI) as a system package. `NpuProviders` finds
 packages whose name contains "WinML" and registers their
