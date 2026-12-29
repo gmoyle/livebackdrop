@@ -12,22 +12,15 @@ Discord and others can select.
 One download, nothing else to install: no OBS, no Docker, no Wyze bridge, and
 no cloud processing. Every frame stays on your computer.
 
-```
- LiveBackdrop                       [Cut me out] [Be right back] [Turn camera on]  ▣  ⚙
- Camera off
- ───────────────────────────┬──────────────────────────────────────┬───────────────────
- Main camera             +  │                                      │ Look
-   Built-in webcam          │                                      │  Background
- Backgrounds             +  │            (live preview)            │  You
-   Front porch   Ctrl+Alt+1 │                                      │  Edges
-   Street        Ctrl+Alt+2 │                                      │  Be right back
-   Beach  BACKUP Ctrl+Alt+0 │                                      │
-```
+![LiveBackdrop's main window: cameras and backgrounds on the left, the live preview in the middle, and the Look settings on the right](docs/images/main-window.png)
+
+*The Windows app. The person and the lake are drawings, standing in for a webcam and a live camera.*
 
 * Platforms: Windows 10 (2004+) / Windows 11, x64; **macOS 13+ on Apple Silicon** (see [docs/MAC.md](docs/MAC.md))
 * Language: C# / .NET 8 (WinForms on Windows, Avalonia on the Mac, with a thin Swift layer)
-* Status: **0.2.** The engine, the virtual camera driver and the Wyze relay are
-  tested end-to-end on Windows in CI; the UI has not yet been tried by hand.
+* Status: see [Releases](https://github.com/gmoyle/livebackdrop/releases/latest) for the
+  current version. Every build is tested on Windows and macOS before it's
+  released, including the virtual camera, the installer and the windows' layout.
 
 Features
 --------
@@ -35,6 +28,7 @@ Features
 | | |
 |---|---|
 | **Backgrounds** | A camera on your network (ONVIF), a Wyze camera, any RTSP or HTTP stream, a camera on this computer, or a video or picture. |
+| **Finds the stream for you** | Give it the address of a camera's web page, such as `http://192.168.1.50`, and it looks for the video there. No need to know the port or path. |
 | **Empty-room pictures** | A countdown gives you time to step out of view, then LiveBackdrop photographs the empty room. Like a green screen, it then knows exactly what to remove: it cleans up what the AI gets wrong and copes with your shadow and the camera's auto-exposure. Keep several (morning, evening, lamp on…): the best match is picked automatically, and LiveBackdrop suggests a new one when the room looks different at a new time of day. It never asks while a meeting app is using the camera. |
 | **Automatic cut-out method** | Uses the empty room alone when it agrees closely with the AI (much faster, with the AI spot-checking every couple of seconds), both together when they disagree, and the AI alone when no picture matches the room any more. |
 | **Every Windows camera** | Webcams and capture cards, plus cameras that only Windows' newer camera system offers, such as network cameras added in Windows Settings → Cameras. Those are captured directly through Windows' camera API. |
@@ -83,6 +77,36 @@ On a Mac, see [docs/MAC.md](docs/MAC.md). On Windows:
    itself whenever an app opens the camera (turn this off under **Settings**
    to keep it running all the time).
 
+Windows may say the installer is from an unknown publisher, because it isn't
+code-signed. Each release lists the installer's SHA-256 so you can check it.
+
+**Moving from the zip:** run the installer, then open **Settings › General**
+and click **Repair** under LiveBackdrop Camera, so Windows uses the installed
+copy. After that you can delete the unzipped folder. Your settings are kept.
+
+**Removing it:** uninstall LiveBackdrop from Windows' Installed apps (Apps &
+features on Windows 10). That removes the app and LiveBackdrop Camera, and
+keeps your settings and recordings in `%AppData%\LiveBackdrop` and
+`%LocalAppData%\LiveBackdrop`.
+
+### Cameras with a web page
+
+<img src="docs/images/stream-address.png" width="383" align="right" alt="Adding a background by its address, with only the camera's web page address filled in">
+
+Many cameras, including ESP32 ones, show their picture on a small web page.
+Click **+** next to **Backgrounds**, choose **A stream address** and enter what
+you'd type in the browser. **Test** checks that LiveBackdrop finds the video.
+
+It looks at what the page itself shows, then at the places cameras usually put
+their video, and only ever asks that camera. If it finds nothing, enter the
+stream's own address, which the camera's settings or manual should give.
+
+For a camera to try it with, see
+[xiao-sense-cam](https://github.com/gmoyle/xiao-sense-cam), firmware for the
+Seeed Studio XIAO ESP32-S3 Sense that serves several viewers at once.
+
+<br clear="right">
+
 ### Wyze cameras
 
 Click **+** next to **Backgrounds** (or **Main camera**), choose **A Wyze camera**, sign in with your Wyze email and password plus a free Wyze
@@ -119,6 +143,7 @@ Building
 dotnet build LiveBackdrop.sln -c Release
 dotnet test  LiveBackdrop.sln
 dotnet publish src/LiveBackdrop.App -c Release -r win-x64 --self-contained -o dist/LiveBackdrop
+iscc "/DSourceDir=$PWD\dist\LiveBackdrop" "/O$PWD\dist" installer\LiveBackdrop.iss   # the installer; needs Inno Setup 6
 ```
 
 The `build` GitHub Actions workflow does the same on `windows-latest`. It
@@ -151,24 +176,24 @@ Making a release
 
 The `release` workflow (`.github/workflows/release.yml`) builds and tests both
 apps with the version stamped in, then publishes one GitHub Release, for
-example "LiveBackdrop v0.5.0", with all of these attached at once:
+example "LiveBackdrop v0.7.0", with all of these attached at once:
 
-* `LiveBackdrop-v0.5.0-win-x64-setup.exe`, the installer
-* `LiveBackdrop-v0.5.0-win-x64.zip`, also what the app's own updates download
-* `LiveBackdrop-v0.5.0-osx-arm64.zip`, signed and notarised. Until the Apple
-  secrets are set ([docs/MAC.md](docs/MAC.md#signing-and-notarisation-apple-developer-account)),
+* `LiveBackdrop-v0.7.0-win-x64-setup.exe`, the installer
+* `LiveBackdrop-v0.7.0-win-x64.zip`, also what the app's own updates download
+* `LiveBackdrop-v0.7.0-osx-arm64.zip`, signed and notarised. Without the Apple
+  secrets ([docs/MAC.md](docs/MAC.md#signing-and-notarisation-apple-developer-account)),
   it's attached as `…-osx-arm64-unsigned.zip`, marked as a test build. The
   apps' update check ignores it.
 * a `.sha256` file for each.
 
 If any build or test fails, nothing is published. A version that's already
-released is refused. Versions with a suffix, such as `0.5.0-beta.1`, become
+released is refused. Versions with a suffix, such as `0.7.0-beta.1`, become
 pre-releases.
 
 * **From the website:** go to **Actions** → **release** → **Run workflow**,
-  choose `main`, enter the version (e.g. `0.5.0`) and click **Run workflow**.
-  The `v0.5.0` tag is created on the commit that was built.
-* **From git:** `git tag v0.5.0 && git push origin v0.5.0`.
+  choose `main`, enter the version (e.g. `0.7.0`) and click **Run workflow**.
+  The `v0.7.0` tag is created on the commit that was built.
+* **From git:** `git tag v0.7.0 && git push origin v0.7.0`.
 
 Known limitations
 -----------------
