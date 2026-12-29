@@ -46,7 +46,7 @@ internal static class Sources
             : "A second webcam pointed out of a window, say."),
         SourceKind.Network => ("A camera on your network", "Finds IP cameras that support ONVIF, then asks for each one's sign-in."),
         SourceKind.Wyze => ("A Wyze camera", "Sign in to your Wyze account. Video streams straight from the camera over your home network."),
-        SourceKind.Stream => ("A stream address", "RTSP, HTTP, MJPEG or HLS, or the camera's web page, e.g. rtsp://192.168.1.50:554/stream1 or http://192.168.1.50"),
+        SourceKind.Stream => ("A stream address", "A camera's web page or its stream: RTSP, HTTP, MJPEG or HLS."),
         SourceKind.File => ("A video or picture", "A file on this Mac, looped. A picture makes a good backup for when another background drops."),
         _ => (kind.ToString(), ""),
     };
@@ -279,7 +279,11 @@ internal sealed class KindTile : RadioButton
     private IBrush? Find(string key) => this.TryFindResource(key, ActualThemeVariant, out var v) ? v as IBrush : null;
 }
 
-/// <summary>Add or edit one camera on this Mac, stream, or file, with a "Test" button that shows a snapshot.</summary>
+/// <summary>
+/// Add or edit one camera on this Mac, stream, or file. Adding a stream asks only for its address,
+/// connects, and asks for a sign-in only if the camera does (<see cref="StreamSetup"/>). Editing
+/// shows everything, with a "Test" button that shows a snapshot.
+/// </summary>
 internal sealed class SourceEditWindow : Window
 {
     private readonly AppController _app;
@@ -292,7 +296,11 @@ internal sealed class SourceEditWindow : Window
     private readonly TextBlock _addressHint = Ui.Hint("");
     private readonly TextBox _user = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "User name", Width = 185, Watermark = "User name" };
     private readonly TextBox _pass = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Password", Width = 185, Watermark = "Password", PasswordChar = '•' };
-    private readonly CheckBox _tcp = Ui.Check("RTSP over TCP (recommended)");
+    private readonly StackPanel _signIn = new() { IsVisible = false };
+    private readonly Button _save = new() { IsDefault = true }, _anyway = new() { IsVisible = false };
+    private readonly bool _isNew;
+    private readonly string _passBefore;
+    private bool _overTcp;
     private readonly CheckBox _backup = Ui.Check("Use as the backup: shown with ⌃⌥0 and whenever another background drops");
     // Hidden until a Test brings back a picture: an empty black box before then says nothing.
     private readonly PreviewView _snapshot = new() { Width = 380, Height = 214, IsVisible = false };
@@ -304,6 +312,7 @@ internal sealed class SourceEditWindow : Window
     public SourceEditWindow(AppController app, CameraDefinition source, SourceRole role, bool isNew)
     {
         _app = app;
+        _isNew = isNew;
         _source = source;
         _kind = source.Kind switch
         {
@@ -318,15 +327,22 @@ internal sealed class SourceEditWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         _browse.Click += async (_, _) => await BrowseAsync();
-        _test.Click += async (_, _) => await TestAsync();
-        var save = new Button { Content = isNew ? "Add" : "Save", IsDefault = true };
-        save.Click += async (_, _) => { if (await CommitAsync()) Close(true); };
+        _test.Click += async (_, _) =>
+        {
+            if (_testCts is not null) { _testCts.Cancel(); return; }
+            await ConnectAsync();
+        };
+        _save.Content = isNew ? "Add" : "Save";
+        _save.Click += async (_, _) => await SaveAsync();
+        // For a camera that's off just now: it's saved as typed, and connects when it's back.
+        _anyway.Content = isNew ? "Add Anyway" : "Save Anyway";
+        _anyway.Click += async (_, _) => { if (await CommitAsync(Draft())) Close(true); };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         cancel.Click += (_, _) => Close(false);
 
         var (kindTitle, kindHint) = Sources.Describe(_kind, role);
         bool local = _kind == SourceKind.ThisMac, stream = _kind == SourceKind.Stream, file = _kind == SourceKind.File;
-        _addressHint.Text = kindHint;
+        _addressHint.Text = kindHint + (stream ? " For example 192.168.1.50 or rtsp://192.168.1.50:554/stream1." : "");
         _local.IsVisible = local;
         _address.IsVisible = !local;
         _browse.IsVisible = file;
@@ -343,15 +359,24 @@ internal sealed class SourceEditWindow : Window
                 Ui.Caption(local ? "Camera" : file ? "File" : "Address"), _local, Ui.Row(_address, _browse), _addressHint,
             },
         };
-        if (stream) panel.Children.Add(new StackPanel { Children = { Ui.Caption("Sign-in (if the stream needs one)"), Ui.Row(_user, _pass), _tcp } });
-        panel.Children.Add(Ui.Caption("Name"));
+        if (stream)
+        {
+            _signIn.Children.Add(Ui.Caption(isNew ? "Sign in to the camera" : "Sign-in (if the camera needs one)"));
+            _signIn.Children.Add(Ui.Row(_user, _pass));
+            _signIn.IsVisible = !isNew;
+            panel.Children.Add(_signIn);
+        }
+        // A new stream names itself after its address and is tested by adding it; Edit has the rest.
+        var nameCaption = Ui.Caption("Name");
+        nameCaption.IsVisible = _name.IsVisible = _test.IsVisible = !(stream && isNew);
+        panel.Children.Add(nameCaption);
         panel.Children.Add(_name);
         panel.Children.Add(_backup);
         panel.Children.Add(Ui.Row(_test));
         panel.Children.Add(_snapshot);
         panel.Children.Add(_testResult);
         // Mac order: the main button on the right, Cancel to its left.
-        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, save } });
+        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, Children = { _anyway, cancel, _save } });
         Content = panel;
         _testResult.MaxWidth = 380;
         _addressHint.MaxWidth = 380;
@@ -361,7 +386,8 @@ internal sealed class SourceEditWindow : Window
         _address.Text = source.Address;
         _user.Text = source.Username ?? "";
         _pass.Text = string.IsNullOrEmpty(source.ProtectedPassword) ? "" : app.Secrets.Unprotect(source.ProtectedPassword);
-        _tcp.IsChecked = source.RtspOverTcp;
+        _passBefore = _pass.Text;
+        _overTcp = source.RtspOverTcp;
         // A first picture or video becomes the backup unless there already is one.
         _backup.IsChecked = app.Settings.Backup is null;
         if (local) ListMacCameras();
@@ -410,11 +436,12 @@ internal sealed class SourceEditWindow : Window
                 c.Kind = c.Address.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? CameraKind.Http : CameraKind.Rtsp;
                 break;
         }
-        c.Name = !string.IsNullOrWhiteSpace(_name.Text) ? _name.Text.Trim() : localName ?? DefaultName(c);
         bool network = _kind == SourceKind.Stream;
         c.Username = network && !string.IsNullOrWhiteSpace(_user.Text) ? _user.Text.Trim() : null;
         c.ProtectedPassword = network && !string.IsNullOrEmpty(_pass.Text) ? _app.Secrets.Protect(_pass.Text) : null;
-        c.RtspOverTcp = _tcp.IsChecked == true;
+        if (network) StreamSetup.TakeSignIn(c, _app.Secrets);
+        c.Name = !string.IsNullOrWhiteSpace(_name.Text) ? _name.Text.Trim() : localName ?? DefaultName(c);
+        c.RtspOverTcp = _overTcp;
         return c;
     }
 
@@ -427,16 +454,29 @@ internal sealed class SourceEditWindow : Window
     private string? Validate(CameraDefinition c)
     {
         if (string.IsNullOrEmpty(c.Address))
-            return _kind switch { SourceKind.ThisMac => "Pick a camera.", SourceKind.File => "Choose a file.", _ => "Enter the stream's address." };
+            return _kind switch { SourceKind.ThisMac => "Pick a camera.", SourceKind.File => "Choose a file.", _ => "Enter the camera's address." };
         if (_kind == SourceKind.Stream && !c.Address.StartsWith("rtsp", StringComparison.OrdinalIgnoreCase) && !c.Address.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             return "Stream addresses start with rtsp://, http:// or https://.";
         if (_kind == SourceKind.File && !File.Exists(c.Address)) return "That file doesn't exist.";
         return null;
     }
 
-    private async Task<bool> CommitAsync()
+    private async Task SaveAsync()
     {
+        if (_testCts is not null) return; // connecting already
         var c = Draft();
+        bool connect = _kind == SourceKind.Stream
+            && (_isNew || c.Address != _source.Address || c.Username != _source.Username || (_pass.Text ?? "") != _passBefore);
+        if (connect)
+        {
+            if (await ConnectAsync() is not { } works) return;
+            c = works;
+        }
+        if (await CommitAsync(c)) Close(true);
+    }
+
+    private async Task<bool> CommitAsync(CameraDefinition c)
+    {
         if (Validate(c) is { } error)
         {
             await Dialogs.InfoAsync(this, Title ?? "LiveBackdrop", error);
@@ -449,29 +489,44 @@ internal sealed class SourceEditWindow : Window
         return true;
     }
 
-    private async Task TestAsync()
+    /// <summary>Tries what's entered and says how it went, asking for a sign-in if the camera wants one. The working camera, or null.</summary>
+    private async Task<CameraDefinition?> ConnectAsync()
     {
-        if (_testCts is not null) { _testCts.Cancel(); return; }
         var c = Draft();
-        if (Validate(c) is { } error) { _testResult.Text = error; return; }
-        if (!_app.HasFfmpeg && c.Kind != CameraKind.MacCamera) { _testResult.Text = "ffmpeg is missing from LiveBackdrop.app, so streams and files can't be opened. Download LiveBackdrop again."; return; }
-        _testCts = new CancellationTokenSource();
+        void Say(string text, IBrush? colour) { _testResult.Foreground = colour; _testResult.Text = text; }
+        if (Validate(c) is { } error) { Say(error, Ui.Problem); return null; }
+        if (!_app.HasFfmpeg && c.Kind != CameraKind.MacCamera)
+        {
+            Say("ffmpeg is missing from LiveBackdrop.app, so streams and files can't be opened. Download LiveBackdrop again.", Ui.Problem);
+            return null;
+        }
+        using var cts = _testCts = new CancellationTokenSource();
         _test.Content = "Cancel";
-        _testResult.Foreground = null;
-        _testResult.Text = "Connecting…";
+        _save.IsEnabled = _anyway.IsVisible = false;
+        Say("Connecting…", null);
         try
         {
-            var r = await CameraProbe.TestAsync(_app.CreateSourceFactory(), c, 640, 360, TimeSpan.FromSeconds(15), _testCts.Token);
-            _testResult.Text = r.Success ? r.Message : SourceProblems.Explain(r.Message) ?? r.Message;
-            if (!r.Success) _app.Log.Info($"Test of {c.Name}: {r.Message}"); // the raw reason, for the log
-            _testResult.Foreground = r.Success ? Ui.Success : Ui.Problem;
-            if (r.FirstFrame is { } f) { _snapshot.ShowStill(f); _snapshot.IsVisible = true; }
+            var r = await StreamSetup.ConnectAsync(_app.CreateSourceFactory(), c, "Settings › General › Show Log Folder", cts.Token);
+            if (!IsVisible) return null; // closed meanwhile
+            if (r.Outcome is not (StreamSetup.Outcome.Works or StreamSetup.Outcome.Cancelled)) _app.Log.Info(Redactor.Text($"Connecting to {c.Name}: {r.Raw}")); // the raw reason, for the log
+            if (r.Picture is { } f && !(_isNew && _kind == SourceKind.Stream)) { _snapshot.ShowStill(f); _snapshot.IsVisible = true; }
+            bool works = r.Outcome == StreamSetup.Outcome.Works;
+            Say(r.Message, works ? Ui.Success : r.Outcome is StreamSetup.Outcome.NeedsSignIn or StreamSetup.Outcome.Cancelled ? null : Ui.Problem);
+            if (works) { _overTcp = r.Camera.RtspOverTcp; return r.Camera; }
+            if (r.Outcome is StreamSetup.Outcome.NeedsSignIn or StreamSetup.Outcome.WrongSignIn && _kind == SourceKind.Stream)
+            {
+                _signIn.IsVisible = true;
+                var box = r.Outcome == StreamSetup.Outcome.NeedsSignIn ? _user : _pass;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => { box.Focus(); box.SelectAll(); });
+            }
+            _anyway.IsVisible = _kind == SourceKind.Stream && r.Outcome is StreamSetup.Outcome.Failed or StreamSetup.Outcome.WrongSignIn;
+            return null;
         }
         finally
         {
-            _testCts.Dispose();
             _testCts = null;
             _test.Content = "Test";
+            _save.IsEnabled = true;
         }
     }
 

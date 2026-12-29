@@ -38,9 +38,10 @@ public sealed class FfmpegFrameSource : IFrameSource
             await RunAsync(args, f => { gotFrame = true; onFrame(f); }, cancellationToken).ConfigureAwait(false);
         }
         catch (FrameSourceException ex) when (!gotFrame && input > 0 && input < args.Count
-                                              && ex.Message.Contains("Invalid data found", StringComparison.OrdinalIgnoreCase))
+                                              && (ex.Message.Contains("Invalid data found", StringComparison.OrdinalIgnoreCase)
+                                                  || ex.Message.Contains("404 Not Found", StringComparison.OrdinalIgnoreCase)))
         {
-            // Not video. If it's a camera's web page, the video is somewhere behind it.
+            // Not video, or nothing there. If the camera has a web page, the video is somewhere behind it.
             if (await StreamFinder.FindAsync(args[input], cancellationToken).ConfigureAwait(false) is not { } video) throw;
             args[input] = video;
             await RunAsync(args, onFrame, cancellationToken).ConfigureAwait(false);

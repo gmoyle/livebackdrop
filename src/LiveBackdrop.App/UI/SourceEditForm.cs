@@ -6,19 +6,23 @@ using LiveBackdrop.Host;
 
 namespace LiveBackdrop.App.UI;
 
-/// <summary>Add or edit one camera on this PC, stream, or file, as a main camera or a background, with a "Test" button that shows a snapshot.</summary>
+/// <summary>
+/// Add or edit one camera on this PC, stream, or file, as a main camera or a background. Adding a
+/// stream asks only for its address, connects, and asks for a sign-in only if the camera does
+/// (<see cref="StreamSetup"/>). Editing shows everything, with a "Test" button that shows a snapshot.
+/// </summary>
 public sealed class SourceEditForm : Form
 {
     private readonly AppController _app;
     private readonly CameraDefinition _camera;
+    private readonly bool _isNew;
     private readonly SourceKind _uiKind;
     private readonly TextBox _name = new() { AccessibleName = "Name", Width = 360 };
     private readonly CheckBox _backup = new() { Text = "Use as the backup: shown with Ctrl+Alt+0 and whenever another background drops", AutoSize = true, MaximumSize = new Size(360, 0) };
     private readonly ComboBox _address = new() { AccessibleName = "Address", Width = 360 };
     private readonly Label _addressHint = new() { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new Size(360, 0) };
-    private readonly TextBox _user = new() { AccessibleName = "User name", Width = 170 };
-    private readonly TextBox _pass = new() { AccessibleName = "Password", Width = 170, UseSystemPasswordChar = true };
-    private readonly CheckBox _tcp = new() { Text = "RTSP over TCP (recommended)", AutoSize = true };
+    private readonly TextBox _user = new() { AccessibleName = "User name", PlaceholderText = "User name", Width = 170 };
+    private readonly TextBox _pass = new() { AccessibleName = "Password", PlaceholderText = "Password", Width = 170, UseSystemPasswordChar = true };
     // Hidden until a Test brings back a picture: an empty black box before then says nothing.
     private readonly PictureBox _snapshot = new() { Width = 360, Height = 203, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black, Visible = false };
     private readonly Label _testResult = new() { AutoSize = true, MaximumSize = new Size(360, 0) };
@@ -27,10 +31,16 @@ public sealed class SourceEditForm : Form
     private readonly List<(string Display, CameraKind Kind, string Address, string Name)> _local = new();
 
     private string _kindHint = "";
+    private const string LogPlace = "Settings › General › Open log folder";
+    private readonly Control? _signIn;
+    private readonly Button _ok, _anyway;
+    private readonly string _passBefore;
+    private bool _overTcp;
 
     public SourceEditForm(AppController app, CameraDefinition camera, SourceRole role, bool isNew)
     {
         _app = app;
+        _isNew = isNew;
         _camera = camera;
         _uiKind = camera.Kind switch
         {
@@ -62,38 +72,54 @@ public sealed class SourceEditForm : Form
         col.Controls.Add(_addressHint);
         if (stream)
         {
-            col.Controls.Add(Ui.Caption("Sign-in (if the stream needs one)"));
-            col.Controls.Add(Ui.Row(_user, _pass));
-            col.Controls.Add(_tcp);
+            var signIn = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0), Visible = !isNew };
+            signIn.Controls.Add(Ui.Caption(isNew ? "Sign in to the camera" : "Sign-in (if the camera needs one)"));
+            signIn.Controls.Add(Ui.Row(_user, _pass));
+            col.Controls.Add(_signIn = signIn);
         }
-        col.Controls.Add(Ui.Caption("Name"));
+        // A new stream names itself after its address and is tested by adding it; Edit has the rest.
+        bool addressOnly = stream && isNew;
+        var nameCaption = Ui.Caption("Name");
+        nameCaption.Visible = _name.Visible = !addressOnly;
+        col.Controls.Add(nameCaption);
         col.Controls.Add(_name);
         // Only when adding: after that, the Background tab's Backup list is the one place to change it.
         _backup.Visible = isNew && file && role == SourceRole.Background;
         col.Controls.Add(_backup);
-        col.Controls.Add(Ui.Row(_test));
+        var testRow = Ui.Row(_test);
+        testRow.Visible = !addressOnly;
+        col.Controls.Add(testRow);
         col.Controls.Add(_snapshot);
         col.Controls.Add(_testResult);
 
         // Windows order: OK first, then Cancel.
-        var ok = new Button { Text = isNew ? "Add" : "Save", DialogResult = DialogResult.None, AutoSize = true };
+        _ok = new Button { Text = isNew ? "Add" : "Save", DialogResult = DialogResult.None, AutoSize = true };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
-        ok.Click += (_, _) => { if (Commit()) { DialogResult = DialogResult.OK; Close(); } };
-        col.Controls.Add(Ui.Row(ok, cancel));
-        AcceptButton = ok;
+        // For a camera that's off just now: it's saved as typed, and connects when it's back.
+        _anyway = new Button { Text = isNew ? "Add anyway" : "Save anyway", AutoSize = true, Visible = false };
+        _ok.Click += async (_, _) => await OkAsync();
+        _anyway.Click += (_, _) => { if (Commit(Draft())) Done(); };
+        col.Controls.Add(Ui.Row(_ok, cancel, _anyway));
+        AcceptButton = _ok;
         CancelButton = cancel;
         Controls.Add(col);
 
-        _test.Click += async (_, _) => await TestAsync();
+        _test.Click += async (_, _) =>
+        {
+            if (_testCts is not null) { _testCts.Cancel(); return; }
+            await ConnectAsync();
+        };
 
         _name.Text = camera.Name;
         _address.Text = camera.Address;
         _user.Text = camera.Username ?? "";
         _pass.Text = string.IsNullOrEmpty(camera.ProtectedPassword) ? "" : app.Secrets.Unprotect(camera.ProtectedPassword);
-        _tcp.Checked = camera.RtspOverTcp;
+        _passBefore = _pass.Text;
+        _overTcp = camera.RtspOverTcp;
         // A first picture or video becomes the backup unless there already is one.
         _backup.Checked = app.Settings.Backup is null;
-        _addressHint.Text = kindHint;
+        if (stream) _kindHint += " For example 192.168.1.50 or rtsp://192.168.1.50:554/stream1.";
+        _addressHint.Text = _kindHint;
         _address.DropDownStyle = local ? ComboBoxStyle.DropDownList : ComboBoxStyle.DropDown;
         if (local) Shown += async (_, _) => await ListLocalCamerasAsync();
     }
@@ -116,7 +142,7 @@ public sealed class SourceEditForm : Form
 
         _addressHint.Text = _local.Count > 0 ? _kindHint
             : problems.Count > 0 ? "Couldn't list cameras: " + string.Join("; ", problems)
-            : "No cameras found on this PC.";
+            : await CameraCheck.WhyNoneAsync(_app);
     }
 
     private void Browse()
@@ -149,11 +175,12 @@ public sealed class SourceEditForm : Form
                 c.Kind = c.Address.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? CameraKind.Http : CameraKind.Rtsp;
                 break;
         }
-        c.Name = !string.IsNullOrWhiteSpace(_name.Text) ? _name.Text.Trim() : localName ?? DefaultName(c);
         bool stream = _uiKind == SourceKind.Stream;
         c.Username = stream && !string.IsNullOrWhiteSpace(_user.Text) ? _user.Text.Trim() : null;
         c.ProtectedPassword = stream && !string.IsNullOrEmpty(_pass.Text) ? _app.Secrets.Protect(_pass.Text) : null;
-        c.RtspOverTcp = _tcp.Checked;
+        if (stream) StreamSetup.TakeSignIn(c, _app.Secrets);
+        c.Name = !string.IsNullOrWhiteSpace(_name.Text) ? _name.Text.Trim() : localName ?? DefaultName(c);
+        c.RtspOverTcp = _overTcp;
         return c;
     }
 
@@ -167,16 +194,31 @@ public sealed class SourceEditForm : Form
     private string? Validate(CameraDefinition c)
     {
         if (string.IsNullOrEmpty(c.Address))
-            return _uiKind switch { SourceKind.ThisPc => "Pick a camera.", SourceKind.File => "Choose a file.", _ => "Enter the stream's address." };
+            return _uiKind switch { SourceKind.ThisPc => "Pick a camera.", SourceKind.File => "Choose a file.", _ => "Enter the camera's address." };
         if (_uiKind == SourceKind.Stream && !c.Address.StartsWith("rtsp", StringComparison.OrdinalIgnoreCase) && !c.Address.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             return "Stream addresses start with rtsp://, http:// or https://.";
         if (c.Kind == CameraKind.File && !File.Exists(c.Address)) return "That file doesn't exist.";
         return null;
     }
 
-    private bool Commit()
+    private void Done() { DialogResult = DialogResult.OK; Close(); }
+
+    private async Task OkAsync()
     {
+        if (_testCts is not null) return; // connecting already
         var c = Draft();
+        bool connect = _uiKind == SourceKind.Stream
+            && (_isNew || c.Address != _camera.Address || c.Username != _camera.Username || _pass.Text != _passBefore);
+        if (connect)
+        {
+            if (await ConnectAsync() is not { } works) return;
+            c = works;
+        }
+        if (Commit(c)) Done();
+    }
+
+    private bool Commit(CameraDefinition c)
+    {
         var error = Validate(c);
         if (error is not null)
         {
@@ -190,31 +232,45 @@ public sealed class SourceEditForm : Form
         return true;
     }
 
-    private async Task TestAsync()
+    /// <summary>Tries what's entered and says how it went, asking for a sign-in if the camera wants one. The working camera, or null.</summary>
+    private async Task<CameraDefinition?> ConnectAsync()
     {
-        if (_testCts is not null) { _testCts.Cancel(); return; }
         var c = Draft();
-        var error = Validate(c);
-        if (error is not null) { _testResult.Text = error; return; }
-        if (!_app.HasFfmpeg && c.Kind != CameraKind.WindowsCamera) { _testResult.Text = "ffmpeg.exe is missing from the LiveBackdrop folder, so streams and files can't be opened. Reinstall LiveBackdrop."; return; }
+        void Say(string text, Color colour) { _testResult.ForeColor = colour; _testResult.Text = text; }
+        if (Validate(c) is { } error) { Say(error, Color.Firebrick); return null; }
+        if (!_app.HasFfmpeg && c.Kind != CameraKind.WindowsCamera)
+        {
+            Say("ffmpeg.exe is missing from the LiveBackdrop folder, so streams and files can't be opened. Reinstall LiveBackdrop.", Color.Firebrick);
+            return null;
+        }
 
-        _testCts = new CancellationTokenSource();
+        using var cts = _testCts = new CancellationTokenSource();
         _test.Text = "Cancel";
-        _testResult.ForeColor = SystemColors.ControlText;
-        _testResult.Text = "Connecting…";
+        _ok.Enabled = _anyway.Visible = false;
+        Say("Connecting…", SystemColors.ControlText);
         try
         {
-            var r = await CameraProbe.TestAsync(_app.CreateSourceFactory(), c, 640, 360, TimeSpan.FromSeconds(15), _testCts.Token);
-            _testResult.Text = r.Success ? r.Message : SourceProblems.Explain(r.Message, "Settings › General › Open log folder") ?? r.Message;
-            if (!r.Success) _app.Log.Info($"Test of {c.Name}: {r.Message}"); // the raw reason, for the log
-            _testResult.ForeColor = r.Success ? Color.ForestGreen : Color.Firebrick;
-            if (r.FirstFrame is { } f) { _snapshot.Image?.Dispose(); _snapshot.Image = FrameBitmap.From(f); _snapshot.Visible = true; }
+            var r = await StreamSetup.ConnectAsync(_app.CreateSourceFactory(), c, LogPlace, cts.Token);
+            if (IsDisposed || !Visible) return null; // closed meanwhile
+            if (r.Outcome is not (StreamSetup.Outcome.Works or StreamSetup.Outcome.Cancelled)) _app.Log.Info(Redactor.Text($"Connecting to {c.Name}: {r.Raw}")); // the raw reason, for the log
+            if (r.Picture is { } f) { _snapshot.Image?.Dispose(); _snapshot.Image = FrameBitmap.From(f); _snapshot.Visible = !(_isNew && _uiKind == SourceKind.Stream); }
+            bool works = r.Outcome == StreamSetup.Outcome.Works;
+            Say(r.Message, works ? Color.ForestGreen : r.Outcome is StreamSetup.Outcome.NeedsSignIn or StreamSetup.Outcome.Cancelled ? SystemColors.ControlText : Color.Firebrick);
+            if (works) { _overTcp = r.Camera.RtspOverTcp; return r.Camera; }
+            if (r.Outcome is StreamSetup.Outcome.NeedsSignIn or StreamSetup.Outcome.WrongSignIn && _signIn is not null)
+            {
+                _signIn.Visible = true;
+                var box = r.Outcome == StreamSetup.Outcome.NeedsSignIn ? _user : _pass;
+                BeginInvoke(() => { box.Focus(); box.SelectAll(); });
+            }
+            _anyway.Visible = _uiKind == SourceKind.Stream && r.Outcome is StreamSetup.Outcome.Failed or StreamSetup.Outcome.WrongSignIn;
+            return null;
         }
         finally
         {
-            _testCts.Dispose();
             _testCts = null;
             _test.Text = "Test";
+            _ok.Enabled = true;
         }
     }
 

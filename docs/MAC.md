@@ -157,4 +157,4 @@ The Mac version is new. CI builds it, tests the windows and the Swift layer
 (Vision, cameras, hotkeys) on a real Mac, and checks the app starts. The camera
 extension itself can only be tried on a Mac with a signed build, so the first
 signed release is its first real test. Please report anything odd with
-Settings › General › "Copy Diagnostics".
+Settings › General › "Copy Diagnostics", or "Request Help…" to email it.

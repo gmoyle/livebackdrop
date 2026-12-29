@@ -1,6 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
-using System.Text;
 using LiveBackdrop.Core.Sources;
 
 namespace LiveBackdrop.Core.Tests;
@@ -86,61 +83,14 @@ public class StreamFinderTests
     public async Task Ffmpeg_source_plays_the_video_behind_a_web_page()
     {
         if (FfmpegLocator.Find() is not { } ffmpeg) return;
-        var clip = Path.Combine(Path.GetTempPath(), $"lb-page-{Guid.NewGuid():N}.mjpeg");
-        try
-        {
-            using (var make = System.Diagnostics.Process.Start(ffmpeg, new[] { "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x3366CC:s=320x240:r=10", "-frames:v", "20", "-f", "mpjpeg", clip })!)
-                await make.WaitForExitAsync();
-            using var camera = new FakeCamera(("/", "text/html", "<img src='/cam/live'>"),
-                ("/cam/live", "multipart/x-mixed-replace;boundary=ffmpeg", Encoding.Latin1.GetString(await File.ReadAllBytesAsync(clip))));
-            var cam = new Config.CameraDefinition { Kind = Config.CameraKind.Http, Address = camera.Address };
-            using var src = new FfmpegFrameSource(ffmpeg, FfmpegArguments.ForStream(cam, cam.Address, new DecodeTarget(64, 48, 10)), 64, 48, "page");
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            byte? blue = null;
-            await src.RunAsync(f => { blue ??= f.Data[0]; cts.Cancel(); }, cts.Token);
-            Assert.NotNull(blue);
-            Assert.InRange((int)blue.Value, 0xCC - 12, 0xCC + 12);
-        }
-        finally { File.Delete(clip); }
-    }
-
-    /// <summary>A tiny web server on this computer. Anything it wasn't given is a 404.</summary>
-    private sealed class FakeCamera : IDisposable
-    {
-        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-        public string Address { get; }
-
-        public FakeCamera(params (string Path, string Type, string Body)[] pages)
-        {
-            _listener.Start();
-            Address = $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/";
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    while (true) _ = AnswerAsync(await _listener.AcceptTcpClientAsync(), pages);
-                }
-                catch (Exception e) when (e is SocketException or ObjectDisposedException or InvalidOperationException) { }
-            });
-        }
-
-        private static async Task AnswerAsync(TcpClient client, (string Path, string Type, string Body)[] pages)
-        {
-            using var c = client;
-            try
-            {
-                using var reader = new StreamReader(c.GetStream(), Encoding.ASCII, leaveOpen: true);
-                var path = (await reader.ReadLineAsync())?.Split(' ')[1];
-                while (!string.IsNullOrEmpty(await reader.ReadLineAsync())) { }
-                var page = pages.FirstOrDefault(p => p.Path == path);
-                var reply = page.Path is null
-                    ? "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    : $"HTTP/1.1 200 OK\r\nContent-Type: {page.Type}\r\nContent-Length: {page.Body.Length}\r\nConnection: close\r\n\r\n{page.Body}";
-                await c.GetStream().WriteAsync(Encoding.Latin1.GetBytes(reply));
-            }
-            catch (IOException) { }
-        }
-
-        public void Dispose() => _listener.Stop();
+        using var camera = new FakeCamera(("/", "text/html", "<img src='/cam/live'>"),
+            ("/cam/live", "multipart/x-mixed-replace;boundary=ffmpeg", await FakeCamera.VideoAsync(ffmpeg)));
+        var cam = new Config.CameraDefinition { Kind = Config.CameraKind.Http, Address = camera.Address };
+        using var src = new FfmpegFrameSource(ffmpeg, FfmpegArguments.ForStream(cam, cam.Address, new DecodeTarget(64, 48, 10)), 64, 48, "page");
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        byte? blue = null;
+        await src.RunAsync(f => { blue ??= f.Data[0]; cts.Cancel(); }, cts.Token);
+        Assert.NotNull(blue);
+        Assert.InRange((int)blue.Value, 0xCC - 12, 0xCC + 12);
     }
 }

@@ -39,6 +39,10 @@ Sources (`Core/Sources`)
   video: it reads the page, tries what the page mentions and then some usual
   places, and takes the first that answers with a video content type. It never
   asks another host, and the saved address stays as typed.
+ * **`StreamSetup`** is what the add screen runs. The screen asks only for an
+  address; this connects, tries the other RTSP transport if the first may be the
+  problem, and reports whether the camera works, wants a sign-in, or can't be
+  reached. The sign-in fields appear only when it wants one.
 * **`ResilientFrameSource`** wraps a source factory and keeps it alive:
   * a watchdog cancels an attempt when no frame arrives for `StallTimeout`
     (twice that while connecting), which catches the common "socket open,
@@ -390,7 +394,9 @@ administrator prompt) if it's the installed copy's, and keeps settings and
 recordings. `scripts/test-installer.ps1` checks all of this in CI.
 
 **Diagnostics** (`Redactor`, App `DiagnosticsReport`). The report collects
-versions, screen and DPI, DXGI adapters, ONNX Runtime devices, driver and
+versions, the PC's model, its cameras as Device Manager, Windows and DirectShow
+each list them, the camera privacy switches (`CameraCheck`), screen and DPI,
+DXGI adapters, ONNX Runtime devices, driver and
 camera state, the pipeline status, the settings and the last 400 log lines.
 Before anything is shown, settings properties whose names mention passwords,
 keys, tokens, secrets, e-mail or user names are emptied. Every string, log

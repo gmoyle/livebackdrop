@@ -15,7 +15,13 @@ namespace LiveBackdrop.App.Platform;
 /// </summary>
 public static class DiagnosticsReport
 {
-    public static string Build(AppController app)
+    public static async Task<string> BuildAsync(AppController app)
+    {
+        var cameras = await CameraCheck.ReportAsync(app.FfmpegPath);
+        return Build(app, cameras);
+    }
+
+    private static string Build(AppController app, IReadOnlyList<(string Name, string Value)> cameras)
     {
         var sb = new StringBuilder();
         void Line(string k, object? v) => sb.Append(k).Append(": ").AppendLine(v?.ToString() ?? "-");
@@ -29,6 +35,13 @@ public static class DiagnosticsReport
         Line("Created", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss zzz"));
         Line("Version", Application.ProductVersion);
         Line("Windows", RuntimeInformation.OSDescription + " " + RuntimeInformation.OSArchitecture);
+        Try("PC", () =>
+        {
+            using var bios = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
+            using var cpu = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
+            Line("PC", $"{bios?.GetValue("SystemManufacturer")} {bios?.GetValue("SystemFamily")} {bios?.GetValue("SystemProductName")}");
+            Line("Processor", cpu?.GetValue("ProcessorNameString")?.ToString()?.Trim());
+        });
         Line(".NET", RuntimeInformation.FrameworkDescription);
         Line("CPU cores", Environment.ProcessorCount);
         Try("Memory", () => Line("Memory", $"{GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024 * 1024 * 1024.0):0.0} GB"));
@@ -38,6 +51,9 @@ public static class DiagnosticsReport
             using var g = Graphics.FromHwnd(IntPtr.Zero);
             Line("Screen", $"{s.Bounds.Width}×{s.Bounds.Height}, work area {s.WorkingArea.Width}×{s.WorkingArea.Height}, {g.DpiX / 96f:P0} scale");
         });
+
+        Section("Cameras");
+        foreach (var (name, value) in cameras) Line(name, Redactor.Text(value));
 
         Section("Graphics");
         Try("Adapters", () =>
@@ -90,10 +106,9 @@ public static class DiagnosticsReport
         return sb.ToString();
     }
 
-    /// <summary>Copies the report to the clipboard and saves it next to the logs. Returns the file.</summary>
-    public static string CopyAndSave(AppController app)
+    /// <summary>Copies a report to the clipboard and saves it next to the logs. Returns the file.</summary>
+    public static string CopyAndSave(string text)
     {
-        var text = Build(app);
         var file = Path.Combine(AppPaths.LocalSub("logs"), $"diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllText(file, text);

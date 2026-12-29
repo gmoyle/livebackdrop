@@ -104,7 +104,7 @@ internal sealed class OptionsView : UserControl
         General.Children.Add(Ui.Group("Updates", "Asks GitHub for the latest release; nothing about you or your cameras is sent.",
             _checkUpdates, new StackPanel { Spacing = 6, Children = { _updateStatus, _updateButton } }));
         General.Children.Add(Ui.Group("Help", $"LiveBackdrop {MacUpdater.Current.ToString(3)}. All video processing happens on this Mac; nothing is sent to the cloud.",
-            Ui.Row(Ui.Button("Run Setup Again", () => _ = RunSetupAsync()),
+            Ui.Row(Ui.Button("Request Help…", () => _ = RequestHelpAsync()), Ui.Button("Run Setup Again", () => _ = RunSetupAsync()),
                 Ui.Button("Show Log Folder", () => Reveal(_app.Log.CurrentFile)),
                 Ui.Button("Copy Diagnostics", () => _ = CopyDiagnosticsAsync()))));
 
@@ -253,6 +253,27 @@ internal sealed class OptionsView : UserControl
     {
         await new SetupWindow(_app).ShowDialog(_owner);
         if (_owner is MainWindow mw) mw.LoadFromSettings(); else LoadFromSettings();
+    }
+
+    /// <summary>Copies the report and opens an email to paste it into; nothing is sent until the user does.</summary>
+    private async Task RequestHelpAsync()
+    {
+        try
+        {
+            var problem = await Dialogs.PromptAsync(_owner, "Request Help", "What's going wrong?", "");
+            if (problem is null) return;
+            var (text, file) = MacDiagnostics.Save(_app);
+            int choice = await Dialogs.ChooseAsync(_owner, "Request Help",
+                $"LiveBackdrop will copy a report and open an email to {HelpRequest.Address}. Paste the report in with ⌘V. Nothing is sent until you press Send.\n\n"
+                + "The report has details of this Mac, your LiveBackdrop settings and the recent log. Passwords, keys and sign-in names are removed. "
+                + "Camera names and network addresses stay in, so look it over.", "Open Email", "Show the Report", "Cancel");
+            if (choice == 1) Reveal(file);
+            if (choice != 0) return;
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clip) await clip.SetTextAsync(text);
+            var link = HelpRequest.MailLink(problem, MacUpdater.Current.ToString(3), text.Split("\n## AI")[0], "⌘V");
+            System.Diagnostics.Process.Start("open", new[] { link });
+        }
+        catch (Exception ex) { await Dialogs.InfoAsync(_owner, "Request Help", ex.Message); }
     }
 
     private async Task CopyDiagnosticsAsync()

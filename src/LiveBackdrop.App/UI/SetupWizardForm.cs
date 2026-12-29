@@ -238,7 +238,7 @@ public sealed class SetupWizardForm : Form
             _mock.Hint = null;
         };
 
-        _ = FindLocalCamerasAsync().ContinueWith(t =>
+        _ = FindLocalCamerasAsync().ContinueWith(async t =>
         {
             if (list.IsDisposed) return;
             foreach (var f in _found)
@@ -248,9 +248,12 @@ public sealed class SetupWizardForm : Form
                 entries.Add((found.Display, () => AddCamera(found.Name, found.Kind, found.Address, "setup")));
             }
             Refill();
-            state.Text = entries.Count == 0 ? "No camera found on this PC. Plug in a webcam, or choose Another kind of camera…."
+            state.Text = entries.Count == 0 ? "Checking…"
                 : list.SelectedIndex < 0 ? "Click the camera that points at you." : "";
             if (list.SelectedIndex < 0 && entries.Count == 1) list.SelectedIndex = 0;
+            if (entries.Count > 0) return;
+            var why = await CameraCheck.WhyNoneAsync(_app);
+            if (!list.IsDisposed && entries.Count == 0) state.Text = why + " Or plug in a webcam, or choose Another kind of camera….";
         }, TaskScheduler.FromCurrentSynchronizationContext());
         return col;
     }

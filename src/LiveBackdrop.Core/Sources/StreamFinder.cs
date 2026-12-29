@@ -1,4 +1,4 @@
-using System.Net.Http.Headers;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -12,7 +12,6 @@ namespace LiveBackdrop.Core.Sources;
 /// </summary>
 public static partial class StreamFinder
 {
-    private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
     private static readonly TimeSpan Overall = TimeSpan.FromSeconds(8), PerAddress = TimeSpan.FromSeconds(3);
     private const int MaxPageBytes = 512 * 1024, MaxFromPage = 12;
 
@@ -27,24 +26,40 @@ public static partial class StreamFinder
         "/axis-cgi/mjpg/video.cgi",
     };
 
-    /// <summary>The video behind the web page at <paramref name="address"/>, or null when it isn't a page or none is found. Never throws for that.</summary>
+    /// <summary>
+    /// The video behind the web page at <paramref name="address"/> (or, when there's nothing at that
+    /// path, behind the camera's front page). Null when it isn't a page or none is found; never throws
+    /// for that. When the only likely places want a sign-in, one of those: opening it says so.
+    /// </summary>
     public static async Task<string?> FindAsync(string address, CancellationToken ct)
     {
         if (!IsWeb(address, out var page)) return null;
+        Uri? locked = null;
+        using var http = Client(page);
         try
         {
             using var overall = CancellationTokenSource.CreateLinkedTokenSource(ct);
             overall.CancelAfter(Overall);
-            var html = await ReadPageAsync(page, overall.Token).ConfigureAwait(false);
+            var (html, missing) = await ReadPageAsync(http, page, overall.Token).ConfigureAwait(false);
+            if (missing && page.PathAndQuery != "/")
+            {
+                page = new Uri(page, "/");
+                (html, _) = await ReadPageAsync(http, page, overall.Token).ConfigureAwait(false);
+            }
             if (html is null) return null;
             var fromPage = Candidates(html, page);
-            return await FirstVideoAsync(fromPage, overall.Token).ConfigureAwait(false)
-                   ?? await FirstVideoAsync(Common(page).Except(fromPage).ToList(), overall.Token).ConfigureAwait(false);
+            foreach (var addresses in new[] { fromPage, Common(page).Except(fromPage).ToList() })
+                // A few at a time: small cameras handle few connections.
+                foreach (var few in addresses.Chunk(3))
+                {
+                    var replies = await Task.WhenAll(few.Select(a => AskAsync(http, a, overall.Token))).ConfigureAwait(false);
+                    int video = Array.IndexOf(replies, Reply.Video), wantsSignIn = Array.IndexOf(replies, Reply.WantsSignIn);
+                    if (video >= 0) return few[video].AbsoluteUri;
+                    if (wantsSignIn >= 0) locked ??= few[wantsSignIn];
+                }
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
-        {
-            return null; // the caller still has ffmpeg's own reason
-        }
+        catch (Exception) when (!ct.IsCancellationRequested) { /* the caller still has ffmpeg's own reason */ }
+        return locked?.AbsoluteUri;
     }
 
     /// <summary>Addresses on the same host that the page mentions and that could be video, likeliest first.</summary>
@@ -89,52 +104,52 @@ public static partial class StreamFinder
         return WithSignIn(new Uri(root, w), page);
     });
 
-    /// <summary>The first (in order) that answers with video. A few at a time: small cameras handle few connections.</summary>
-    private static async Task<string?> FirstVideoAsync(IReadOnlyList<Uri> addresses, CancellationToken ct)
-    {
-        foreach (var few in addresses.Chunk(3))
-        {
-            var isVideo = await Task.WhenAll(few.Select(a => AnswersWithVideoAsync(a, ct))).ConfigureAwait(false);
-            int i = Array.IndexOf(isVideo, true);
-            if (i >= 0) return few[i].AbsoluteUri;
-        }
-        return null;
-    }
+    private enum Reply { Other, Video, WantsSignIn }
 
-    private static async Task<bool> AnswersWithVideoAsync(Uri address, CancellationToken ct)
+    private static async Task<Reply> AskAsync(HttpClient http, Uri address, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(PerAddress);
         try
         {
             // Only the headers: disposing the reply hangs up, so the stream is free for ffmpeg.
-            using var reply = await GetAsync(address, timeout.Token).ConfigureAwait(false);
-            return reply.IsSuccessStatusCode && IsVideo(reply.Content.Headers.ContentType?.MediaType);
+            using var reply = await http.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            if (reply.StatusCode == HttpStatusCode.Unauthorized) return Reply.WantsSignIn;
+            return reply.IsSuccessStatusCode && IsVideo(reply.Content.Headers.ContentType?.MediaType) ? Reply.Video : Reply.Other;
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
-            return false;
+            return Reply.Other;
         }
     }
 
-    private static async Task<string?> ReadPageAsync(Uri page, CancellationToken ct)
+    /// <summary>The page's text (null if it isn't a page), and whether there's nothing at that address.</summary>
+    private static async Task<(string? Html, bool Missing)> ReadPageAsync(HttpClient http, Uri page, CancellationToken ct)
     {
-        using var reply = await GetAsync(page, ct).ConfigureAwait(false);
-        if (!reply.IsSuccessStatusCode || reply.Content.Headers.ContentType?.MediaType is not ("text/html" or "application/xhtml+xml")) return null;
+        using var reply = await http.GetAsync(page, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (reply.StatusCode == HttpStatusCode.NotFound) return (null, true);
+        if (!reply.IsSuccessStatusCode || reply.Content.Headers.ContentType?.MediaType is not ("text/html" or "application/xhtml+xml")) return (null, false);
         await using var body = await reply.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         await using Stream text = reply.Content.Headers.ContentEncoding.Contains("gzip") // the stock ESP32 page always is
             ? new System.IO.Compression.GZipStream(body, System.IO.Compression.CompressionMode.Decompress) : body;
         var buffer = new byte[MaxPageBytes];
         int length = await text.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, ct).ConfigureAwait(false);
-        return Encoding.UTF8.GetString(buffer, 0, length);
+        return (Encoding.UTF8.GetString(buffer, 0, length), false);
     }
 
-    private static Task<HttpResponseMessage> GetAsync(Uri address, CancellationToken ct)
+    /// <summary>A client that signs in (Basic or Digest) with what's in the camera's address, to that camera only.</summary>
+    private static HttpClient Client(Uri camera) =>
+        new(new SocketsHttpHandler { Credentials = camera.UserInfo.Length > 0 ? new CameraSignIn(camera) : null, PreAuthenticate = true })
+        { Timeout = Timeout.InfiniteTimeSpan };
+
+    private sealed class CameraSignIn(Uri camera) : ICredentials
     {
-        var request = new HttpRequestMessage(HttpMethod.Get, address);
-        if (!string.IsNullOrEmpty(address.UserInfo)) // HttpClient ignores a sign-in in the address
-            request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(Uri.UnescapeDataString(address.UserInfo))));
-        return Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        public NetworkCredential? GetCredential(Uri uri, string authType)
+        {
+            if (!SameHost(uri, camera) || !(authType.Equals("Basic", StringComparison.OrdinalIgnoreCase) || authType.Equals("Digest", StringComparison.OrdinalIgnoreCase))) return null;
+            var parts = camera.UserInfo.Split(':', 2);
+            return new NetworkCredential(Uri.UnescapeDataString(parts[0]), parts.Length > 1 ? Uri.UnescapeDataString(parts[1]) : "");
+        }
     }
 
     private static bool IsWeb(string address, out Uri uri) =>

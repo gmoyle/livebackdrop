@@ -107,6 +107,23 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void Adding_a_stream_asks_only_for_its_address()
+    {
+        static string?[] Boxes(Window w) => w.GetLogicalDescendants().OfType<TextBox>().Where(t => t.IsEffectivelyVisible)
+            .Select(Avalonia.Automation.AutomationProperties.GetName).ToArray();
+        var add = new SourceEditWindow(_app, new CameraDefinition { Kind = CameraKind.Rtsp }, SourceRole.Background, isNew: true);
+        add.Show();
+        Assert.Equal(new[] { "Address" }, Boxes(add));
+        Assert.DoesNotContain(add.GetLogicalDescendants().OfType<CheckBox>(), c => c.IsEffectivelyVisible);
+        add.Close();
+
+        var edit = new SourceEditWindow(_app, _app.Settings.Cameras[0], SourceRole.Background, isNew: false);
+        edit.Show();
+        Assert.Equal(new[] { "Address", "User name", "Password", "Name" }, Boxes(edit));
+        edit.Close();
+    }
+
+    [AvaloniaFact]
     public void Add_picker_offers_the_kinds_for_each_role()
     {
         var main = new AddSourceWindow(SourceRole.Main);

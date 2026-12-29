@@ -28,7 +28,7 @@ internal static class Sources
             : "A second webcam pointed out of a window, say."),
         SourceKind.Network => ("A camera on your network", "Finds IP cameras that support ONVIF, then asks for each one's sign-in."),
         SourceKind.Wyze => ("A Wyze camera", "Sign in to your Wyze account. Video streams straight from the camera over your home network."),
-        SourceKind.Stream => ("A stream address", "RTSP, HTTP, MJPEG or HLS, or the camera's web page, e.g. rtsp://192.168.1.50:554/stream1 or http://192.168.1.50"),
+        SourceKind.Stream => ("A stream address", "A camera's web page or its stream: RTSP, HTTP, MJPEG or HLS."),
         SourceKind.File => ("A video or picture", "A file on this PC, looped. A picture makes a good backup for when another background drops."),
         _ => (kind.ToString(), ""),
     };
@@ -62,7 +62,7 @@ internal static class Sources
         if (app.FfmpegPath is not null)
         {
             try { dshow.AddRange(await LiveBackdrop.Core.Sources.LocalCameraEnumerator.ListAsync(app.FfmpegPath)); }
-            catch (Exception ex) { problems.Add(ex.Message); }
+            catch (Exception ex) { problems.Add(ex.Message); app.Log.Warn("Listing DirectShow cameras failed: " + ex.Message); }
         }
         static bool Virtual(string name) => name.Contains("LiveBackdrop", StringComparison.OrdinalIgnoreCase) || name.Contains("OBS Virtual", StringComparison.OrdinalIgnoreCase);
         foreach (var d in dshow.Where(d => !Virtual(d))) found.Add(new(d, CameraKind.LocalDevice, d, d));
@@ -72,7 +72,7 @@ internal static class Sources
                 if (!Virtual(w.Name) && !dshow.Contains(w.Name, StringComparer.OrdinalIgnoreCase) && !found.Any(l => l.Address == w.Id))
                     found.Add(new($"{w.Name} (Windows camera)", CameraKind.WindowsCamera, w.Id, w.Name));
         }
-        catch (Exception ex) { problems.Add(ex.Message); }
+        catch (Exception ex) { problems.Add(ex.Message); app.Log.Warn("Listing Windows cameras failed: " + ex.Message); }
         return (found, problems);
     }
 

@@ -29,6 +29,10 @@ public static class MacDiagnostics
         Try("Memory", () => Line("Memory", $"{GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024 * 1024 * 1024.0):0.0} GB"));
         Line("Native layer", MacNative.Available ? "loaded" : "missing");
 
+        Section("Cameras");
+        Line("Camera access", MacCameras.AccessDenied ? "denied" : "allowed or not asked yet");
+        Try("Cameras on this Mac", () => Line("Cameras on this Mac", string.Join(", ", MacCameras.List().Select(c => c.Name)) is { Length: > 0 } names ? Redactor.Text(names) : "none"));
+
         Section("AI");
         Line("Person finder", MacPlatform.UsesVision(app.Settings) ? $"macOS Vision (quality {app.Settings.BuiltInQuality})" : "model");
         Line("Model", app.ModelPath is { } m ? Redactor.Text(m) : "not downloaded");
@@ -37,7 +41,6 @@ public static class MacDiagnostics
         Line("Camera", app.VirtualCameraName);
         Line("Installed", !app.VirtualCameraNeedsDriver);
         Line("Waiting for approval", MacVirtualCamera.WaitingForApproval);
-        Line("Camera access", MacCameras.AccessDenied ? "denied" : "allowed or not asked yet");
         Line("On", app.VirtualCameraOn);
         Line("Standby", app.VirtualCameraOnStandby);
         Line("In use", app.VirtualCameraInUse);

@@ -610,6 +610,11 @@ public sealed class MainForm : Form
             _detectedAt = DateTime.UtcNow;
             bool changed = !found.Select(f => f.Address).SequenceEqual(_detected.Select(d => d.Address));
             _detected = found;
+            if (found.Count == 0 && _app.Settings.MainCameras.Count == 0)
+            {
+                var why = await CameraCheck.WhyNoneAsync(_app);
+                if (!IsDisposed) _noMain.Text = why;
+            }
             // Not while the list is open: it would close under the pointer. The next opening shows it.
             if (changed && !IsDisposed && !_foreground.DroppedDown) FillMainCameras();
         }

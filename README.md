@@ -28,7 +28,7 @@ Features
 | | |
 |---|---|
 | **Backgrounds** | A camera on your network (ONVIF), a Wyze camera, any RTSP or HTTP stream, a camera on this computer, or a video or picture. |
-| **Finds the stream for you** | Give it the address of a camera's web page, such as `http://192.168.1.50`, and it looks for the video there. No need to know the port or path. |
+| **Finds the stream for you** | Give it the address of a camera's web page, such as `http://192.168.1.50`, and it looks for the video there. No need to know the port or path. It asks for a password only if the camera does. |
 | **Empty-room pictures** | A countdown gives you time to step out of view, then LiveBackdrop photographs the empty room. Like a green screen, it then knows exactly what to remove: it cleans up what the AI gets wrong and copes with your shadow and the camera's auto-exposure. Keep several (morning, evening, lamp on…): the best match is picked automatically, and LiveBackdrop suggests a new one when the room looks different at a new time of day. It never asks while a meeting app is using the camera. |
 | **Automatic cut-out method** | Uses the empty room alone when it agrees closely with the AI (much faster, with the AI spot-checking every couple of seconds), both together when they disagree, and the AI alone when no picture matches the room any more. |
 | **Every Windows camera** | Webcams and capture cards, plus cameras that only Windows' newer camera system offers, such as network cameras added in Windows Settings → Cameras. Those are captured directly through Windows' camera API. |
@@ -49,7 +49,8 @@ Features
 | **Camera on demand** | The virtual camera waits on standby and starts working the moment Zoom, Teams or a browser opens it, then idles again a few seconds after they let go. No button to remember, and no CPU, GPU or network used while nobody is watching. |
 | **Tray app** | Runs in the system tray; can start with Windows and start minimised. |
 | **Updates itself** | Once a day it asks GitHub for the latest release. When there's a new one it offers it once (never mid-meeting); it downloads it, checks its SHA-256 and restarts, keeping your settings. Turn it off in Settings. |
-| **Diagnostics** | Settings › General → "Copy diagnostics" puts a report on the clipboard (versions, GPU/NPU, driver, status, settings, recent log) with passwords, keys, sign-in names and stream credentials removed. |
+| **Says why a camera is missing** | If Windows has no camera to offer, LiveBackdrop says what it found: blocked in Windows' privacy settings, switched off, a missing driver, or no camera at all. |
+| **Request help** | Settings › General → "Request help" shows a report (the PC, its cameras, versions, status, settings, recent log) and opens an email to paste it into. Passwords, keys, sign-in names and stream credentials are removed, and nothing is sent until you press Send. "Copy diagnostics" gives you the same report for a GitHub issue. |
 | **Private** | No cloud video processing. Camera passwords are encrypted with Windows DPAPI. The only request LiveBackdrop makes on its own is the daily update check: an anonymous request to GitHub. |
 
 Getting started
@@ -95,7 +96,8 @@ keeps your settings and recordings in `%AppData%\LiveBackdrop` and
 
 Many cameras, including ESP32 ones, show their picture on a small web page.
 Click **+** next to **Backgrounds**, choose **A stream address** and enter what
-you'd type in the browser. **Test** checks that LiveBackdrop finds the video.
+you'd type in the browser. **Add** connects to it right away, and asks for a
+user name and password only if the camera wants them.
 
 It looks at what the page itself shows, then at the places cameras usually put
 their video, and only ever asks that camera. If it finds nothing, enter the

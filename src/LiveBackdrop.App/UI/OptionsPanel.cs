@@ -110,12 +110,14 @@ public sealed class OptionsPanel : IDisposable
         setup.LinkClicked += (_, _) => { using var w = new SetupWizardForm(_app); w.ShowDialog(Owner); LoadFromSettings(); };
         var logs = new LinkLabel { Text = "Open log folder", AutoSize = true };
         logs.LinkClicked += (_, _) => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_app.Log.CurrentFile}\"") { UseShellExecute = true });
+        var help = new Button { Text = "Request help…", AutoSize = true };
+        help.Click += (_, _) => { using var f = new RequestHelpForm(_app); f.ShowDialog(Owner); };
         var diag = new LinkLabel { Text = "Copy diagnostics (for a bug report)", AutoSize = true };
-        diag.LinkClicked += (_, _) =>
+        diag.LinkClicked += async (_, _) =>
         {
             try
             {
-                var file = DiagnosticsReport.CopyAndSave(_app);
+                var file = DiagnosticsReport.CopyAndSave(await DiagnosticsReport.BuildAsync(_app));
                 if (MessageBox.Show(Owner, "A report is on the clipboard and saved as\n" + file + "\n\nPaste it into a GitHub issue or an email. Passwords, keys, "
                         + "sign-in names and stream credentials are removed, but please look it over first.\n\nShow the file?",
                         "Diagnostics", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
@@ -131,7 +133,7 @@ public sealed class OptionsPanel : IDisposable
         General.Controls.Add(Card.Group("Updates", "Asks GitHub for the latest release; nothing about you or your cameras is sent.",
             _checkUpdates, _updateStatus, Ui.Row(_updateButton)));
         General.Controls.Add(Card.Group("Help", $"LiveBackdrop {Application.ProductVersion}. All video processing happens on this PC; nothing is sent to the cloud.",
-            setup, logs, diag));
+            Ui.Row(help), setup, logs, diag));
 
         // ---- Camera: how you're found in the picture (the main window adds the empty room and backgrounds) ----
         Camera.Controls.Add(Card.Group("Finding you in the picture", null,

@@ -45,7 +45,7 @@ public static class SourceProblems
             return "The camera refused the connection. Use Edit… to check the address and port.";
         if (Has("no route to host", "host is unreachable", "network is unreachable", "could not resolve", "name or service not known", "nodename nor servname", "failed to resolve"))
             return "The camera can't be reached. Check it's switched on and on the same network as this computer.";
-        if (Has("timed out", "timeout", "didn't answer"))
+        if (Has("timed out", "timeout", "didn't answer", "Error number -138 ")) // -138: ffmpeg on Windows
             return "The camera didn't answer in time. Check it's switched on and on the same network as this computer.";
         if (Has("stream stalled"))
             return "The picture stopped coming. LiveBackdrop keeps trying.";
