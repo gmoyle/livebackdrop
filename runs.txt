@@ -1,0 +1,10 @@
+start 1 still running
+after start 1
+ 30M	/Users/runner/work/_temp/profile/models/coreml/macos15.8.3-ort1.24.4.0-88D453129711/512x288
+/Users/runner/work/_temp/profile/models/coreml/macos15.8.3-ort1.24.4.0-88D453129711/512x288/ready
+start 2 still running
+after start 2
+ 30M	/Users/runner/work/_temp/profile/models/coreml/macos15.8.3-ort1.24.4.0-88D453129711/512x288
+/Users/runner/work/_temp/profile/models/coreml/macos15.8.3-ort1.24.4.0-88D453129711/512x288/ready
+start 3 still running
+after start 3

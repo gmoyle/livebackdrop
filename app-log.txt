@@ -1,0 +1,33 @@
+20:28:00.790 [Info ] LiveBackdrop 0.8.2 starting on Darwin 24.6.0 Darwin Kernel Version 24.6.0: Sun Oct 11 23:44:11 PDT 2026; root:xnu-11417.140.69.713.47~2/RELEASE_ARM64_VMAPPLE
+20:28:03.864 [Info ] Back
+20:28:03.988 [Info ] [Foreground: Desk camera] Connecting
+20:28:03.989 [Info ] [Background: Lake house] Connecting
+20:28:03.999 [Info ] Pipeline started at 1280x720@30
+20:28:04.068 [Info ] Frame pacing: standard timer
+20:28:04.069 [Info ] Background: Fallback
+20:28:04.284 [Info ] [Foreground: Desk camera] Live
+20:28:04.394 [Info ] [Background: Lake house] Live
+20:28:04.474 [Info ] Background: Live
+20:28:10.442 [Info ] Segmenter: Robust Video Matting (Core ML, 512x288), downsample_ratio=1
+20:28:39.127 [Info ] LiveBackdrop 0.8.2 starting on Darwin 24.6.0 Darwin Kernel Version 24.6.0: Sun Oct 11 23:44:11 PDT 2026; root:xnu-11417.140.69.713.47~2/RELEASE_ARM64_VMAPPLE
+20:28:39.912 [Info ] Back
+20:28:39.956 [Info ] Pipeline started at 1280x720@30
+20:28:39.958 [Info ] [Foreground: Desk camera] Connecting
+20:28:39.958 [Info ] [Background: Lake house] Connecting
+20:28:40.021 [Info ] Frame pacing: standard timer
+20:28:40.022 [Info ] Background: Fallback
+20:28:40.087 [Info ] [Foreground: Desk camera] Live
+20:28:40.178 [Info ] [Background: Lake house] Live
+20:28:40.259 [Info ] Background: Live
+20:28:40.781 [Info ] Segmenter: Robust Video Matting (Core ML, 512x288), downsample_ratio=1
+20:29:11.141 [Info ] LiveBackdrop 0.8.2 starting on Darwin 24.6.0 Darwin Kernel Version 24.6.0: Sun Oct 11 23:44:11 PDT 2026; root:xnu-11417.140.69.713.47~2/RELEASE_ARM64_VMAPPLE
+20:29:11.866 [Info ] Back
+20:29:11.937 [Info ] Pipeline started at 1280x720@30
+20:29:11.938 [Info ] [Foreground: Desk camera] Connecting
+20:29:11.938 [Info ] [Background: Lake house] Connecting
+20:29:11.986 [Info ] Frame pacing: standard timer
+20:29:11.986 [Info ] Background: Fallback
+20:29:12.146 [Info ] [Foreground: Desk camera] Live
+20:29:12.166 [Info ] [Background: Lake house] Live
+20:29:12.214 [Info ] Background: Live
+20:29:15.068 [Info ] Segmenter: Robust Video Matting (Core ML, 512x288), downsample_ratio=1
