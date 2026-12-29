@@ -15,4 +15,17 @@ public class StreamAddressTests
     [InlineData("/Users/me/video.mp4", "/Users/me/video.mp4")]
     public void Unwraps_player_links_and_leaves_streams_alone(string pasted, string expected) =>
         Assert.Equal(expected, StreamAddress.Unwrap(pasted));
+
+    [Theory]
+    [InlineData(" 192.168.1.50 ", "http://192.168.1.50")]
+    [InlineData("192.168.1.50:81/stream", "http://192.168.1.50:81/stream")]
+    [InlineData("camera.local/live", "http://camera.local/live")]
+    [InlineData("http://192.168.1.50", "http://192.168.1.50")]
+    [InlineData("rtsp://192.168.1.50/live", "rtsp://192.168.1.50/live")]
+    [InlineData("5", "5")]
+    [InlineData("my camera", "my camera")]
+    [InlineData("C:\\Videos\\garden.mp4", "C:\\Videos\\garden.mp4")]
+    [InlineData("", "")]
+    public void Adds_http_to_an_address_typed_without_it(string typed, string expected) =>
+        Assert.Equal(expected, StreamAddress.FromUser(typed));
 }

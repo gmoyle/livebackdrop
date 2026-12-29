@@ -28,7 +28,7 @@ internal static class Sources
             : "A second webcam pointed out of a window, say."),
         SourceKind.Network => ("A camera on your network", "Finds IP cameras that support ONVIF, then asks for each one's sign-in."),
         SourceKind.Wyze => ("A Wyze camera", "Sign in to your Wyze account. Video streams straight from the camera over your home network."),
-        SourceKind.Stream => ("A stream address", "RTSP, HTTP, MJPEG or HLS, e.g. rtsp://192.168.1.50:554/stream1"),
+        SourceKind.Stream => ("A stream address", "RTSP, HTTP, MJPEG or HLS, or the camera's web page, e.g. rtsp://192.168.1.50:554/stream1 or http://192.168.1.50"),
         SourceKind.File => ("A video or picture", "A file on this PC, looped. A picture makes a good backup for when another background drops."),
         _ => (kind.ToString(), ""),
     };

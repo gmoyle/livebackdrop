@@ -30,6 +30,26 @@ public sealed class FfmpegFrameSource : IFrameSource
 
     public async Task RunAsync(FrameCallback onFrame, CancellationToken cancellationToken)
     {
+        var args = _args.ToList();
+        int input = args.IndexOf("-i") + 1;
+        bool gotFrame = false;
+        try
+        {
+            await RunAsync(args, f => { gotFrame = true; onFrame(f); }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (FrameSourceException ex) when (!gotFrame && input > 0 && input < args.Count
+                                              && ex.Message.Contains("Invalid data found", StringComparison.OrdinalIgnoreCase))
+        {
+            // Not video. If it's a camera's web page, the video is somewhere behind it.
+            if (await StreamFinder.FindAsync(args[input], cancellationToken).ConfigureAwait(false) is not { } video) throw;
+            args[input] = video;
+            await RunAsync(args, onFrame, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task RunAsync(List<string> args, FrameCallback onFrame, CancellationToken cancellationToken)
+    {
+        lock (_stderrTail) _stderrTail.Clear();
         var psi = new ProcessStartInfo(_ffmpeg)
         {
             UseShellExecute = false,
@@ -41,7 +61,6 @@ public sealed class FfmpegFrameSource : IFrameSource
         FfmpegLocator.PrepareEnvironment(psi); // HTTPS streams on the Mac
         // An HLS stream with several quality levels: give ffmpeg one, or the first picture can take
         // longer than a stream is allowed (ffmpeg would open and sample every level first).
-        var args = _args.ToList();
         int input = args.IndexOf("-i") + 1;
         if (input > 0 && input < args.Count && HlsVariants.LooksLikeHls(args[input], out _))
             args[input] = await HlsVariants.ChooseAsync(args[input], _height, cancellationToken).ConfigureAwait(false);

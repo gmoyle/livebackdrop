@@ -145,7 +145,7 @@ public sealed class SourceEditForm : Form
                 c.Address = (_address.Text ?? "").Trim();
                 break;
             default:
-                c.Address = StreamAddress.Unwrap(_address.Text ?? "");
+                c.Address = StreamAddress.FromUser(_address.Text ?? "");
                 c.Kind = c.Address.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? CameraKind.Http : CameraKind.Rtsp;
                 break;
         }
