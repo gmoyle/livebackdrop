@@ -12,11 +12,11 @@ Buffer.BlockCopy(raw, 0, g, 0, raw.Length);
 
 OrtValue Z(params long[] d) => OrtValue.CreateTensorValueFromMemory(new float[d.Aggregate(1L, (a, b) => a * b)], d);
 
-SessionOptions Opt(bool cpu)
+SessionOptions Opt(bool cpu, int w = 0, int h = 0)
 {
     var o = new SessionOptions { LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR };
     if (cpu || mode.StartsWith("cpu")) o.IntraOpNumThreads = Math.Max(1, Environment.ProcessorCount / 2);
-    else if (mode.StartsWith("mlprogram")) o.AppendExecutionProvider("CoreML", new Dictionary<string, string> { ["ModelFormat"] = "MLProgram", ["MLComputeUnits"] = "ALL" });
+    else if (mode.StartsWith("mlprogram")) o.AppendExecutionProvider("CoreML", new Dictionary<string, string> { ["ModelFormat"] = "MLProgram", ["MLComputeUnits"] = "ALL", ["ModelCacheDirectory"] = mode.Contains("cache") ? Directory.CreateDirectory(Path.GetFullPath($"cache/{w}x{h}")).FullName : "" });
     else o.AppendExecutionProvider_CoreML(CoreMLFlags.COREML_FLAG_ENABLE_ON_SUBGRAPH);
     return o;
 }
@@ -32,7 +32,7 @@ float[] Go(bool plain, int W, int H, out string line)
     var shapes = new Dictionary<string, long[]> { ["src"] = new long[] { 1, 3, H, W }, ["fgr"] = new long[] { 1, 3, H, W }, ["pha"] = new long[] { 1, 1, H, W } };
     for (int i = 1; i <= 4; i++) shapes[$"r{i}i"] = shapes[$"r{i}o"] = new long[] { 1, ch[i - 1], H >> i, W >> i };
     var sw = Stopwatch.StartNew();
-    using var s = new InferenceSession(f ? FixedSizeModel.Create(bytes, shapes, "downsample_ratio", 1f) : bytes, Opt(plain));
+    using var s = new InferenceSession(f ? FixedSizeModel.Create(bytes, shapes, "downsample_ratio", 1f) : bytes, Opt(plain, W, H));
     long make = sw.ElapsedMilliseconds;
     using var ro = new RunOptions();
     using var src = OrtValue.CreateTensorValueFromMemory(d, new long[] { 1, 3, H, W });
@@ -43,17 +43,19 @@ float[] Go(bool plain, int W, int H, out string line)
     float[] keep = Array.Empty<float>();
     var t = new Stopwatch();
     int n = plain ? 20 : 40;
+    double firstMs = 0;
     for (int i = 0; i < n; i++)
     {
         if (i == 10) { cpu = Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds; t.Start(); }
         var r = s.Run(ro, f ? names[..5] : names, f ? new[] { src, st[1], st[2], st[3], st[4] } : new[] { src, st[1], st[2], st[3], st[4], ratio }, new[] { "pha", "r1o", "r2o", "r3o", "r4o" });
         foreach (var x in st) x.Dispose();
         st = r;
+        if (i == 0) firstMs = sw.Elapsed.TotalMilliseconds - make;
         if (i == 19) keep = r[0].GetTensorDataAsSpan<float>().ToArray();
     }
     t.Stop();
     var p = Process.GetCurrentProcess();
-    line = $"{mode} {W}x{H}: prepare {make} ms, frame {t.ElapsedMilliseconds / (double)(n - 10):0.0} ms, cpu {(p.TotalProcessorTime.TotalMilliseconds - cpu) / (n - 10):0.0} ms, memory {p.WorkingSet64 >> 20} MB";
+    line = $"{mode} {W}x{H}: prepare {make} ms, first frame {firstMs:0} ms, frame {t.ElapsedMilliseconds / (double)(n - 10):0.0} ms, cpu {(p.TotalProcessorTime.TotalMilliseconds - cpu) / (n - 10):0.0} ms, memory {p.WorkingSet64 >> 20} MB";
     foreach (var x in st) x.Dispose();
     return keep;
 }
