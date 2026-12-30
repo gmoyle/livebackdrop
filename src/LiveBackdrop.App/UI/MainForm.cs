@@ -36,6 +36,7 @@ public sealed class MainForm : Form
     private readonly CheckBox _recovery = new() { Text = "Reconnect a background that drops, by itself", AutoSize = true };
     private readonly CheckBox _alwaysDay = new() { Text = "Always daylight", AutoSize = true };
     private readonly FluentButton _awayButton = new("Be right back", Fluent.Away);
+    private readonly FluentToggle _hide = new("Hide me", Fluent.Hide) { AccessibleName = "Hide me" };
     private readonly ComboBox _awayStyle = new() { AccessibleName = "Be right back style", DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, Items = { "A \"Be right back\" card over the background", "Freeze the picture" } };
     private readonly System.Windows.Forms.Timer _awayTyping = new() { Interval = 400 };
     private readonly TextBox _awayMessage = new() { AccessibleName = "Be right back message", Width = 300, PlaceholderText = "Optional message, e.g. Back in 5 minutes" };
@@ -187,6 +188,7 @@ public sealed class MainForm : Form
         // ---- The command bar, under the title bar: the title and the camera's state, then the actions ----
         _rowTips.SetToolTip(_removal, "Puts the background behind you. Off: meeting apps see your main camera as it is. Ctrl+Alt+R switches it during a meeting.");
         _rowTips.SetToolTip(_awayButton, "Hides you while you step away (Ctrl+Alt+B)");
+        _rowTips.SetToolTip(_hide, "Shows only the background, without you, for when the view matters more (Ctrl+Alt+H)");
         _rowTips.SetToolTip(_lookToggle, "Show or hide Look");
         _rowTips.SetToolTip(_settingsButton, "Settings");
         _lookToggle.Checked = _app.Settings.LookPanelVisible;
@@ -194,7 +196,7 @@ public sealed class MainForm : Form
         _settingsButton.Click += (_, _) => ShowSettings();
         var actions = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Fluent.Layer, Anchor = AnchorStyles.Top | AnchorStyles.Right };
         var rule = new Panel { Width = 1, Height = 22, BackColor = Fluent.CardBorder, Margin = new Padding(8, 5, 4, 0) };
-        actions.Controls.AddRange(new Control[] { _removal, _awayButton, _start, rule, _lookToggle, _settingsButton });
+        actions.Controls.AddRange(new Control[] { _removal, _hide, _awayButton, _start, rule, _lookToggle, _settingsButton });
         var appTitle = new Label { Text = "LiveBackdrop", AutoSize = true, Font = Fluent.Body(10f, FontStyle.Bold), ForeColor = Fluent.Text, Location = new Point(16, 9) };
         var bar = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = Fluent.Layer };
         bar.Controls.Add(appTitle);
@@ -304,6 +306,9 @@ public sealed class MainForm : Form
         _start.Click += (_, _) => ToggleVirtualCamera();
         _awayButton.Click += (_, _) => _app.ToggleAway();
         _app.AwayChanged += UpdateAwayButton;
+        _hide.Checked = _app.Hidden;
+        _hide.CheckedChanged += (_, _) => _app.SetHidden(_hide.Checked);
+        _app.HiddenChanged += UpdateHideButton;
         _awayStyle.SelectedIndexChanged += (_, _) =>
         {
             if (_loading) return;
@@ -367,6 +372,8 @@ public sealed class MainForm : Form
         banner.Resize += (_, _) => Fit();
         Fit();
     }
+
+    private void UpdateHideButton() => _hide.Checked = _app.Hidden;
 
     private void UpdateAwayButton()
     {
@@ -450,6 +457,7 @@ public sealed class MainForm : Form
             _app.StandbyChanged -= OnCameraUsage;
             _app.DaylightChanged -= UpdateDaylight;
             _app.AwayChanged -= UpdateAwayButton;
+            _app.HiddenChanged -= UpdateHideButton;
         }
         base.Dispose(disposing);
     }

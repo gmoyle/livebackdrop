@@ -21,6 +21,7 @@ public sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem _statusItem = new() { Enabled = false };
     private readonly ToolStripMenuItem _cameraItem = new();
     private readonly ToolStripMenuItem _awayItem = new("Be right &back");
+    private readonly ToolStripMenuItem _hideItem = new("&Hide me");
     private readonly ToolStripMenuItem _updateItem = new() { Visible = false };
     private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 20_000 };
     private bool _updateOfferPending;
@@ -41,6 +42,7 @@ public sealed class TrayAppContext : ApplicationContext
         menu.Items.Add(_backgroundMenu);
         menu.Items.Add(_mainItem);
         menu.Items.Add(_removalItem);
+        menu.Items.Add(_hideItem);
         menu.Items.Add(_awayItem);
         menu.Items.Add(_cameraItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -51,6 +53,7 @@ public sealed class TrayAppContext : ApplicationContext
         _cameraItem.Click += (_, _) => ToggleCamera();
         _removalItem.Click += (_, _) => ToggleRemoval();
         _awayItem.Click += (_, _) => _app.ToggleAway();
+        _hideItem.Click += (_, _) => _app.ToggleHidden();
         _updateItem.Click += async (_, _) => await Updater.Shared.InstallAsync(null);
         Updater.Shared.Exit = Exit;
         Updater.Shared.Changed += OnUpdateChanged;
@@ -59,6 +62,7 @@ public sealed class TrayAppContext : ApplicationContext
         _updateTimer.Tick += async (_, _) => { _updateTimer.Interval = 6 * 3600_000; await Updater.Shared.CheckAsync(); };
         _updateTimer.Start();
         _app.AwayChanged += UpdateTrayText;
+        _app.HiddenChanged += UpdateTrayText;
 
         _tray = new NotifyIcon { Icon = AppIcons.Idle, Text = "LiveBackdrop", ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => ShowWindow();
@@ -94,6 +98,7 @@ public sealed class TrayAppContext : ApplicationContext
     {
         _cameraItem.Text = _app.VirtualCameraOn ? "&Turn camera off" : "&Turn camera on";
         _statusItem.Text = _app.Away ? "Be right back is showing"
+            : _app.Hidden ? "Hide me is on: only the background shows"
             : !_app.VirtualCameraOn ? "Camera off"
             : _app.VirtualCameraInUse == true ? "In use by " + (_app.VirtualCameraUser ?? "an app")
             : _app.VirtualCameraOnStandby ? "Camera ready, starts when an app uses it"
@@ -101,6 +106,8 @@ public sealed class TrayAppContext : ApplicationContext
         _removalItem.Checked = _app.Settings.BackgroundRemoval;
         _awayItem.Checked = _app.Away;
         _awayItem.ShortcutKeyDisplayString = _app.Settings.EnableHotkeys ? "Ctrl+Alt+B" : null;
+        _hideItem.Checked = _app.Hidden;
+        _hideItem.ShortcutKeyDisplayString = _app.Settings.EnableHotkeys ? "Ctrl+Alt+H" : null;
 
         _removalItem.ShortcutKeyDisplayString = _app.Settings.EnableHotkeys ? "Ctrl+Alt+R" : null;
         _mainItem.DropDownItems.Clear();
@@ -177,6 +184,15 @@ public sealed class TrayAppContext : ApplicationContext
             _app.Log.Warn("Ctrl+Alt+B is used by another app; 'Be right back' hotkey not available.");
             taken.Add("Ctrl+Alt+B");
         }
+        if (!_hotkeys.RegisterCtrlAlt(Keys.H, () =>
+            {
+                _app.ToggleHidden();
+                Balloon(_app.Hidden ? "Hide me" : "You're back", _app.Hidden ? "Meeting apps see only the background." : "Meeting apps see you again.", ToolTipIcon.None);
+            }))
+        {
+            _app.Log.Warn("Ctrl+Alt+H is used by another app; 'Hide me' hotkey not available.");
+            taken.Add("Ctrl+Alt+H");
+        }
         if (taken.Count > 0)
             Balloon("Some shortcuts aren't available",
                 $"{string.Join(", ", taken)} {(taken.Count == 1 ? "is" : "are")} already used by another app. Use the tray menu instead.", ToolTipIcon.Warning);
@@ -223,6 +239,7 @@ public sealed class TrayAppContext : ApplicationContext
     private void UpdateTrayText()
     {
         string text = _app.Away ? "LiveBackdrop — be right back (Ctrl+Alt+B to return)"
+            : _app.Hidden ? "LiveBackdrop — hide me (Ctrl+Alt+H to return)"
             : !_app.VirtualCameraOn ? "LiveBackdrop"
             : _app.VirtualCameraInUse == true ? "LiveBackdrop — in use by " + (_app.VirtualCameraUser ?? "an app")
             : _app.VirtualCameraOnStandby ? "LiveBackdrop — camera ready, starts when an app uses it"

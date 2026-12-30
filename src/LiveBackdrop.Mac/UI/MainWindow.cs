@@ -34,6 +34,7 @@ internal sealed class MainWindow : Window
     private readonly Button _mainEdit = new() { Content = "Edit…" }, _mainRemove = new() { Content = "Remove" };
     private readonly LabeledSlider _blur = new("Blur", 0, 100, "%");
     private readonly CheckBox _removal = Ui.Check(Texts.CutOut);
+    private readonly CheckBox _hide = Ui.Check("Hide me");
     private readonly CheckBox _recovery = Ui.Check("Reconnect a background that drops, by itself");
     private readonly CheckBox _alwaysDay = Ui.Check("Always daylight");
     private readonly TextBlock _dayStatus = Ui.Hint("");
@@ -184,6 +185,9 @@ internal sealed class MainWindow : Window
         ToolTip.SetTip(_removal, Texts.CutOutHint + " (⌃⌥R)");
         _removal.Theme = FindToggleTheme();
         _removal.Content = Labelled("person.crop.rectangle", "Cut Me Out");
+        ToolTip.SetTip(_hide, "Show only the background, without you, for when the view matters more (⌃⌥H)");
+        _hide.Theme = FindToggleTheme();
+        _hide.Content = Labelled("eye.slash", "Hide Me");
         _inspectorToggle.Content = new SymbolIcon("sidebar.right", 15);
         _inspectorToggle.IsChecked = true; // the saved choice is applied once the layout exists
         Ui.Name(_inspectorToggle, "Hide the Look inspector");
@@ -196,7 +200,7 @@ internal sealed class MainWindow : Window
             _app.Settings.LookPanelVisible = show; // remembered, like the panel's width
             _app.SaveNow();
         };
-        foreach (var b in new Control[] { _removal, _awayButton, _start, _inspectorToggle })
+        foreach (var b in new Control[] { _removal, _hide, _awayButton, _start, _inspectorToggle })
         {
             b.Height = 28;
             b.VerticalAlignment = VerticalAlignment.Center;
@@ -209,9 +213,9 @@ internal sealed class MainWindow : Window
         {
             Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center,
             Resources = MacLook.ToolbarToggleColours(),
-            Children = { _removal, _awayButton, _start, new Border { Width = 0.5, Height = 20, Margin = new Thickness(4, 0) }, _inspectorToggle },
+            Children = { _removal, _hide, _awayButton, _start, new Border { Width = 0.5, Height = 20, Margin = new Thickness(4, 0) }, _inspectorToggle },
         };
-        ((Border)actions.Children[3]).Bind(Border.BackgroundProperty, actions.GetResourceObservable("LbHairline"));
+        ((Border)actions.Children[4]).Bind(Border.BackgroundProperty, actions.GetResourceObservable("LbHairline"));
         DockPanel.SetDock(actions, Dock.Right);
         _statusCam.FontSize = 11;
         _statusCam.Margin = new Thickness(0);
@@ -371,8 +375,11 @@ internal sealed class MainWindow : Window
         _awayTyping.Tick += (_, _) => { _awayTyping.Stop(); Own(_app.AwaySettingsChanged); };
         _start.Click += (_, _) => _ = ToggleVirtualCameraAsync();
         _awayButton.Click += (_, _) => _app.ToggleAway();
+        _hide.OnChecked(_app.SetHidden);
+        _hide.IsChecked = _app.Hidden;
 
         _app.AwayChanged += UpdateAwayButton;
+        _app.HiddenChanged += UpdateHideButton;
         _app.StatusChanged += ShowStatus;
         _app.SettingsChanged += OnExternalSettingsChange;
         _app.VirtualCameraChanged += OnCameraChanged;
@@ -435,6 +442,7 @@ internal sealed class MainWindow : Window
         Hold(false);
         _awayTyping.Stop();
         _app.AwayChanged -= UpdateAwayButton;
+        _app.HiddenChanged -= UpdateHideButton;
         _app.StatusChanged -= ShowStatus;
         _app.SettingsChanged -= OnExternalSettingsChange;
         _app.VirtualCameraChanged -= OnCameraChanged;
@@ -861,6 +869,8 @@ internal sealed class MainWindow : Window
         if (_app.Away) _awayButton.Background = new SolidColorBrush(Color.FromRgb(230, 160, 30)); else _awayButton.ClearValue(BackgroundProperty);
         if (_app.Away) _awayButton.Foreground = Brushes.Black; else _awayButton.ClearValue(ForegroundProperty);
     }
+
+    private void UpdateHideButton() => _hide.IsChecked = _app.Hidden;
 
     private void UpdateStartButton()
     {

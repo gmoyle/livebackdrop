@@ -163,7 +163,7 @@ public sealed class BackdropPipeline : IDisposable
     {
         lock (_gate) _awayCard = card is not null && card.Width == _w && card.Height == _h ? card.Clone() : null;
         _away = mode;
-        _log.Info(mode == AwayMode.Off ? "Back" : $"Be right back ({mode})");
+        _log.Info(mode switch { AwayMode.Off => "Back", AwayMode.Hidden => "Hide me: only the background", _ => $"Be right back ({mode})" });
         PublishStatus();
     }
 
@@ -752,10 +752,10 @@ public sealed class BackdropPipeline : IDisposable
                     lastAway = away;
                 }
                 if (away == AwayMode.Frozen) frozen.CopyTo(output);
-                else if (away == AwayMode.Card)
+                else if (away is AwayMode.Card or AwayMode.Hidden)
                 {
-                    Frame? card;
-                    lock (_gate) card = _awayCard;
+                    Frame? card = null;
+                    if (away == AwayMode.Card) lock (_gate) card = _awayCard;
                     bgPrepared.CopyTo(output);
                     if (card is not null) Compositor.Overlay(card, output);
                 }
