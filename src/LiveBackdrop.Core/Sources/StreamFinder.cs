@@ -110,7 +110,7 @@ public static partial class StreamFinder
             timeout.CancelAfter(PerAddress);
             try
             {
-                using var reply = await http.GetAsync(playlist, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+                using var reply = await GetAsync(http, playlist, timeout.Token).ConfigureAwait(false);
                 if (!reply.IsSuccessStatusCode) return level > 0; // the first has just answered; the next may be busy
                 await using var body = await reply.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
                 var buffer = new byte[MaxPageBytes];
@@ -222,7 +222,7 @@ public static partial class StreamFinder
         try
         {
             // Only the headers: disposing the reply hangs up, so the stream is free for ffmpeg.
-            using var reply = await http.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            using var reply = await GetAsync(http, address, timeout.Token).ConfigureAwait(false);
             if (reply.StatusCode == HttpStatusCode.Unauthorized) return Reply.WantsSignIn;
             var type = reply.Content.Headers.ContentType?.MediaType;
             // Servers often don't know a playlist's type; an error page instead of one is HTML.
@@ -233,6 +233,23 @@ public static partial class StreamFinder
         catch (Exception) when (!ct.IsCancellationRequested)
         {
             return Reply.Other;
+        }
+    }
+
+    /// <summary>
+    /// Only the headers. A public server that turns a request away ("403 Forbidden") is asked again a
+    /// few times: some let in only a share of new viewers, at random. At home, or with a sign-in,
+    /// "Forbidden" means it, so it's asked once.
+    /// </summary>
+    private static async Task<HttpResponseMessage> GetAsync(HttpClient http, Uri address, CancellationToken ct)
+    {
+        bool retry = address.UserInfo.Length == 0 && IsPublic(address);
+        for (int attempt = 1; ; attempt++)
+        {
+            var reply = await http.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (reply.StatusCode != HttpStatusCode.Forbidden || !retry || attempt >= FfmpegFrameSource.RefusalTries) return reply;
+            reply.Dispose();
+            await Task.Delay(TimeSpan.FromMilliseconds(150 * attempt), ct).ConfigureAwait(false);
         }
     }
 
