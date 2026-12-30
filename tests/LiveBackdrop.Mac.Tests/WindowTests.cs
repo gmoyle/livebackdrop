@@ -466,5 +466,55 @@ public sealed class WindowTests : IDisposable
         foreach (var s in Enum.GetValues<MenuBarIcon.State>()) Assert.NotNull(MenuBarIcon.Create(s));
     }
 
+    [AvaloniaFact]
+    public async Task A_page_with_several_cameras_lists_them_to_choose_from()
+    {
+        var cams = new[]
+        {
+            new PageCamera("Top of Dipper", "https://player.example.com/embed/dipper", null),
+            new PageCamera("Top of Tram", "https://player.example.com/embed/tram", null),
+        };
+        var w = new SourceEditWindow(_app, new CameraDefinition { Kind = CameraKind.Rtsp }, SourceRole.Background, isNew: true)
+        {
+            ListPage = (_, _) => Task.FromResult(new PageScan(cams, false)),
+        };
+        w.Show();
+        var address = w.GetLogicalDescendants().OfType<TextBox>().First(t => t.IsVisible && t.Width == 300);
+        address.Text = "https://cams.example.org/heavenly/";
+        var add = FindButton(w, "Add");
+        Click(add);
+        await Task.Delay(50);
+        Dispatch();
+        var rows = w.GetLogicalDescendants().OfType<SidebarRow>().Where(r => r.IsEffectivelyVisible).ToList();
+        Assert.Equal(new[] { "Top of Dipper", "Top of Tram" }, rows.Select(Avalonia.Automation.AutomationProperties.GetName));
+        Assert.False(add.IsEnabled); // until one is chosen
+        Assert.Contains(w.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "This page has 2 live cameras. Choose one.");
+        rows[1].IsChecked = true;
+        Assert.True(add.IsEnabled);
+        Assert.Equal("Add Top of Tram", add.Content);
+        // Another address forgets the list.
+        address.Text = "https://cams.example.org/other/";
+        Dispatch();
+        Assert.DoesNotContain(w.GetLogicalDescendants().OfType<SidebarRow>(), r => r.IsEffectivelyVisible);
+        Assert.Equal("Add", add.Content);
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task A_site_that_turns_programs_away_says_so()
+    {
+        var w = new SourceEditWindow(_app, new CameraDefinition { Kind = CameraKind.Rtsp }, SourceRole.Background, isNew: true)
+        {
+            ListPage = (_, _) => Task.FromResult(new PageScan(Array.Empty<PageCamera>(), true)),
+        };
+        w.Show();
+        w.GetLogicalDescendants().OfType<TextBox>().First(t => t.IsVisible && t.Width == 300).Text = "https://www.resort.example.com/mountain-cams";
+        Click(FindButton(w, "Add"));
+        await Task.Delay(50);
+        Dispatch();
+        Assert.Contains(w.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == PageCameras.RefusedMessage);
+        w.Close();
+    }
+
     private static void Dispatch() => Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 }
