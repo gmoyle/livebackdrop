@@ -363,6 +363,13 @@ internal sealed class SourceEditWindow : Window
     private readonly Button _test = new() { Content = "Test" };
     private CancellationTokenSource? _testCts;
     private IReadOnlyList<MacCameraInfo> _macCameras = Array.Empty<MacCameraInfo>();
+    // A page with several webcams lists them here to choose from.
+    private readonly StackPanel _pageCams = new();
+    private readonly Border _pageCamsBox = new() { CornerRadius = new CornerRadius(10), Padding = new Thickness(0, 4), Width = 380, IsVisible = false };
+    private string? _scanned;
+    private PageCamera? _chosen;
+    /// <summary>For tests: lists a page's cameras instead of the network.</summary>
+    internal Func<string, CancellationToken, Task<PageScan>> ListPage { get; set; } = (address, ct) => PageCameras.ListAsync(address, ct);
 
     public SourceEditWindow(AppController app, CameraDefinition source, SourceRole role, bool isNew)
     {
@@ -414,6 +421,14 @@ internal sealed class SourceEditWindow : Window
                 Ui.Caption(local ? "Camera" : file ? "File" : "Address"), _local, Ui.Row(_address, _browse), _addressHint,
             },
         };
+        if (stream && isNew)
+        {
+            Ui.Name(_pageCams, "Cameras on this page");
+            _pageCamsBox.Child = new ScrollViewer { MaxHeight = 260, Content = _pageCams };
+            _pageCamsBox.Bind(Border.BackgroundProperty, _pageCamsBox.GetResourceObservable("LbGroupFill"));
+            panel.Children.Add(_pageCamsBox);
+            _address.TextChanged += (_, _) => { if (StreamAddress.FromUser(_address.Text ?? "") != _scanned) ForgetPage(); };
+        }
         if (stream)
         {
             _signIn.Children.Add(Ui.Caption(isNew ? "Sign in to the camera" : "Sign-in (if the camera needs one)"));
@@ -488,6 +503,7 @@ internal sealed class SourceEditWindow : Window
                 break;
             default:
                 c.Address = StreamAddress.FromUser(_address.Text ?? "");
+                if (_chosen is not null && c.Address == _scanned) (c.Address, localName) = (_chosen.Address, _chosen.Name);
                 c.Kind = c.Address.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? CameraKind.Http : CameraKind.Rtsp;
                 break;
         }
@@ -522,6 +538,7 @@ internal sealed class SourceEditWindow : Window
         var c = Draft();
         bool connect = _kind == SourceKind.Stream
             && (_isNew || c.Address != _source.Address || c.Username != _source.Username || (_pass.Text ?? "") != _passBefore);
+        if (connect && _isNew && _kind == SourceKind.Stream && !await ChoosePageCameraAsync()) return;
         if (connect)
         {
             if (await ConnectAsync() is not { } works) return;
@@ -583,6 +600,83 @@ internal sealed class SourceEditWindow : Window
             _test.Content = "Test";
             _save.IsEnabled = true;
         }
+    }
+
+    /// <summary>
+    /// A web page with several cameras (a resort's, or a directory of webcams) lists them to choose from.
+    /// True to go on and connect: one is chosen, or the page doesn't have several. False while the list waits.
+    /// </summary>
+    private async Task<bool> ChoosePageCameraAsync()
+    {
+        var address = StreamAddress.FromUser(_address.Text ?? "");
+        if (address == _scanned) return _chosen is not null || _pageCams.Children.Count == 0;
+        ForgetPage();
+        using var cts = _testCts = new CancellationTokenSource();
+        _test.Content = "Cancel";
+        _save.IsEnabled = _anyway.IsVisible = false;
+        _testResult.Foreground = null;
+        _testResult.Text = "Looking for cameras on this page…";
+        PageScan scan;
+        try { scan = await ListPage(address, cts.Token); }
+        finally { _testCts = null; _test.Content = "Test"; _save.IsEnabled = true; }
+        if (!IsVisible || cts.IsCancellationRequested) { _testResult.Text = cts.IsCancellationRequested ? "Cancelled." : ""; return false; }
+        _scanned = address;
+        _testResult.Text = "";
+        if (scan.Refused)
+        {
+            _app.Log.Info(Redactor.Text($"Listing cameras on {address}: the site turned LiveBackdrop away"));
+            _testResult.Foreground = Ui.Problem;
+            _testResult.Text = PageCameras.RefusedMessage;
+            return false;
+        }
+        if (scan.Cameras.Count == 1) { _chosen = scan.Cameras[0]; return true; }
+        if (scan.Cameras.Count == 0) return true;
+
+        _app.Log.Info($"Found {scan.Cameras.Count} live cameras on a web page");
+        foreach (var cam in scan.Cameras)
+        {
+            var tile = (Border)SidebarRow.Tile("video", width: 64, height: 36);
+            var row = new SidebarRow("pagecam", tile, cam.Name, Uri.TryCreate(cam.Address, UriKind.Absolute, out var u) ? u.Host : null);
+            Ui.Name(row, cam.Name);
+            row.IsCheckedChanged += (_, _) =>
+            {
+                if (row.IsChecked != true) return;
+                _chosen = cam;
+                _save.Content = $"Add {cam.Name}";
+                _save.IsEnabled = true;
+            };
+            row.DoubleTapped += async (_, _) => { row.IsChecked = true; await SaveAsync(); };
+            _pageCams.Children.Add(row);
+            if (cam.Picture is { } picture) _ = ShowPictureAsync(tile, picture);
+        }
+        _pageCamsBox.IsVisible = true;
+        _save.IsEnabled = false; // until one is chosen
+        _testResult.Text = $"This page has {scan.Cameras.Count} live cameras. Choose one.";
+        return false;
+    }
+
+    private async Task ShowPictureAsync(Border tile, string address)
+    {
+        if (await PageCameras.PictureAsync(address, CancellationToken.None) is not { } bytes || !IsVisible) return;
+        try
+        {
+            using var data = new MemoryStream(bytes);
+            tile.ClearValue(Border.BackgroundProperty);
+            tile.Child = new Avalonia.Controls.Image { Source = Avalonia.Media.Imaging.Bitmap.DecodeToWidth(data, 128), Stretch = Stretch.UniformToFill };
+        }
+        catch (Exception) { /* the symbol stays */ }
+    }
+
+    private void ForgetPage()
+    {
+        if (_scanned is null && _chosen is null) return;
+        _scanned = null;
+        _chosen = null;
+        _pageCams.Children.Clear();
+        _pageCamsBox.IsVisible = false;
+        _save.Content = _isNew ? "Add" : "Save";
+        _save.IsEnabled = true;
+        _testResult.Text = "";
     }
 
     protected override void OnClosed(EventArgs e)

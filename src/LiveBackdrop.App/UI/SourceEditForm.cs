@@ -36,6 +36,13 @@ public sealed class SourceEditForm : Form
     private readonly Button _ok, _anyway;
     private readonly string _passBefore;
     private bool _overTcp;
+    // A page with several webcams lists them here to choose from.
+    private readonly StackList _pageCams = new() { AccessibleName = "Cameras on this page" };
+    private readonly Panel _pageCamsBox = new() { Width = 360, Height = 0, AutoScroll = true, BackColor = Fluent.Card, Visible = false, Margin = new Padding(3, 6, 3, 3) };
+    private string? _scanned;
+    private PageCamera? _chosen;
+    /// <summary>For tests: lists a page's cameras instead of the network.</summary>
+    internal Func<string, CancellationToken, Task<PageScan>> ListPage { get; set; } = (address, ct) => PageCameras.ListAsync(address, ct);
 
     public SourceEditForm(AppController app, CameraDefinition camera, SourceRole role, bool isNew)
     {
@@ -70,6 +77,12 @@ public sealed class SourceEditForm : Form
         if (file) _address.Width = 280;
         col.Controls.Add(Ui.Row(_address, browse));
         col.Controls.Add(_addressHint);
+        if (stream && isNew)
+        {
+            _pageCamsBox.Controls.Add(_pageCams);
+            col.Controls.Add(_pageCamsBox);
+            _address.TextChanged += (_, _) => { if (StreamAddress.FromUser(_address.Text ?? "") != _scanned) ForgetPage(); };
+        }
         if (stream)
         {
             var signIn = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0), Visible = !isNew };
@@ -173,6 +186,7 @@ public sealed class SourceEditForm : Form
                 break;
             default:
                 c.Address = StreamAddress.FromUser(_address.Text ?? "");
+                if (_chosen is not null && c.Address == _scanned) (c.Address, localName) = (_chosen.Address, _chosen.Name);
                 c.Kind = c.Address.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? CameraKind.Http : CameraKind.Rtsp;
                 break;
         }
@@ -210,6 +224,7 @@ public sealed class SourceEditForm : Form
         var c = Draft();
         bool connect = _uiKind == SourceKind.Stream
             && (_isNew || c.Address != _camera.Address || c.Username != _camera.Username || _pass.Text != _passBefore);
+        if (connect && _isNew && _uiKind == SourceKind.Stream && !await ChoosePageCameraAsync()) return;
         if (connect)
         {
             if (await ConnectAsync() is not { } works) return;
@@ -275,9 +290,89 @@ public sealed class SourceEditForm : Form
         }
     }
 
+    /// <summary>
+    /// A web page with several cameras (a resort's, or a directory of webcams) lists them to choose from.
+    /// True to go on and connect: one is chosen, or the page doesn't have several. False while the list waits.
+    /// </summary>
+    private async Task<bool> ChoosePageCameraAsync()
+    {
+        var address = StreamAddress.FromUser(_address.Text ?? "");
+        if (address == _scanned) return _chosen is not null || _pageCams.Controls.Count == 0;
+        ForgetPage();
+        using var cts = _testCts = new CancellationTokenSource();
+        _test.Text = "Cancel";
+        _ok.Enabled = _anyway.Visible = false;
+        _testResult.ForeColor = SystemColors.ControlText;
+        _testResult.Text = "Looking for cameras on this page…";
+        PageScan scan;
+        try { scan = await ListPage(address, cts.Token); }
+        finally { _testCts = null; _test.Text = "Test"; _ok.Enabled = true; }
+        if (IsDisposed || cts.IsCancellationRequested) { if (!IsDisposed) _testResult.Text = "Cancelled."; return false; }
+        _scanned = address;
+        _testResult.Text = "";
+        if (scan.Refused)
+        {
+            _app.Log.Info(Redactor.Text($"Listing cameras on {address}: the site turned LiveBackdrop away"));
+            _testResult.ForeColor = Color.Firebrick;
+            _testResult.Text = PageCameras.RefusedMessage;
+            return false;
+        }
+        if (scan.Cameras.Count == 1) { _chosen = scan.Cameras[0]; return true; }
+        if (scan.Cameras.Count == 0) return true;
+
+        _app.Log.Info($"Found {scan.Cameras.Count} live cameras on a web page");
+        foreach (var cam in scan.Cameras)
+        {
+            var row = new NavRow(Fluent.Video, cam.Name, Uri.TryCreate(cam.Address, UriKind.Absolute, out var u) ? u.Host : null) { AccessibleName = cam.Name };
+            row.CheckedChanged += (_, _) =>
+            {
+                if (!row.Checked) return;
+                _chosen = cam;
+                _ok.Text = $"Add {cam.Name}";
+                _ok.Enabled = true;
+            };
+            row.DoubleClick += async (_, _) => { row.Checked = true; await OkAsync(); };
+            _pageCams.Controls.Add(row);
+            if (cam.Picture is { } picture) _ = ShowPictureAsync(row, picture);
+        }
+        _pageCams.FitTo(_pageCamsBox.Width - SystemInformation.VerticalScrollBarWidth - 2);
+        _pageCamsBox.Height = Math.Min(_pageCams.PreferredSize.Height + 8, 240);
+        _pageCamsBox.Visible = true;
+        _ok.Enabled = false; // until one is chosen
+        _testResult.Text = $"This page has {scan.Cameras.Count} live cameras. Choose one.";
+        return false;
+    }
+
+    private async Task ShowPictureAsync(NavRow row, string address)
+    {
+        if (await PageCameras.PictureAsync(address, CancellationToken.None) is not { } bytes || row.IsDisposed) return;
+        try
+        {
+            using var data = new MemoryStream(bytes);
+            using var full = Image.FromStream(data);
+            row.Thumbnail = new Bitmap(full, new Size(96, (int)Math.Round(96.0 * full.Height / Math.Max(1, full.Width))));
+            row.Invalidate();
+        }
+        catch (Exception) { /* the symbol stays */ }
+    }
+
+    private void ForgetPage()
+    {
+        if (_scanned is null && _chosen is null) return;
+        _scanned = null;
+        _chosen = null;
+        foreach (var row in _pageCams.Controls.OfType<NavRow>().ToList()) { row.Thumbnail?.Dispose(); row.Dispose(); }
+        _pageCams.Controls.Clear();
+        _pageCamsBox.Visible = false;
+        _ok.Text = _isNew ? "Add" : "Save";
+        _ok.Enabled = true;
+        _testResult.Text = "";
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _testCts?.Cancel();
+        foreach (var row in _pageCams.Controls.OfType<NavRow>()) row.Thumbnail?.Dispose();
         _snapshot.Image?.Dispose();
         base.OnFormClosed(e);
     }
