@@ -194,24 +194,24 @@ Making a release
 
 The `release` workflow (`.github/workflows/release.yml`) builds and tests both
 apps with the version stamped in, then publishes one GitHub Release, for
-example "LiveBackdrop v0.8.3", with all of these attached at once:
+example "LiveBackdrop v0.8.4", with all of these attached at once:
 
-* `LiveBackdrop-v0.8.3-win-x64-setup.exe`, the installer
-* `LiveBackdrop-v0.8.3-win-x64.zip`, also what the app's own updates download
-* `LiveBackdrop-v0.8.3-osx-arm64.zip`, signed and notarised. Without the Apple
+* `LiveBackdrop-v0.8.4-win-x64-setup.exe`, the installer
+* `LiveBackdrop-v0.8.4-win-x64.zip`, also what the app's own updates download
+* `LiveBackdrop-v0.8.4-osx-arm64.zip`, signed and notarised. Without the Apple
   secrets ([docs/MAC.md](docs/MAC.md#signing-and-notarisation-apple-developer-account)),
   it's attached as `…-osx-arm64-unsigned.zip`, marked as a test build. The
   apps' update check ignores it.
 * a `.sha256` file for each.
 
 If any build or test fails, nothing is published. A version that's already
-released is refused. Versions with a suffix, such as `0.8.3-beta.1`, become
+released is refused. Versions with a suffix, such as `0.8.4-beta.1`, become
 pre-releases.
 
 * **From the website:** go to **Actions** → **release** → **Run workflow**,
-  choose `main`, enter the version (e.g. `0.8.3`) and click **Run workflow**.
-  The `v0.8.3` tag is created on the commit that was built.
-* **From git:** `git tag v0.8.3 && git push origin v0.8.3`.
+  choose `main`, enter the version (e.g. `0.8.4`) and click **Run workflow**.
+  The `v0.8.4` tag is created on the commit that was built.
+* **From git:** `git tag v0.8.4 && git push origin v0.8.4`.
 
 Known limitations
 -----------------
