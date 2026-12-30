@@ -118,7 +118,7 @@ public class SettingsTests
             var path = Path.Combine(dir.FullName, "settings.json");
             File.WriteAllText(path, "{ not json");
             var s = new SettingsStore(path).Load();
-            Assert.Equal(15, s.BackgroundBlurPercent);
+            Assert.Equal(0, s.BackgroundBlurPercent); // no blur unless asked for
             Assert.Single(Directory.GetFiles(dir.FullName, "settings.json.broken-*"));
         }
         finally { dir.Delete(true); }
