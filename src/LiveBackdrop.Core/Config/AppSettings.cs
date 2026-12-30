@@ -50,8 +50,6 @@ public sealed class AppSettings
     public int CleanPlateTolerance { get; set; } = 40;
     /// <summary>0..100: how much your lighting follows the background's (brightness and colour cast).</summary>
     public int RelightStrength { get; set; } = 50;
-    /// <summary>0..100: how much the background shifts against your head movements, like a window.</summary>
-    public int ParallaxStrength { get; set; } = 30;
     /// <summary>At night, show a daytime recording of the background camera (recorded automatically around midday).</summary>
     public bool AlwaysDaylight { get; set; } = true;
     /// <summary>Keep people who walk behind you out of the cut-out (someone who sits down next to you appears after a few seconds).</summary>

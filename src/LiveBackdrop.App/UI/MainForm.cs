@@ -75,7 +75,6 @@ public sealed class MainForm : Form
     private readonly LabeledSlider _fgBrightness = new("My brightness", -100, 100);
     private readonly LabeledSlider _fgSaturation = new("My saturation", -100, 100);
     private readonly LabeledSlider _relight = new("Match the background's light", 0, 100, "%");
-    private readonly LabeledSlider _parallax = new("Window depth", 0, 100, "%");
     private readonly FluentButton _start = new("Turn camera on", Fluent.Video) { Accent = true };
     private readonly FluentToggle _lookToggle = new("Look", Fluent.Pane) { IconOnly = true };
     private readonly FluentButton _settingsButton = new("Settings", Fluent.Settings) { IconOnly = true };
@@ -119,8 +118,8 @@ public sealed class MainForm : Form
         look.Controls.Add(new Label { Text = "Look", AutoSize = true, Font = Fluent.Heading(14f), ForeColor = Fluent.Text, Margin = new Padding(2, 4, 0, 12) });
         look.Controls.Add(Card.Group("Background", null, new Control[] { _blur, _bgColourLink }.Concat(_bgColourSliders).ToArray()));
         look.Controls.Add(Card.Group("You",
-            "Matching the light nudges your brightness and colour towards the scene behind you. Window depth shifts the scene a little when you move your head, as if seen through a window.",
-            new Control[] { _mirror, _hideOthers, _relight, _parallax, _fgColourLink }.Concat(_fgColourSliders).ToArray()));
+            "Matching the light nudges your brightness and colour towards the scene behind you.",
+            new Control[] { _mirror, _hideOthers, _relight, _fgColourLink }.Concat(_fgColourSliders).ToArray()));
         look.Controls.Add(Card.Group("Edges", null, _smoothing, _feather));
         look.Controls.Add(Card.Group("Be right back", "Ctrl+Alt+B, or Be right back in the command bar, hides you when you step away. Press it again when you're back.",
             _awayStyle, _awayMessage));
@@ -297,7 +296,6 @@ public sealed class MainForm : Form
         _dayForget.LinkClicked += (_, _) => { _app.DeleteDaylightRecording(); UpdateDaylight(); };
         _app.DaylightChanged += UpdateDaylight;
         _relight.ValueChanged += (_, _) => Effects(s => s.RelightStrength = _relight.Value);
-        _parallax.ValueChanged += (_, _) => Effects(s => s.ParallaxStrength = _parallax.Value);
         foreach (var sl in new[] { _fgBrightness, _fgSaturation })
             sl.ValueChanged += (_, _) => Effects(s => s.ForegroundColor = s.ForegroundColor with { Brightness = _fgBrightness.Value, Saturation = _fgSaturation.Value });
         _recovery.CheckedChanged += (_, _) => { if (!_loading) Own(() => _app.SetAutomaticRecovery(_recovery.Checked)); };
@@ -497,7 +495,6 @@ public sealed class MainForm : Form
             if (s.BackgroundColor != new ColorAdjustment()) ShowColour(_bgColourLink, _bgColourSliders, true);
             if (s.ForegroundColor != new ColorAdjustment()) ShowColour(_fgColourLink, _fgColourSliders, true);
             _relight.Value = s.RelightStrength;
-            _parallax.Value = s.ParallaxStrength;
             _options.LoadFromSettings();
         }
         finally { _loading = false; }
@@ -777,7 +774,7 @@ public sealed class MainForm : Form
         {
             BackgroundColor = s.BackgroundColor, ForegroundColor = s.ForegroundColor, MaskSmoothing = s.MaskSmoothing,
             MaskFeather = s.MaskFeather, CleanPlateStrength = s.CleanPlateStrength, CleanPlateTolerance = s.CleanPlateTolerance,
-            RelightStrength = s.RelightStrength, ParallaxStrength = s.ParallaxStrength,
+            RelightStrength = s.RelightStrength,
         };
         _undoReset.Visible = true;
         s.BackgroundColor = new();
@@ -787,7 +784,6 @@ public sealed class MainForm : Form
         s.CleanPlateStrength = new AppSettings().CleanPlateStrength;
         s.CleanPlateTolerance = new AppSettings().CleanPlateTolerance;
         s.RelightStrength = new AppSettings().RelightStrength;
-        s.ParallaxStrength = new AppSettings().ParallaxStrength;
         _app.ApplyEffects();
         LoadFromSettings();
     }
@@ -803,7 +799,6 @@ public sealed class MainForm : Form
         s.CleanPlateStrength = b.CleanPlateStrength;
         s.CleanPlateTolerance = b.CleanPlateTolerance;
         s.RelightStrength = b.RelightStrength;
-        s.ParallaxStrength = b.ParallaxStrength;
         _beforeReset = null;
         _undoReset.Visible = false;
         _app.ApplyEffects();
