@@ -32,7 +32,7 @@ public sealed class AppSettings
 
     // ---- Effects ---------------------------------------------------------
     public bool BackgroundRemoval { get; set; } = true;
-    public int BackgroundBlurPercent { get; set; } = 15;
+    public int BackgroundBlurPercent { get; set; } = 0; // a live view looks wrong blurred; blur is there for those who want it
     public ColorAdjustment BackgroundColor { get; set; } = new();
     public ColorAdjustment ForegroundColor { get; set; } = new();
     public bool MirrorForeground { get; set; }

@@ -6,7 +6,7 @@ namespace LiveBackdrop.Core.Pipeline;
 /// <summary>Effect parameters that can change live, every frame, without restarting anything.</summary>
 public sealed record EffectSettings(
     bool BackgroundRemoval = true,
-    int BlurPercent = 15,
+    int BlurPercent = 0,
     ColorAdjustment? BackgroundColor = null,
     ColorAdjustment? ForegroundColor = null,
     bool Mirror = false,
