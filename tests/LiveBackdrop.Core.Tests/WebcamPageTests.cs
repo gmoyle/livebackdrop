@@ -126,3 +126,58 @@ public class WebcamPageTests
         Assert.True(web.Asked.Count(a => new Uri(a).Host.StartsWith('f')) <= 6);
     }
 }
+
+/// <summary>Public video servers that turn away a share of new viewers at random (Caltrans' traffic cameras).</summary>
+public class RefusingServerTests
+{
+    private const string Page = "https://cwwp.example.gov/vm/loc/cam.htm", Video = "https://media.example.gov/cam.stream/playlist.m3u8";
+
+    /// <summary>Says "403 Forbidden" to the first <paramref name="refusals"/> asks for each address.</summary>
+    private sealed class Moody(int refusals, params (string Address, string Type, string Text)[] pages) : HttpMessageHandler
+    {
+        private readonly Dictionary<string, int> _asked = new();
+        public int Asked(string address) { lock (_asked) return _asked.GetValueOrDefault(address); }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var address = request.RequestUri!.AbsoluteUri;
+            int n;
+            lock (_asked) n = _asked[address] = _asked.GetValueOrDefault(address) + 1;
+            var page = pages.FirstOrDefault(p => p.Address == address);
+            if (page.Address is null) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            if (n <= refusals && page.Type != "text/html") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(page.Text, System.Text.Encoding.UTF8, page.Type) });
+        }
+    }
+
+    private static (string, string, string)[] Site(string page = Page, string video = Video) => new[]
+    {
+        (page, "text/html", $"<video id='my-video'><source src='{video}' type='application/x-mpegURL'></video>"),
+        (video, "application/vnd.apple.mpegurl", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2136582,CODECS=\"avc1.66.30\",RESOLUTION=640x480\nchunklist.m3u8"),
+        (video.Replace("playlist.m3u8", "chunklist.m3u8"), "application/vnd.apple.mpegurl", "#EXTM3U\n#EXTINF:10.0,\nmedia_1.ts"),
+    };
+
+    [Fact]
+    public async Task A_public_server_that_refuses_at_first_is_asked_again()
+    {
+        var web = new Moody(2, Site());
+        Assert.Equal(Video, await StreamFinder.FindAsync(Page, CancellationToken.None, web));
+        Assert.True(web.Asked(Video) >= 3);
+    }
+
+    [Fact]
+    public async Task One_that_always_refuses_is_given_up_on()
+    {
+        var web = new Moody(100, Site());
+        Assert.Null(await StreamFinder.FindAsync(Page, CancellationToken.None, web, openOnly: true));
+        Assert.True(web.Asked(Video) <= FfmpegFrameSource.RefusalTries * 2); // a few times, not forever
+    }
+
+    [Fact]
+    public async Task A_camera_at_home_that_says_forbidden_is_asked_once()
+    {
+        const string home = "http://192.168.1.50/", video = "http://192.168.1.50/live/playlist.m3u8";
+        var web = new Moody(100, Site(home, video));
+        await StreamFinder.FindAsync(home, CancellationToken.None, web, openOnly: true);
+        Assert.Equal(1, web.Asked(video));
+    }
+}

@@ -33,9 +33,10 @@ public sealed class FfmpegFrameSource : IFrameSource
         var args = _args.ToList();
         int input = args.IndexOf("-i") + 1;
         bool gotFrame = false;
+        FrameCallback seen = f => { gotFrame = true; onFrame(f); };
         try
         {
-            await RunAsync(args, f => { gotFrame = true; onFrame(f); }, cancellationToken).ConfigureAwait(false);
+            await OpenAsync(args, input, seen, () => gotFrame, cancellationToken).ConfigureAwait(false);
         }
         catch (FrameSourceException ex) when (!gotFrame && input > 0 && input < args.Count
                                               && (ex.Message.Contains("Invalid data found", StringComparison.OrdinalIgnoreCase)
@@ -44,7 +45,33 @@ public sealed class FfmpegFrameSource : IFrameSource
             // Not video, or nothing there. If the camera has a web page, the video is somewhere behind it.
             if (await StreamFinder.FindAsync(args[input], cancellationToken).ConfigureAwait(false) is not { } video) throw;
             args[input] = video;
-            await RunAsync(args, onFrame, cancellationToken).ConfigureAwait(false);
+            await OpenAsync(args, input, seen, () => gotFrame, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>How many times a public stream that turns ffmpeg away ("403 Forbidden") is asked again before that counts.</summary>
+    public const int RefusalTries = 5;
+
+    /// <summary>
+    /// Some public video servers (Caltrans' traffic cameras, for one) turn away a share of new viewers
+    /// at random and let the next one in, so a refusal before the first picture is tried again a few
+    /// times. Not for a camera at home or one with a sign-in: there "Forbidden" means the password.
+    /// </summary>
+    private async Task OpenAsync(List<string> args, int input, FrameCallback onFrame, Func<bool> gotFrame, CancellationToken ct)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await RunAsync(args, onFrame, ct).ConfigureAwait(false);
+                return;
+            }
+            catch (FrameSourceException ex) when (!gotFrame() && attempt < RefusalTries && input > 0 && input < args.Count
+                                                  && ex.Message.Contains("403 Forbidden", StringComparison.OrdinalIgnoreCase)
+                                                  && Uri.TryCreate(args[input], UriKind.Absolute, out var u) && u.UserInfo.Length == 0 && StreamFinder.IsPublic(u))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(400 * attempt), ct).ConfigureAwait(false);
+            }
         }
     }
 
