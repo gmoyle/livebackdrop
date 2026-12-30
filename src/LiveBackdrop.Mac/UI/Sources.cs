@@ -629,14 +629,27 @@ internal sealed class SourceEditWindow : Window
             _testResult.Text = PageCameras.RefusedMessage;
             return false;
         }
-        if (scan.Cameras.Count == 1) { _chosen = scan.Cameras[0]; return true; }
         if (scan.Cameras.Count == 0) return true;
+        var saved = _app.Settings.Cameras.Select(c => c.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (scan.Cameras.Count == 1 && !saved.Contains(scan.Cameras[0].Address)) { _chosen = scan.Cameras[0]; return true; }
 
         _app.Log.Info($"Found {scan.Cameras.Count} live cameras on a web page");
+        int added = 0;
         foreach (var cam in scan.Cameras)
         {
             var tile = (Border)SidebarRow.Tile("video", width: 64, height: 36);
-            var row = new SidebarRow("pagecam", tile, cam.Name, Uri.TryCreate(cam.Address, UriKind.Absolute, out var u) ? u.Host : null);
+            var host = Uri.TryCreate(cam.Address, UriKind.Absolute, out var u) ? u.Host : null;
+            if (saved.Contains(cam.Address))
+            {
+                // Already a background: shown, so the page's list is whole, but not offered again.
+                added++;
+                var have = new SidebarRow("pagecam", tile, cam.Name, host, SidebarRow.Badge("Added")) { IsEnabled = false, Opacity = 0.55 };
+                Ui.Name(have, $"{cam.Name}, already added");
+                _pageCams.Children.Add(have);
+                if (cam.Picture is { } still) _ = ShowPictureAsync(tile, still);
+                continue;
+            }
+            var row = new SidebarRow("pagecam", tile, cam.Name, host);
             Ui.Name(row, cam.Name);
             row.IsCheckedChanged += (_, _) =>
             {
@@ -651,7 +664,7 @@ internal sealed class SourceEditWindow : Window
         }
         _pageCamsBox.IsVisible = true;
         _save.IsEnabled = false; // until one is chosen
-        _testResult.Text = $"This page has {scan.Cameras.Count} live cameras. Choose one.";
+        _testResult.Text = PageCameras.ChooseMessage(scan.Cameras.Count, added);
         return false;
     }
 

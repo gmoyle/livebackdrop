@@ -260,7 +260,7 @@ internal sealed class NavRow : RadioButton
         const int x = TextLeft;
         var (width, lineH, subH) = Measure(Width);
         int top = (Height - lineH - subH) / 2;
-        TextRenderer.DrawText(g, Title, Font, new Rectangle(x, top, width, lineH), Fluent.Text, Wrapped);
+        TextRenderer.DrawText(g, Title, Font, new Rectangle(x, top, width, lineH), Enabled ? Fluent.Text : Fluent.SecondaryText, Wrapped); // grey when it can't be chosen
         if (subH > 0)
         {
             using var small = Fluent.Body(8f);

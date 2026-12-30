@@ -30,6 +30,12 @@ public static partial class PageCameras
     public const string RefusedMessage = "That website only shows its page to web browsers, so LiveBackdrop can't see its cameras. "
         + "Try another page that shows the same cameras, such as a webcam directory, or the address of one camera's own player.";
 
+    /// <summary>What the add screen says over the list, when <paramref name="added"/> of them are backgrounds already.</summary>
+    public static string ChooseMessage(int live, int added) =>
+        added == 0 ? $"This page has {live} live cameras. Choose one."
+        : added >= live ? (live == 1 ? "You've added the camera on this page." : $"You've added all {live} cameras on this page.")
+        : $"This page has {live} live cameras, and you've added {added}. Choose another.";
+
     private static readonly TimeSpan Overall = TimeSpan.FromSeconds(20);
     private const int MaxPageBytes = 1024 * 1024, MaxCameras = 16, AtOnce = 4;
 
