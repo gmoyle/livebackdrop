@@ -57,7 +57,6 @@ internal sealed class MainWindow : Window
     private readonly LabeledSlider _fgBrightness = new("My brightness", -100, 100);
     private readonly LabeledSlider _fgSaturation = new("My saturation", -100, 100);
     private readonly LabeledSlider _relight = new("Match the background's light", 0, 100, "%");
-    private readonly LabeledSlider _parallax = new("Window depth", 0, 100, "%");
     private readonly ComboBox _awayStyle = new() { HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = new[] { "A \"Be right back\" card over the background", "Freeze the picture" } };
     private readonly TextBox _awayMessage = new() { Watermark = "Optional message, e.g. Back in 5 minutes" };
     private readonly DispatcherTimer _awayTyping = new() { Interval = TimeSpan.FromMilliseconds(400) };
@@ -122,8 +121,8 @@ internal sealed class MainWindow : Window
         look.Children.Add(new TextBlock { Text = "Look", FontSize = 15, FontWeight = FontWeight.SemiBold, Margin = new Thickness(4, 0, 0, 12) });
         look.Children.Add(Ui.Group("Background", null, _blur, _bgColour));
         look.Children.Add(Ui.Group("You",
-            "Matching the light nudges your brightness and colour towards the scene behind you. Window depth shifts the scene a little when you move your head, as if seen through a window.",
-            _mirror, _hideOthers, _relight, _parallax, _fgColour));
+            "Matching the light nudges your brightness and colour towards the scene behind you.",
+            _mirror, _hideOthers, _relight, _fgColour));
         look.Children.Add(Ui.Group("Edges", null, _smoothing, _feather));
         look.Children.Add(Ui.Group("Be right back", "⌃⌥B, or Be Right Back in the toolbar, hides you when you step away. Press it again when you're back.",
             Ui.LabeledRow("Show", _awayStyle), _awayMessage));
@@ -357,7 +356,6 @@ internal sealed class MainWindow : Window
         foreach (var sl in new[] { _fgBrightness, _fgSaturation })
             sl.ValueChanged += () => Effects(s => s.ForegroundColor = s.ForegroundColor with { Brightness = _fgBrightness.Value, Saturation = _fgSaturation.Value });
         _relight.ValueChanged += () => Effects(s => s.RelightStrength = _relight.Value);
-        _parallax.ValueChanged += () => Effects(s => s.ParallaxStrength = _parallax.Value);
         _awayStyle.SelectionChanged += (_, _) =>
         {
             if (_loading) return;
@@ -496,7 +494,6 @@ internal sealed class MainWindow : Window
             if (s.BackgroundColor != new ColorAdjustment()) _bgColour.IsExpanded = true;
             if (s.ForegroundColor != new ColorAdjustment()) _fgColour.IsExpanded = true;
             _relight.Value = s.RelightStrength;
-            _parallax.Value = s.ParallaxStrength;
             UpdateDaylight();
             UpdatePlateStatus();
             _options.LoadFromSettings();
@@ -797,7 +794,7 @@ internal sealed class MainWindow : Window
         {
             BackgroundColor = s.BackgroundColor, ForegroundColor = s.ForegroundColor, MaskSmoothing = s.MaskSmoothing,
             MaskFeather = s.MaskFeather, CleanPlateStrength = s.CleanPlateStrength, CleanPlateTolerance = s.CleanPlateTolerance,
-            RelightStrength = s.RelightStrength, ParallaxStrength = s.ParallaxStrength,
+            RelightStrength = s.RelightStrength,
         };
         _undoReset.IsVisible = true;
         var d = new AppSettings();
@@ -808,7 +805,6 @@ internal sealed class MainWindow : Window
         s.CleanPlateStrength = d.CleanPlateStrength;
         s.CleanPlateTolerance = d.CleanPlateTolerance;
         s.RelightStrength = d.RelightStrength;
-        s.ParallaxStrength = d.ParallaxStrength;
         _app.ApplyEffects();
         LoadFromSettings();
     }
@@ -824,7 +820,6 @@ internal sealed class MainWindow : Window
         s.CleanPlateStrength = b.CleanPlateStrength;
         s.CleanPlateTolerance = b.CleanPlateTolerance;
         s.RelightStrength = b.RelightStrength;
-        s.ParallaxStrength = b.ParallaxStrength;
         _beforeReset = null;
         _undoReset.IsVisible = false;
         _app.ApplyEffects();

@@ -135,14 +135,6 @@ brightness. Gains ease in at 12% per update. They're applied inside the
 blend (lookup tables on the CPU, three multiplies in the shader), so they
 cost nothing extra and touch only you.
 
-**Window depth** (`Parallax`, default 30%). The head is the person's pixels
-in a band below the top of the mask. A rest position follows it slowly
-(about 20 s), and the background crop moves against the head's offset from
-it (0.6× horizontally, 0.4× vertically, eased). The background is zoomed in
-by up to 12% to leave room, so no edge ever shows. The crop is part of the
-background cache key and changes only beyond 1/2000 of the frame, so a still
-head doesn't cause a re-blur.
-
 **Always daylight** (on by default). About once a second, `NightDetector`
 samples the live background's brightness and colourfulness (max − min
 channel). It counts as night when the picture is colourless (chroma < 5,
@@ -230,7 +222,7 @@ has learned you (the first 1.5 s), or who covers most of you, isn't separated.
 
 **Be right back** (`BackdropPipeline.SetAway`). The render thread checks
 the mode last, just before the frame goes to the sinks. *Card* skips the
-blend, copies the prepared background (so parallax and the live view keep
+blend, copies the prepared background (so the live view keeps
 moving) and draws the card over it: a frame-sized BGRA image with straight
 alpha, drawn by the app with System.Drawing (`AwayCard`). *Frozen* saves the
 last output frame on entry and repeats it. Leaving either mode forces one
