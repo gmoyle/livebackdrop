@@ -501,6 +501,32 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task Cameras_already_added_are_marked_and_not_offered_again()
+    {
+        _app.Settings.Cameras.Add(new CameraDefinition { Name = "Top of Tram", Kind = CameraKind.Http, Address = "https://player.example.com/embed/tram", Role = SourceRole.Background });
+        var cams = new[]
+        {
+            new PageCamera("Top of Dipper", "https://player.example.com/embed/dipper", null),
+            new PageCamera("Top of Tram", "https://player.example.com/embed/tram", null),
+        };
+        var w = new SourceEditWindow(_app, new CameraDefinition { Kind = CameraKind.Rtsp }, SourceRole.Background, isNew: true)
+        {
+            ListPage = (_, _) => Task.FromResult(new PageScan(cams, false)),
+        };
+        w.Show();
+        w.GetLogicalDescendants().OfType<TextBox>().First(t => t.IsVisible && t.Width == 300).Text = "https://cams.example.org/heavenly/";
+        Click(FindButton(w, "Add"));
+        await Task.Delay(50);
+        Dispatch();
+        var rows = w.GetLogicalDescendants().OfType<SidebarRow>().Where(r => r.IsEffectivelyVisible).ToList();
+        Assert.Equal(new[] { "Top of Dipper", "Top of Tram, already added" }, rows.Select(Avalonia.Automation.AutomationProperties.GetName));
+        Assert.True(rows[0].IsEnabled);
+        Assert.False(rows[1].IsEnabled);
+        Assert.Contains(w.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "This page has 2 live cameras, and you've added 1. Choose another.");
+        w.Close();
+    }
+
+    [AvaloniaFact]
     public async Task A_site_that_turns_programs_away_says_so()
     {
         var w = new SourceEditWindow(_app, new CameraDefinition { Kind = CameraKind.Rtsp }, SourceRole.Background, isNew: true)

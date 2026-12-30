@@ -86,6 +86,14 @@ public class PageCamerasTests
     }
 
     [Theory]
+    [InlineData(4, 0, "This page has 4 live cameras. Choose one.")]
+    [InlineData(4, 3, "This page has 4 live cameras, and you've added 3. Choose another.")]
+    [InlineData(4, 4, "You've added all 4 cameras on this page.")]
+    [InlineData(1, 1, "You've added the camera on this page.")]
+    public void Says_how_many_are_added_already(int live, int added, string says) =>
+        Assert.Equal(says, PageCameras.ChooseMessage(live, added));
+
+    [Theory]
     [InlineData("http://192.168.1.50/")]
     [InlineData("http://me:secret@cams.example.org/")]
     [InlineData("rtsp://cams.example.org/live")]

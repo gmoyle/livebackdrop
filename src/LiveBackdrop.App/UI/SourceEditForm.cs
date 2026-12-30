@@ -317,13 +317,25 @@ public sealed class SourceEditForm : Form
             _testResult.Text = PageCameras.RefusedMessage;
             return false;
         }
-        if (scan.Cameras.Count == 1) { _chosen = scan.Cameras[0]; return true; }
         if (scan.Cameras.Count == 0) return true;
+        var saved = _app.Settings.Cameras.Select(c => c.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (scan.Cameras.Count == 1 && !saved.Contains(scan.Cameras[0].Address)) { _chosen = scan.Cameras[0]; return true; }
 
         _app.Log.Info($"Found {scan.Cameras.Count} live cameras on a web page");
+        int added = 0;
         foreach (var cam in scan.Cameras)
         {
-            var row = new NavRow(Fluent.Video, cam.Name, Uri.TryCreate(cam.Address, UriKind.Absolute, out var u) ? u.Host : null) { AccessibleName = cam.Name };
+            var host = Uri.TryCreate(cam.Address, UriKind.Absolute, out var u) ? u.Host : null;
+            if (saved.Contains(cam.Address))
+            {
+                // Already a background: shown, so the page's list is whole, but not offered again.
+                added++;
+                var have = new NavRow(Fluent.Video, cam.Name, host) { AccessibleName = $"{cam.Name}, already added", Badge = "Added", Enabled = false };
+                _pageCams.Controls.Add(have);
+                if (cam.Picture is { } still) _ = ShowPictureAsync(have, still);
+                continue;
+            }
+            var row = new NavRow(Fluent.Video, cam.Name, host) { AccessibleName = cam.Name };
             row.CheckedChanged += (_, _) =>
             {
                 if (!row.Checked) return;
@@ -339,7 +351,7 @@ public sealed class SourceEditForm : Form
         _pageCamsBox.Height = Math.Min(_pageCams.PreferredSize.Height + 8, 240);
         _pageCamsBox.Visible = true;
         _ok.Enabled = false; // until one is chosen
-        _testResult.Text = $"This page has {scan.Cameras.Count} live cameras. Choose one.";
+        _testResult.Text = PageCameras.ChooseMessage(scan.Cameras.Count, added);
         return false;
     }
 
