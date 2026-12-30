@@ -178,6 +178,28 @@ public class PipelineTests
         await WaitUntil(() => sink.Last is { } f && G(f, W - 2, H / 2) == 250);
     }
 
+    [Fact]
+    public async Task Hide_me_shows_only_the_background_with_no_card()
+    {
+        using var p = Create(out var sink);
+        p.SetForeground(Cam("fg"));
+        p.SetBackground(Cam("bg"));
+        p.Start();
+        await WaitUntil(() => sink.Last is { } f0 && G(f0, 2, H / 2) == 250);
+
+        // A card handed over anyway isn't drawn: Hide me shows the scene and nothing else.
+        var card = new Frame(W, H);
+        int i = (2 * W + 2) * 4;
+        card.Data[i + 1] = 200; card.Data[i + 3] = 255;
+        p.SetAway(AwayMode.Hidden, card);
+        await WaitUntil(() => p.Status.Away == AwayMode.Hidden);
+        await WaitUntil(() => sink.Last is { } f && G(f, 2, H / 2) == 40);
+        Assert.Equal(40, G(sink.Last!, 2, 2));
+
+        p.SetAway(AwayMode.Off);
+        await WaitUntil(() => sink.Last is { } f && G(f, 2, H / 2) == 250);
+    }
+
     /// <summary>A "GPU" that does the work with the CPU code, counting what was asked of it.</summary>
     private sealed class CpuGpu : IGpuEffects
     {

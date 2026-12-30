@@ -20,6 +20,8 @@ public enum AwayMode
     Card,
     /// <summary>The picture freezes on the last frame.</summary>
     Frozen,
+    /// <summary>"Hide me": only the live background, with nothing over it, for when the view matters more than you.</summary>
+    Hidden,
 }
 
 public enum CleanPlateState

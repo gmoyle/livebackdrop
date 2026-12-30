@@ -56,7 +56,7 @@ public sealed class ScreenTests : IDisposable
         var main = WaitForWindow(automation, "LiveBackdrop", TimeSpan.FromSeconds(30));
         Thread.Sleep(800);
         Check(main, "main-window");
-        foreach (var name in new[] { "Add a main camera", "Add a background", "Cut me out", "Turn camera on", "Look", "Settings" })
+        foreach (var name in new[] { "Add a main camera", "Add a background", "Cut me out", "Hide me", "Turn camera on", "Look", "Settings" })
             Assert.True(main.FindFirstDescendant(cf => cf.ByName(name)) is not null, $"No '{name}' in the main window.");
 
         // Look hides from the command bar, and comes back.
@@ -117,6 +117,16 @@ public sealed class ScreenTests : IDisposable
         Check(main, "main-away");
         Button(main, "I'm back").Invoke();
         Assert.True(WaitUntil(() => main.FindFirstDescendant(cf => cf.ByName("Be right back").And(cf.ByControlType(ControlType.Button))) is not null));
+
+        // Hide me toggles, and stays apart from Be right back.
+        var hide = main.FindFirstDescendant(cf => cf.ByName("Hide me").And(cf.ByControlType(ControlType.CheckBox).Or(cf.ByControlType(ControlType.Button))));
+        Assert.True(hide is not null, "No 'Hide me' toggle.");
+        hide!.Click();
+        Thread.Sleep(500);
+        Assert.True(hide.Patterns.Toggle.PatternOrDefault?.ToggleState.Value != FlaUI.Core.Definitions.ToggleState.Off, "'Hide me' didn't switch on.");
+        Check(main, "main-hidden");
+        hide.Click();
+        Thread.Sleep(300);
 
         Assert.False(_app.HasExited, "The app exited during the test.");
         foreach (var p in _problems) _out.WriteLine(p);

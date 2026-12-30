@@ -71,7 +71,7 @@ internal static class Fluent
     // ---- Icons (code points shared by both icon fonts) --------------------------
 
     public const char Add = '\uE710', More = '\uE712', Settings = '\uE713', Video = '\uE714', Link = '\uE71B',
-        Webcam = '\uE8B8', Photo = '\uE91B', Movie = '\uE8B2', Globe = '\uE774', Person = '\uE77B', Away = '\uE708',
+        Webcam = '\uE8B8', Photo = '\uE91B', Movie = '\uE8B2', Globe = '\uE774', Person = '\uE77B', Away = '\uE708', Hide = '\uED1A',
         Pane = '\uE90D', Colour = '\uE790', Camera = '\uE722', Account = '\uE910', Sliders = '\uE9E9', Help = '\uE897',
         Power = '\uE7E8', Network = '\uE968';
 

@@ -231,12 +231,32 @@ public sealed class AppController : IDisposable
     private void ApplyAway()
     {
         if (_pipeline is null) return;
-        if (!Away) { _pipeline.SetAway(AwayMode.Off); return; }
+        if (!Away) { _pipeline.SetAway(Hidden ? AwayMode.Hidden : AwayMode.Off); return; }
         if (Settings.AwayStyle == AwayMode.Frozen) { _pipeline.SetAway(AwayMode.Frozen); return; }
         Frame? card = null;
         try { card = Platform.RenderAwayCard(_pipeline.Width, _pipeline.Height, Settings.AwayMessage); }
         catch (Exception ex) { Log.Warn($"Couldn't draw the 'Be right back' card: {ex.Message}"); }
         _pipeline.SetAway(AwayMode.Card, card);
+    }
+
+    // ---- Hide me ---------------------------------------------------
+
+    /// <summary>
+    /// Only the background shows, live, with you taken out and nothing over it: for when the view
+    /// matters more than the person. Be right back, when it's on too, wins.
+    /// </summary>
+    public bool Hidden { get; private set; }
+
+    public event Action? HiddenChanged;
+
+    public void ToggleHidden() => SetHidden(!Hidden);
+
+    public void SetHidden(bool on)
+    {
+        if (Hidden == on) return;
+        Hidden = on;
+        ApplyAway();
+        HiddenChanged?.Invoke();
     }
 
     // ---- Live changes ---------------------------------------------------

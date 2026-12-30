@@ -398,7 +398,7 @@ public sealed class SetupWizardForm : Form
         col.Controls.Add(startup);
         col.Controls.Add(Para(""));
         col.Controls.Add(Para("Tips", bold: true));
-        col.Controls.Add(Para("• Ctrl+Alt+1…9 switches the background during a meeting, Ctrl+Alt+0 shows the backup, and Ctrl+Alt+B hides you when you step away.\n• Add more with + next to Backgrounds. Look, on the right, adjusts colours and edges.\n• Run this setup again any time from Settings › General."));
+        col.Controls.Add(Para("• Ctrl+Alt+1…9 switches the background during a meeting, Ctrl+Alt+0 shows the backup, Ctrl+Alt+H shows only the background, and Ctrl+Alt+B hides you when you step away.\n• Add more with + next to Backgrounds. Look, on the right, adjusts colours and edges.\n• Run this setup again any time from Settings › General."));
 
         if (!_app.VirtualCameraOn && !_app.VirtualCameraNeedsDriver)
         {

@@ -249,6 +249,21 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void Hide_me_sits_in_the_toolbar_and_follows_the_shortcut()
+    {
+        var w = new MainWindow(_app);
+        w.Show();
+        var hide = w.GetLogicalDescendants().OfType<CheckBox>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == "Hide me");
+        Assert.False(hide.IsChecked);
+        hide.IsChecked = true;            // the button
+        Assert.True(_app.Hidden);
+        _app.ToggleHidden();              // ⌃⌥H or the menu
+        Assert.False(hide.IsChecked);
+        Assert.False(_app.Away);          // Be right back is its own thing
+        w.Close();
+    }
+
+    [AvaloniaFact]
     public void Settings_window_has_a_toolbar_of_panes()
     {
         var w = new MainWindow(_app);

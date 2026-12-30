@@ -43,6 +43,7 @@ internal sealed class App : Application
     private readonly NativeMenuItem _removalItem = new("Cut Me Out") { ToggleType = NativeMenuItemToggleType.CheckBox };
     private readonly NativeMenuItem _mainItem = new("Main Camera") { Menu = new NativeMenu() };
     private readonly NativeMenuItem _awayItem = new("Be Right Back") { ToggleType = NativeMenuItemToggleType.CheckBox };
+    private readonly NativeMenuItem _hideItem = new("Hide Me") { ToggleType = NativeMenuItemToggleType.CheckBox };
     private readonly NativeMenuItem _updateItem = new() { IsVisible = false };
     private readonly NativeMenuItem _statusItem = new() { IsEnabled = false };
     private DispatcherTimer? _updateTimer;
@@ -119,6 +120,7 @@ internal sealed class App : Application
         _cameraItem.Click += (_, _) => _ = ToggleCameraAsync();
         _removalItem.Click += (_, _) => ToggleRemoval();
         _awayItem.Click += (_, _) => _app.ToggleAway();
+        _hideItem.Click += (_, _) => _app.ToggleHidden();
         _updateItem.Click += (_, _) => MacUpdater.Shared.OpenDownloadPage();
         var quit = new NativeMenuItem("Quit LiveBackdrop") { Gesture = new KeyGesture(Key.Q, KeyModifiers.Meta) };
         quit.Click += (_, _) => Shutdown();
@@ -129,6 +131,7 @@ internal sealed class App : Application
         _menu.Items.Add(_backgroundItem);
         _menu.Items.Add(_mainItem);
         _menu.Items.Add(_removalItem);
+        _menu.Items.Add(_hideItem);
         _menu.Items.Add(_awayItem);
         _menu.Items.Add(_cameraItem);
         _menu.Items.Add(new NativeMenuItemSeparator());
@@ -146,6 +149,7 @@ internal sealed class App : Application
         _app.VirtualCameraChanged += on => { _tray.Icon = on ? _liveIcon : _idleIcon; UpdateStatusText(); };
         _app.StatusChanged += OnStatus;
         _app.AwayChanged += UpdateStatusText;
+        _app.HiddenChanged += UpdateStatusText;
         _app.VirtualCameraUsageChanged += UpdateStatusText;
         _app.StandbyChanged += UpdateStatusText;
         _app.CleanPlateSuggested += OnPlateSuggested;
@@ -160,6 +164,8 @@ internal sealed class App : Application
         _removalItem.Gesture = keys ? new KeyGesture(Key.R, KeyModifiers.Control | KeyModifiers.Alt) : null;
         _awayItem.IsChecked = _app.Away;
         _awayItem.Gesture = keys ? new KeyGesture(Key.B, KeyModifiers.Control | KeyModifiers.Alt) : null;
+        _hideItem.IsChecked = _app.Hidden;
+        _hideItem.Gesture = keys ? new KeyGesture(Key.H, KeyModifiers.Control | KeyModifiers.Alt) : null;
 
         var mains = _mainItem.Menu!;
         mains.Items.Clear();
@@ -209,6 +215,7 @@ internal sealed class App : Application
     private void UpdateStatusText()
     {
         string text = _app.Away ? "Be right back is on (⌃⌥B to return)"
+            : _app.Hidden ? "Hide me is on: only the background shows (⌃⌥H to return)"
             : !_app.VirtualCameraOn ? (_app.VirtualCameraNeedsDriver ? "LiveBackdrop Camera isn't installed" : "Virtual camera off")
             : _app.VirtualCameraInUse == true ? "In use" + (_app.VirtualCameraUser is { } u ? " by " + u : "")
             : _app.VirtualCameraOnStandby ? "Ready: starts when an app uses the camera"
@@ -352,9 +359,9 @@ internal sealed class App : Application
     // ---- Hotkeys (Carbon RegisterEventHotKey: no Accessibility permission needed) ------
 
     private const int ControlKey = 0x1000, OptionKey = 0x0800;
-    // kVK_ANSI_0 … kVK_ANSI_9, then R and B.
+    // kVK_ANSI_0 … kVK_ANSI_9, then R, B and H.
     private static readonly int[] DigitKeyCodes = { 0x1D, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19 };
-    private const int RKey = 0x0F, BKey = 0x0B, RId = 10, BId = 11;
+    private const int RKey = 0x0F, BKey = 0x0B, HKey = 0x04, RId = 10, BId = 11, HId = 12;
     private static bool _callbackSet;
 
     private unsafe void RegisterHotkeys()
@@ -366,6 +373,7 @@ internal sealed class App : Application
         for (int i = 0; i <= 9; i++) Register(i, DigitKeyCodes[i], $"⌃⌥{i}", taken);
         Register(RId, RKey, "⌃⌥R", taken);
         Register(BId, BKey, "⌃⌥B", taken);
+        Register(HId, HKey, "⌃⌥H", taken);
         if (taken.Count > 0)
             Notify("Some shortcuts aren't available",
                 $"{string.Join(", ", taken)} {(taken.Count == 1 ? "is" : "are")} already used by another app. Use the menu bar menu instead.");
@@ -381,7 +389,7 @@ internal sealed class App : Application
     private static void UnregisterHotkeys()
     {
         if (!MacNative.Available) return;
-        for (int id = 0; id <= BId; id++) MacNative.lb_hotkey_unregister(id);
+        for (int id = 0; id <= HId; id++) MacNative.lb_hotkey_unregister(id);
     }
 
     [UnmanagedCallersOnly]
@@ -400,6 +408,10 @@ internal sealed class App : Application
             case BId:
                 _app.ToggleAway();
                 Notify(_app.Away ? "Be right back" : "You're back", _app.Away ? "Meeting apps see your away screen." : "Meeting apps see you again.");
+                break;
+            case HId:
+                _app.ToggleHidden();
+                Notify(_app.Hidden ? "Hide me" : "You're back", _app.Hidden ? "Meeting apps see only the background." : "Meeting apps see you again.");
                 break;
             case >= 1 and <= 9:
                 var list = _app.BackgroundCandidates;

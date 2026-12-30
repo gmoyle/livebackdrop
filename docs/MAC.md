@@ -46,7 +46,7 @@ What's different from Windows
 | Finding you | **Built into macOS** (Vision, on the Neural Engine; nothing to download), or the same downloadable model as on Windows, run through Core ML. Choose in Settings › Camera. |
 | Updates | LiveBackdrop tells you about a new version, and you replace the app yourself (see [Installing](#installing)). |
 | Output | 1280 × 720 at 15, 24 or 30 fps. |
-| Hotkeys | **⌃⌥1…9** background, **⌃⌥0** the backup, **⌃⌥R** cut-out on or off, **⌃⌥B** be right back. No Accessibility permission is needed. |
+| Hotkeys | **⌃⌥1…9** background, **⌃⌥0** the backup, **⌃⌥R** cut-out on or off, **⌃⌥H** hide me (only the background shows), **⌃⌥B** be right back. No Accessibility permission is needed. |
 | Passwords | Encrypted with a key kept in your login Keychain. |
 | Start at login | Settings › General › "Open LiveBackdrop when you log in" (System Settings › Login Items shows it). |
 | Which app is watching | macOS doesn't say which app has the camera open, only that one does. On-demand start and stop work the same way. |
