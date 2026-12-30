@@ -36,6 +36,7 @@ internal static class Program
         App.StartSettings = settings;
         App.Log = log;
         App.StartMinimized = settings.StartMinimized || args.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
+        Displays.WaitUntilAwake(log);
         try
         {
             return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
